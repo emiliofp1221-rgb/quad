@@ -1,0 +1,100 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { freshNotebook, fakeGitHub, ALL_ROLES } from './helpers.js';
+import * as A from '../src/actions.js';
+import { loadChecks } from '../src/checks.js';
+import type { Sql } from '../src/db.js';
+import type { GitHubPort } from '../src/github.js';
+
+let sql: Sql;
+let gh: ReturnType<typeof fakeGitHub>;
+const cfgP = loadChecks();
+const as = async (employee: string, g: GitHubPort = gh): Promise<A.Ctx> => ({ sql, gh: g, cfg: await cfgP, roles: ALL_ROLES, employee,
+  role: ALL_ROLES.get(employee.replace(/-\d+$/, ''))!, release: async () => 'released' });
+const queued = async () => (await sql.q<{ role: string; kind: string; employee: string | null }>("select role, kind, employee from jobs where state = 'queued' order by id"))
+  .map(j => `${j.role}:${j.kind}${j.employee ? '@' + j.employee : ''}`);
+const block = [{ where: 'src/app/PlannerPage.tsx:12', why: 'Crashes when the list is empty', fix: 'Guard the empty case' }];
+
+beforeEach(async () => {
+  sql = await freshNotebook();
+  gh = fakeGitHub();
+  await sql.q("insert into work_items (kind, title, stage, author, owner, branch) values ('idea','Planner tweak','build','ceo','engineer-1','w/1-test')");
+});
+
+describe('open_change', () => {
+  it('pushes, opens the PR and queues every owed check', async () => {
+    const msg = await A.openChange(await as('engineer-1'), { work_item: 1, title: 'Planner tweak', summary: 'Small fix.' });
+    expect(msg).toMatch(/PR #7/);
+    expect(gh.calls).toEqual(['push w/1-test', 'pr w/1-test']);
+    expect(await queued()).toEqual(['code-reviewer:check:code-review', 'qa-tester:check:tests']);
+    const [w] = await sql.q<{ stage: string; pr: number }>('select stage, pr from work_items');
+    expect(w).toEqual({ stage: 'checks', pr: 7 });
+  });
+
+  it('refuses uncommitted work, locked files, secrets and other people\'s items', async () => {
+    const dirty = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'a.ts', additions: 1, deletions: 0 }], diff: '', dirty: true }) });
+    await expect(A.openChange(await as('engineer-1', dirty), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/Commit/);
+    const locked = fakeGitHub({ localChanges: async () => ({ files: [{ path: '.github/workflows/ci.yml', additions: 1, deletions: 0 }], diff: '', dirty: false }) });
+    await expect(A.openChange(await as('engineer-1', locked), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/locked/);
+    const secret = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'src/x.ts', additions: 1, deletions: 0 }], diff: 'diff --git a/src/x.ts b/src/x.ts\n+++ b/src/x.ts\n+const k = "sk-ant-api03-abcdefghijklmnop";', dirty: false }) });
+    await expect(A.openChange(await as('engineer-1', secret), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/src\/x\.ts/);
+    const elsewhere = fakeGitHub({ currentBranch: async () => 'w/9-other' });
+    await expect(A.openChange(await as('engineer-1', elsewhere), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/w\/1-test/);
+    await expect(A.openChange(await as('engineer-2'), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/engineer-1/);
+    expect(gh.calls).toEqual([]);
+  });
+});
+
+describe('reviews', () => {
+  beforeEach(async () => { await A.openChange(await as('engineer-1'), { work_item: 1, title: 't', summary: 's' }); });
+
+  it('when every owed check passes, the release is queued', async () => {
+    await A.submitReview(await as('code-reviewer'), 1, 'code-review', 'pass', []);
+    expect(await queued()).not.toContain('release-manager:release');
+    await A.submitReview(await as('qa-tester'), 1, 'tests', 'pass', []);
+    expect(await queued()).toContain('release-manager:release');
+  });
+
+  it('only the owner of a check can submit it, and a block needs findings', async () => {
+    await expect(A.submitReview(await as('code-reviewer'), 1, 'tests', 'pass', [])).rejects.toThrow(A.Refusal);
+    await expect(A.submitReview(await as('code-reviewer'), 1, 'code-review', 'block', [])).rejects.toThrow(/findings/);
+  });
+
+  it('a block sends the change back to its builder; the third block goes to arbitration', async () => {
+    const cr = await as('code-reviewer');
+    await A.submitReview(cr, 1, 'code-review', 'block', block);
+    expect(await queued()).toContain('engineer:fix@engineer-1');
+    await sql.q("update jobs set state = 'done'");
+    await A.submitReview(cr, 1, 'code-review', 'block', block);
+    await sql.q("update jobs set state = 'done'");
+    await A.submitReview(cr, 1, 'code-review', 'block', block);
+    expect(await queued()).toContain('architect:arbitrate');
+    expect(await queued()).not.toContain('engineer:fix@engineer-1');
+  });
+
+  it('a contested finding that is refuted stops blocking', async () => {
+    await A.submitReview(await as('qa-tester'), 1, 'tests', 'pass', []);
+    await A.submitReview(await as('code-reviewer'), 1, 'code-review', 'block', block);
+    await sql.q("update jobs set state = 'done'");
+    await A.contest(await as('engineer-1'), 2, 0, 'The list can never be empty here: see line 4.');
+    expect(await queued()).toEqual(['devils-advocate:contest']);
+    await A.ruleOnFinding(await as('devils-advocate'), 2, 0, 'refuted', 'Line 4 guarantees one item.');
+    expect(await queued()).toContain('release-manager:release');
+    const [d] = await sql.q<{ what: string }>('select what from decisions');
+    expect(d.what).toBe('refuted finding 1 of review #2');
+  });
+
+  it('only the release manager can release', async () => {
+    await expect(A.release(await as('engineer-1'), 1)).rejects.toThrow(A.Refusal);
+    expect(await A.release(await as('release-manager'), 1)).toBe('released');
+  });
+});
+
+describe('design critique', () => {
+  it('approving a design draft moves the item to build', async () => {
+    await sql.q("update work_items set stage = 'design', owner = null, branch = null where id = 1");
+    await A.submitReview(await as('design-critic'), 1, 'design', 'pass', []);
+    const [w] = await sql.q<{ stage: string }>('select stage from work_items');
+    expect(w.stage).toBe('build');
+    expect(await queued()).toEqual(['engineer:build']);
+  });
+});

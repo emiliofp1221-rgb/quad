@@ -5,6 +5,8 @@ import type { Role } from './roles.js';
 import { roleIdOf } from './roles.js';
 import { enqueue, PRIORITY } from './jobs.js';
 import type { WorkItem } from './types.js';
+import { owedChecks, checkStatus, allPassed, checkOwner, touchesLocked, type CheckState } from './checks.js';
+import type { Review, Finding } from './types.js';
 
 export interface Ctx {
   sql: Sql; gh: GitHubPort; cfg: ChecksConfig; roles: Map<string, Role>;
@@ -152,4 +154,178 @@ export async function writeNotebook(ctx: Ctx, text: string) {
     'insert into notebooks (employee, body) values ($1,$2) on conflict (employee) do update set body = excluded.body, updated_at = now()',
     [ctx.employee, text]);
   return 'Notebook saved.';
+}
+
+const SECRET_PATTERNS = [
+  /sk-ant-[A-Za-z0-9_-]{10,}/, /sk_(live|test)_[A-Za-z0-9]{10,}/, /gh[pousr]_[A-Za-z0-9]{30,}/, /github_pat_[A-Za-z0-9_]{30,}/,
+  /sb_secret_[A-Za-z0-9_-]{10,}/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /AIza[0-9A-Za-z_-]{30,}/,
+  /eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/, /postgres(ql)?:\/\/[^:\s/]+:[^@\s]+@/,
+];
+
+/** Added lines in a unified diff that look like secrets, as "file: pattern". */
+export function findSecrets(diff: string): string[] {
+  const hits: string[] = [];
+  let file = '?';
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+++ b/')) { file = line.slice(6); continue; }
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    for (const re of SECRET_PATTERNS) if (re.test(line)) { hits.push(`${file}: ${re.source.slice(0, 20)}…`); break; }
+  }
+  return hits;
+}
+
+export async function itemText(sql: Sql, id: number): Promise<string> {
+  const [w] = await sql.q<WorkItem>('select * from work_items where id = $1', [id]);
+  if (!w) return `There is no work item #${id}.`;
+  const reviews = await sql.q<Review>(
+    'select distinct on (check_name) * from reviews where work_item = $1 order by check_name, id desc', [id]);
+  const parts = [
+    `#${w.id} ${w.title}`,
+    `Kind: ${w.kind}. Stage: ${w.stage}. Size: ${w.size ?? 'unknown'}. Author: ${w.author}. Owner: ${w.owner ?? 'none'}.`,
+    w.branch ? `Branch: ${w.branch}${w.pr ? `, PR #${w.pr}` : ''}.` : '',
+    `## Pitch / details\n${w.body}`,
+    w.plan ? `## Product plan\n${w.plan}` : '',
+    w.tech_plan ? `## Technical plan\n${w.tech_plan}` : '',
+    w.design ? `## Design\n${w.design}` : '',
+    reviews.length ? `## Latest review per check\n${reviews.map(r =>
+      `- Review #${r.id} ${r.check_name}: ${r.verdict} by ${r.reviewer} on ${r.commit_sha.slice(0, 7)}${r.findings.map((f: Finding, i: number) =>
+        `\n  ${i + 1}. ${f.where}: ${f.why} Fix: ${f.fix}${f.ruling ? ` [${f.ruling}: ${f.ruling_note ?? ''}]` : ''}`).join('')}`).join('\n')}` : '',
+  ];
+  return parts.filter(Boolean).join('\n\n');
+}
+export const describeItem = (ctx: Ctx, id: number) => itemText(ctx.sql, id);
+
+async function openJob(ctx: Ctx, workItem: number, kind: string) {
+  return (await ctx.sql.q("select 1 from jobs where work_item = $1 and kind = $2 and state in ('queued','running') limit 1", [workItem, kind])).length > 0;
+}
+
+export async function evaluate(ctx: Ctx, w: WorkItem): Promise<Record<string, CheckState>> {
+  const info = await ctx.gh.prInfo(w.pr!);
+  const reviews = await ctx.sql.q<Review>('select * from reviews where work_item = $1', [w.id]);
+  const st = checkStatus(owedChecks(info.files, ctx.cfg), reviews, info.headSha);
+  for (const [check, s] of Object.entries(st))
+    if (s === 'waiting' && !(await openJob(ctx, w.id, `check:${check}`)))
+      await enqueueFor(ctx, checkOwner(check, ctx.cfg), { kind: `check:${check}`, priority: PRIORITY.check, work_item: w.id });
+  if (allPassed(st) && !(await openJob(ctx, w.id, 'release')))
+    await enqueueFor(ctx, 'release-manager', { kind: 'release', priority: PRIORITY.release, work_item: w.id });
+  return st;
+}
+
+export async function openChange(ctx: Ctx, a: { work_item?: number; title: string; summary: string }) {
+  if (!is(ctx, 'engineer', 'hr-lead', 'chief-of-staff')) refuse('Only builders open changes.');
+  const branch = await ctx.gh.currentBranch();
+  if (branch === 'main' || branch === 'HEAD') refuse('Work on a branch, not main.');
+  const local = await ctx.gh.localChanges();
+  if (local.dirty) refuse('Commit your work first (git add, then git commit).');
+  if (!local.files.length) refuse('There are no committed changes to publish.');
+  const locked = touchesLocked(local.files);
+  if (locked.length) refuse(`These files are locked: ${locked.join(', ')}. Undo those changes.`);
+  const secrets = findSecrets(local.diff);
+  if (secrets.length) refuse(`This looks like a secret: ${secrets.join('; ')}. Remove it and rewrite your commits so it never reaches GitHub.`);
+  let w: WorkItem;
+  if (a.work_item != null) {
+    w = await getItem(ctx, a.work_item);
+    if (!['build', 'checks'].includes(w.stage)) refuse(`#${w.id} is not being built (stage: ${w.stage}).`);
+    if (w.owner && w.owner !== ctx.employee) refuse(`#${w.id} belongs to ${w.owner}.`);
+    if (w.branch && w.branch !== branch) refuse(`#${w.id} is built on ${w.branch}, but ${branch} is checked out.`);
+  } else {
+    [w] = await ctx.sql.q<WorkItem>(
+      "insert into work_items (kind, title, body, stage, author, owner, size) values ('change',$1,$2,'build',$3,$3,'small') returning *",
+      [a.title, a.summary, ctx.employee]);
+  }
+  await ctx.gh.pushBranch(branch);
+  const pr = await ctx.gh.openOrUpdatePr(branch, `#${w.id} ${a.title}`, `${a.summary}\n\nWork item #${w.id}, built by ${ctx.employee}. Opened by Quad Company.`);
+  await setStage(ctx, w.id, 'checks', { owner: ctx.employee, branch, pr });
+  const st = await evaluate(ctx, { ...w, owner: ctx.employee, branch, pr, stage: 'checks' });
+  return `PR #${pr} is open for #${w.id}. Checks owed: ${Object.keys(st).join(', ') || 'none'}.`;
+}
+
+const ARBITER: Record<string, string> = { 'code-review': 'architect', security: 'architect', tests: 'architect' };
+
+async function blockCount(ctx: Ctx, workItem: number, check: string) {
+  const [{ n }] = await ctx.sql.q<{ n: number }>(
+    "select count(*)::int as n from reviews where work_item = $1 and check_name = $2 and verdict = 'block'", [workItem, check]);
+  return n;
+}
+
+async function arbitrate(ctx: Ctx, w: WorkItem, check: string, reviewId: number) {
+  const who = ARBITER[check] ?? 'ceo';
+  await enqueueFor(ctx, who, { kind: 'arbitrate', priority: PRIORITY.fix, work_item: w.id, note: `Three rounds on ${check}. Rule on every finding of review #${reviewId}.` });
+  await post(ctx, w.id, `Three rounds on ${check} without agreement. The ${who} rules next.`, 'alert');
+}
+
+export async function submitReview(ctx: Ctx, workItem: number, check: string, verdict: 'pass' | 'block', findings: { where: string; why: string; fix: string }[]) {
+  const w = await getItem(ctx, workItem);
+  if (!ctx.role.owns_checks.includes(check)) refuse(`You don't own the ${check} check.`);
+  if (verdict === 'block' && !findings.length) refuse('A block must list findings: where it is, why it is wrong, and what would fix it.');
+  const clean = verdict === 'pass' ? [] : findings.map(({ where, why, fix }) => ({ where, why, fix }));
+  const insert = async (sha: string) => (await ctx.sql.q<{ id: number }>(
+    'insert into reviews (work_item, check_name, reviewer, verdict, findings, commit_sha) values ($1,$2,$3,$4,$5::jsonb,$6) returning id',
+    [w.id, check, ctx.employee, verdict, JSON.stringify(clean), sha]))[0].id;
+
+  if (w.stage === 'design' && check === 'design') {
+    const id = await insert('design');
+    if (verdict === 'pass') {
+      await setStage(ctx, w.id, 'build');
+      await enqueueFor(ctx, 'engineer', { kind: 'build', priority: PRIORITY.work, work_item: w.id });
+      return 'Design approved. It goes to an engineer.';
+    }
+    if ((await blockCount(ctx, w.id, check)) >= 3) { await arbitrate(ctx, w, check, id); return 'Third block on this design: it goes to the CEO.'; }
+    await enqueueFor(ctx, 'product-designer', { kind: 'redesign', priority: PRIORITY.fix, work_item: w.id, note: `Review #${id} blocked the design.` });
+    return `Design sent back to the designer (review #${id}).`;
+  }
+
+  if (w.stage !== 'checks' || !w.pr) refuse(`#${w.id} has no change waiting for review (stage: ${w.stage}).`);
+  const info = await ctx.gh.prInfo(w.pr!);
+  if (info.state !== 'open') refuse(`PR #${w.pr} is ${info.state}.`);
+  const id = await insert(info.headSha);
+  if (verdict === 'block') {
+    if ((await blockCount(ctx, w.id, check)) >= 3) await arbitrate(ctx, w, check, id);
+    else if (w.owner) await enqueueFor(ctx, roleIdOf(w.owner), { kind: 'fix', priority: PRIORITY.fix, work_item: w.id, employee: w.owner, note: `Review #${id} (${check}) blocked the change.` });
+  }
+  await evaluate(ctx, w);
+  return verdict === 'pass' ? `Passed ${check} on ${info.headSha.slice(0, 7)}.` : `Blocked ${check} (review #${id}). The builder has been told.`;
+}
+
+async function getReview(ctx: Ctx, id: number): Promise<Review> {
+  const [r] = await ctx.sql.q<Review>('select * from reviews where id = $1', [id]);
+  return r ?? refuse(`There is no review #${id}.`);
+}
+
+export async function contest(ctx: Ctx, reviewId: number, finding: number, argument: string) {
+  const r = await getReview(ctx, reviewId);
+  const w = await getItem(ctx, r.work_item);
+  const builder = w.owner === ctx.employee || (w.stage === 'design' && is(ctx, 'product-designer'));
+  if (!builder) refuse('Only the builder can contest a finding.');
+  if (r.verdict !== 'block' || !r.findings[finding]) refuse(`Review #${r.id} has no finding ${finding + 1}.`);
+  await post(ctx, w.id, `Contesting review #${r.id}, finding ${finding + 1}: ${argument}`, 'argument');
+  await enqueueFor(ctx, 'devils-advocate', { kind: 'contest', priority: PRIORITY.fix, work_item: w.id, note: `Review #${r.id}, finding ${finding + 1}.` });
+  return "Sent to the devil's advocate.";
+}
+
+export async function ruleOnFinding(ctx: Ctx, reviewId: number, finding: number, ruling: 'upheld' | 'narrowed' | 'refuted', note: string) {
+  if (!is(ctx, 'devils-advocate', 'architect', 'ceo')) refuse("Only the devil's advocate, the architect or the CEO rule on findings.");
+  const r = await getReview(ctx, reviewId);
+  if (!r.findings[finding]) refuse(`Review #${r.id} has no finding ${finding + 1}.`);
+  r.findings[finding] = { ...r.findings[finding], ruling, ruling_note: note };
+  await ctx.sql.q('update reviews set findings = $2::jsonb where id = $1', [r.id, JSON.stringify(r.findings)]);
+  const w = await getItem(ctx, r.work_item);
+  await post(ctx, w.id, `Ruling on review #${r.id}, finding ${finding + 1}: ${ruling}. ${note}`, 'summary');
+  await ctx.sql.q('insert into decisions (work_item, decided_by, what, why) values ($1,$2,$3,$4)',
+    [w.id, ctx.employee, `${ruling} finding ${finding + 1} of review #${r.id}`, note]);
+  const allRefuted = r.findings.every(f => f.ruling === 'refuted');
+  if (w.stage === 'design' && r.commit_sha === 'design') {
+    if (allRefuted) { await setStage(ctx, w.id, 'build'); await enqueueFor(ctx, 'engineer', { kind: 'build', priority: PRIORITY.work, work_item: w.id }); }
+    else if (ruling !== 'refuted') await enqueueFor(ctx, 'product-designer', { kind: 'redesign', priority: PRIORITY.fix, work_item: w.id });
+  } else if (w.stage === 'checks' && w.pr) {
+    if (ruling !== 'refuted' && w.owner)
+      await enqueueFor(ctx, roleIdOf(w.owner), { kind: 'fix', priority: PRIORITY.fix, work_item: w.id, employee: w.owner, note: `Finding ${finding + 1} of review #${r.id} was ${ruling}.` });
+    await evaluate(ctx, w);
+  }
+  return 'Ruling recorded.';
+}
+
+export async function release(ctx: Ctx, workItem: number) {
+  if (!is(ctx, 'release-manager')) refuse('Only the release manager releases.');
+  return ctx.release(await getItem(ctx, workItem), ctx.employee);
 }
