@@ -25,7 +25,7 @@ export function gate(now: Date, s: Settings, usage: UsageRow[], today: { total: 
     const until = u.resets_at ?? staleAfter;
     const util = normUtil(u.utilization);
     if (u.status === 'rejected') return closed(`${u.window_type} limit reached`, until);
-    if (u.status === 'allowed_warning') return closed(`${u.window_type} near its limit`, until);
+    if (u.status === 'allowed_warning' && util == null) return closed(`${u.window_type} near its limit`, until);
     if (util != null && util >= cap) return closed(`${u.window_type} at ${Math.round(util * 100)}% (${capText})`, until);
   }
   if (today.total >= s.daily_token_budget) return closed('daily token budget used', nextUtcMidnight(now));

@@ -111,6 +111,29 @@ describe('governor', () => {
       expect(g.reason).toBe('five_hour at 60% (cap 50%)');
     });
 
+    it('allowed_warning with known utilization defers to the cap', () => {
+      const warn = [row('five_hour', 'allowed_warning', 0.6)];
+      const boost = { ...settings, boost_cap: 0.75, boost_until: tomorrow };
+      expect(gate(now, boost, warn, none).open).toBe(true);
+      expect(gate(now, settings, warn, none).open).toBe(false);
+    });
+
+    it('allowed_warning with null utilization closes, boosted or not', () => {
+      const warn = [row('five_hour', 'allowed_warning', null)];
+      expect(gate(now, { ...settings, boost_cap: 0.75, boost_until: tomorrow }, warn, none).open).toBe(false);
+      expect(gate(now, settings, warn, none).open).toBe(false);
+    });
+
+    it('accepts the exact bounds', async () => {
+      const sql = await freshNotebook();
+      await expect(setBoost(sql, 0.5, 30, now)).resolves.toBeInstanceOf(Date);
+      await expect(setBoost(sql, 0.9, 30, now)).resolves.toBeInstanceOf(Date);
+    });
+
+    it('a boost ending exactly now is expired', () => {
+      expect(effectiveCap({ ...settings, boost_cap: 0.75, boost_until: now }, now)).toBe(0.5);
+    });
+
     it('setBoost validates its inputs', async () => {
       const sql = await freshNotebook();
       await expect(setBoost(sql, 0.95, 7, now)).rejects.toThrow(/cap/);
