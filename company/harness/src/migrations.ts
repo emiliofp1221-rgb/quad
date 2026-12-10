@@ -363,6 +363,10 @@ function vetStatement(p: Parsed, c: Change): string | null {
         return `adds a column with check or generated to ${table}, which this change does not create; those run on every existing row`;
       if (!mine && /\bon (delete|update) (cascade|set default)\b/.test(part))
         return `adds a reference to ${table} that changes its rows when the other row changes; use on delete set null, restrict or no action`;
+      if (!mine && (/\b(nextval|random|random_normal|gen_random_uuid|uuid_generate_v[1-5][a-z]*|uuidv[47]|clock_timestamp|timeofday) ?\(/.test(part)
+        || /^add column (if not exists )?[a-z0-9_$]+ (small|big)?serial[248]?\b/.test(part)))
+        return `adds a column to ${table}, which this change does not create, with a volatile default, which rewrites every existing row; `
+          + 'add it without a default (or with a constant or now()) and fill it later';
       if (!mine) {
         const rest = part.replace(/^add column (if not exists )?[a-z0-9_$]+ [a-z0-9_$.]+/, '').replace(/\breferences [a-z0-9_$.]+/g, 'references t');
         const why = reachesFunction(rest, c);

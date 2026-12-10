@@ -198,6 +198,14 @@ describe('vetMigration', () => {
     'create policy p on essays as restrictive for select using (body in (select body from essays));',
     'create policy no_guests on essays as restrictive for insert to authenticated with check ((select auth.uid()) is not null);',
     'create policy "no_guest_delete" on public.essays as restrictive for delete to authenticated using ((select auth.uid()) is not null);',
+    // round 5: a volatile default rewrites every existing row (the sandbox refuses the rewrite too)
+    'alter table essays add column z uuid default gen_random_uuid();',
+    'alter table public.essays add column z uuid not null default extensions.uuid_generate_v4();',
+    'alter table essays add column z float8 default random();',
+    'alter table essays add column z timestamptz default clock_timestamp();',
+    'alter table essays add column z serial;',
+    'alter table essays add column z bigserial;',
+    "alter table essays add column z bigint default nextval('essays_id_seq');",
     // a reference that changes existing rows
     'create table folders (id int primary key);' + rls('folders') + ' alter table essays add column folder int references folders(id) on update cascade;',
     'create table folders (id int primary key);' + rls('folders') + ' alter table essays add column folder int default 1 references folders(id) on delete set default;',
@@ -263,6 +271,8 @@ describe('vetMigration', () => {
     "create type public.mood as enum ('a', 'b'); alter table public.essays add column mood public.mood default 'a'::public.mood;",
     'create index on public.essays (lower(body)) where body is not null;',
     'alter table essays add column ratio numeric(4, 2) default 1.5;',
+    'alter table essays add column seen_at timestamptz not null default now();',
+    `create table t (id uuid primary key default gen_random_uuid(), n serial);${rls('t')} alter table t add column k uuid default gen_random_uuid();`,
     "create function touch() returns trigger language plpgsql as $$ begin new.updated_at := now(); return new; end $$; alter table essays add column touched timestamptz default now();",
   ])('allows %s', sql => {
     expect(vetMigration(sql)).toBeNull();

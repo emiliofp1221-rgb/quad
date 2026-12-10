@@ -16,8 +16,11 @@
  * 3. Every new table has row level security on and at least one policy.
  * 4. No new security definer function is executable by PUBLIC or anon.
  *
- * Writes to existing tables while the migration runs trip a statement trigger placed on every table the sandbox
- * session may trigger, so they are caught even on empty tables and even inside a caught exception.
+ * Writes to existing tables while the migration runs are let through, as production would run them, and found from
+ * what they leave: the transaction's own row counters (pg_stat_xact_all_tables, blind to triggers and
+ * session_replication_role, counting rolled-back savepoints) and the ROW EXCLUSIVE lock every write statement takes
+ * on its target, held to the end even when no row was touched (the sandbox's tables are empty) and whatever
+ * track_counts says. Truncate and other rewrites show as a new relfilenode.
  */
 
 /** One connection to the sandbox. Everything runs on it, in order. */
@@ -52,6 +55,8 @@ export const DENIED_BUILTINS: RegExp[] = [
   /^pg_stat_reset/, /^pg_log_backend/, /^pg_export_snapshot$/, /^pg_import_system_collations$/,
   /^binary_upgrade_/, /^pg_extension_config_dump$/, /^pg_nextoid$/,
   /^(gin_clean_pending_list|brin_summarize|brin_desummarize)/,
+  // Run any type's input function on text built at run time: a way to reach functions the catalog never records.
+  /^pg_input_(is_valid|error_info)$/,
 ];
 export const deniedBuiltin = (name: string) => DENIED_BUILTINS.some(re => re.test(name));
 
@@ -425,6 +430,26 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
   return null;
 }
 
+/** This transaction's inserted/updated/deleted row counts for every table outside the system schemas, by oid. */
+async function writes(db: SandboxDb): Promise<Map<string, { n: string; d: string }>> {
+  const rows = await db.query<{ k: string; n: string; d: string }>(`select s.relid::text k,
+    pg_catalog.concat_ws('/', s.n_tup_ins, s.n_tup_upd, s.n_tup_del) n, ${describe('pg_class', 's.relid')} d
+    from pg_catalog.pg_stat_xact_all_tables s where s.schemaname not in ('pg_catalog', 'information_schema', 'pg_toast')
+    and s.schemaname !~ '^pg_(toast_)?temp'`);
+  return new Map(rows.map(r => [r.k, { n: r.n, d: r.d }]));
+}
+
+/** Existing relations (outside the system schemas) this transaction holds ROW EXCLUSIVE on: the lock every INSERT,
+ *  UPDATE, DELETE and MERGE takes on its target, even when it touches no row, whatever triggers, session_replication_role
+ *  or track_counts say. Only the end of the transaction or rolling back the savepoint that took it (which undoes the
+ *  write too) releases it. DDL takes other modes. */
+async function writeLocks(db: SandboxDb): Promise<{ k: string; d: string }[]> {
+  return db.query<{ k: string; d: string }>(`select distinct c.oid::text k, ${describe('pg_class', 'c.oid')} d
+    from pg_catalog.pg_locks l join pg_catalog.pg_class c on c.oid = l.relation join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    where l.locktype = 'relation' and l.pid = pg_catalog.pg_backend_pid() and l.mode = 'RowExclusiveLock' and c.relkind <> 'S'
+    and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`);
+}
+
 /**
  * Why the change's migrations can't be released, judged by what they do to a copy of main's database, or null.
  * `db` must be a connection to a sandbox that holds main's schema and nothing else of value: the migrations run on it
@@ -432,50 +457,44 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
  */
 export async function vetBySandbox(db: SandboxDb, migrations: MigrationFile[]): Promise<string | null> {
   const files = [...migrations].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const tag = `company_tripwire_${Math.random().toString(36).slice(2, 10)}`;
   const say = (why: string) => `On a copy of main's database, the migrations ${why}.`;
+  const existingData = 'Nothing in a migration may change existing data';
   await db.exec('begin isolation level repeatable read');
   try {
-    await db.exec(`set local search_path = pg_catalog, pg_temp;
-      create sequence pg_temp.${tag} minvalue 0 start with 0;
-      create function pg_temp.${tag}() returns trigger language plpgsql as $f$ begin
-        perform pg_catalog.setval('pg_temp.${tag}', tg_relid::pg_catalog.int8);
-        raise exception 'company sandbox: % on %.% while the migrations ran', tg_op, tg_table_schema, tg_table_name;
-      end $f$;
-      do $d$ declare r record; begin
-        for r in select c.oid from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-          where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'
-        loop
-          begin
-            execute pg_catalog.format('create trigger ${tag} before insert or update or delete or truncate on %s for each statement execute function pg_temp.${tag}()',
-              r.oid::pg_catalog.regclass);
-          exception when others then null; -- a table this session may not trigger
-          end;
-        end loop;
-      end $d$;`);
+    // Writes are let through, exactly as production would run them, and judged afterwards by what they left. (A trigger
+    // that raised on each write stopped the write in the sandbox only; a migration that caught the error and reset the
+    // trigger's record left no trace here while its write went through in production.)
+    await db.exec('set local search_path = pg_catalog, pg_temp');
     const xid = (await db.query<{ x: string }>('select pg_catalog.txid_current()::text x'))[0].x;
+    const writesBefore = await writes(db);
     const before = await snapshot(db);
+    const existing = new Set(before.get('relation')!.keys());
     await db.exec('set local search_path to default');
     for (const f of files) {
       try {
         await db.exec(f.sql);
       } catch (e) {
-        const msg = String((e as Error)?.message ?? e).slice(0, 300);
-        return /company sandbox: /.test(msg)
-          ? say(`write to an existing table while they run (${msg.replace(/^.*company sandbox: /, '')}). Nothing in a migration may change existing data`)
-          : `${f.name} fails on a copy of main's database: ${msg}`;
+        return `${f.name} fails on a copy of main's database: ${String((e as Error)?.message ?? e).slice(0, 300)}`;
       }
     }
     try {
       await db.exec('reset role; reset session authorization; set local search_path = pg_catalog, pg_temp');
-      const [now] = await db.query<{ x: string; tripped: string | null; replication: string }>(`select pg_catalog.txid_current()::text x,
-        pg_catalog.pg_sequence_last_value('pg_temp.${tag}')::text tripped, pg_catalog.current_setting('session_replication_role') replication`);
+      const [now] = await db.query<{ x: string; replication: string }>(`select pg_catalog.txid_current()::text x,
+        pg_catalog.current_setting('session_replication_role') replication`);
       if (now.x !== xid) return say('end or replace the transaction they run in (commit, rollback or the like), which a migration may not do');
       if (now.replication !== 'origin') return say('turn off triggers with session_replication_role, which a migration may not do');
-      if (now.tripped) {
-        const [t] = await db.query<{ d: string }>(`select coalesce(${describe('pg_class', `${Number(now.tripped)}::pg_catalog.oid`)}, 'a table') d`);
-        return say(`write to ${t.d} while they run, even if the error was caught. Nothing in a migration may change existing data`);
+      // This transaction's own row counters for every table that existed. They count each row inserted, updated or
+      // deleted whatever triggers or session_replication_role say, even inside a rolled-back savepoint, and cover tables
+      // this session can neither trigger nor read (auth.*, storage.* in real Supabase).
+      const writesAfter = await writes(db);
+      for (const [rel, n] of writesBefore) {
+        const a = writesAfter.get(rel);
+        if (a && a.n !== n.n) return say(`write to ${n.d} while they run (rows inserted/updated/deleted went from ${n.n} to ${a.n}). ${existingData}`);
       }
+      // The counters see only rows, and the sandbox's tables are empty (main's migrations, no data), so also: did any
+      // write statement run against an existing table at all. A superuser can't turn this off as with track_counts.
+      for (const l of await writeLocks(db)) if (existing.has(l.k))
+        return say(`write to ${l.d} while they run (an INSERT, UPDATE, DELETE or MERGE ran on it, even if no row was there). ${existingData}`);
       const after = await snapshot(db);
       const why = await newObjects(db, before, after) ?? rewritten(before, after) ?? changedExisting(before, after);
       return why ? say(why) : null;

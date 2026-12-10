@@ -45,13 +45,24 @@ describe('supabaseSandbox', () => {
     expect(await vet([M('20270101000000_notes.sql', ok)], () => { beats++; })).toBeNull();
     const p = cli.project();
     expect(p.migrations).toEqual(['20260718000001_init.sql', '20260719000002_more.sql']);
-    expect(p.config).toMatch(/^project_id = "quad-sandbox-[0-9a-f]{8}"\n\n\[db\]\nport = 55555\n\n\[db\.seed\]\nenabled = false\n$/);
+    expect(p.config).toMatch(/^project_id = "quad-sandbox-[0-9a-f]{8}"\n\n\[db\]\nport = 55555\nmajor_version = 15\n\n\[db\.seed\]\nenabled = false\n$/);
     expect(cli.calls.map(c => c.slice(1, -2).join(' '))).toEqual([
       `db start --workdir ${p.dir}`, `migration up --local --include-all --workdir ${p.dir}`, `stop --no-backup --workdir ${p.dir}`]);
     expect(cli.calls.every(c => c[0] === '/harness/node_modules/.bin/supabase' && c.at(-2) === 'cwd=/harness' && c.at(-1) === 'env=HOME,PATH')).toBe(true);
     expect(urls).toEqual(['postgresql://postgres:postgres@127.0.0.1:55555/postgres']);
     expect(existsSync(p.dir)).toBe(false);
     expect(beats).toBeGreaterThan(0);
+  });
+
+  it('picks a port in the range shift.yml closes to the worker', async () => {
+    for (let n = 0; n < 5; n++) {
+      const cli = fakeCli();
+      const { port: _p, ...noPort } = base(cli);
+      await supabaseSandbox(noPort)([M('20270101000000_x.sql', 'select 1;')]);
+      const port = Number(/\nport = (\d+)\n/.exec(cli.project().config)![1]);
+      expect(port).toBeGreaterThanOrEqual(55_000);
+      expect(port).toBeLessThanOrEqual(59_999);
+    }
   });
 
   it('returns the refusal the sandbox gives', async () => {

@@ -6,6 +6,12 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { vetBySandbox, type MigrationFile, type SandboxDb } from './sandbox.js';
 
+/** Production's Postgres major version. Quad's supabase/config.toml records none, so this is Supabase's long-standing
+ *  default for hosted projects; change it with production. */
+export const PROD_MAJOR_VERSION = 15;
+/** The sandbox's ports: shift.yml rejects the worker's connections to this range. */
+export const SANDBOX_PORTS = [55_000, 60_000] as const;
+
 /** The names `supabase db push` applies: <version>_<name>.sql directly in supabase/migrations. Anything else it skips. */
 const PUSHED = /^supabase\/migrations\/(\d+)_[^/]*\.sql$/;
 
@@ -64,15 +70,16 @@ export function supabaseSandbox(o: SupabaseSandboxOptions) {
     const pending = pendingMigrations(main, files);
     if (!pending.length) return null; // db push would apply nothing
     const dir = await mkdtemp(join(tmpdir(), 'quad-sandbox-'));
-    const port = o.port?.() ?? randomInt(55_000, 60_000);
+    const port = o.port?.() ?? randomInt(...SANDBOX_PORTS);
     const opts = { cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs ?? 8 * 60_000 };
     const timer = beat ? setInterval(beat, 30_000) : undefined;
     let db: Awaited<ReturnType<Connect>> | undefined;
     try {
       await mkdir(join(dir, 'supabase/migrations'), { recursive: true });
       // A project of its own (name and port), so it never meets a shift's local database; no seed, nothing else started.
+      // The port range is the one shift.yml closes to the worker. The Postgres major version is production's.
       await writeFile(join(dir, 'supabase/config.toml'),
-        `project_id = "quad-sandbox-${randomBytes(4).toString('hex')}"\n\n[db]\nport = ${port}\n\n[db.seed]\nenabled = false\n`);
+        `project_id = "quad-sandbox-${randomBytes(4).toString('hex')}"\n\n[db]\nport = ${port}\nmajor_version = ${PROD_MAJOR_VERSION}\n\n[db.seed]\nenabled = false\n`);
       for (const m of main) {
         const name = /^supabase\/migrations\/([^/]+\.sql)$/.exec(m.name)?.[1];
         if (!name || name.startsWith('.')) throw new Error(`unexpected migration path on main: ${m.name.slice(0, 100)}`);

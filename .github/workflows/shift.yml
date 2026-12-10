@@ -55,6 +55,37 @@ jobs:
             echo "worker can read the harness checkout; refusing to start" >&2
             exit 1
           fi
+      - name: Fence the worker off the migration sandbox
+        run: |
+          set -euo pipefail
+          # The release vets migrations on a throwaway Postgres (company/harness/src/sandbox-supabase.ts) that listens on
+          # a port in 55000-59999 with the default password. The worker must not reach it, before or during the vet.
+          # Matched on the address the worker asked for (conntrack's original destination), so a port Docker NATs to a
+          # container is still caught, and the worker's own local database (127.0.0.1:54321-54329, NATed or proxied to
+          # a 172.16.0.0/12 bridge) still works. Each rule is added only if it is not there yet.
+          rule() { local t="$1"; shift; sudo "$t" -C OUTPUT "$@" 2>/dev/null || sudo "$t" -I OUTPUT "$@"; }
+          for t in iptables ip6tables; do
+            rule "$t" -m owner --uid-owner "$WORKER_USER" -p tcp --dport 55000:59999 -j REJECT
+            rule "$t" -m owner --uid-owner "$WORKER_USER" -p tcp -m conntrack --ctorigdstport 55000:59999 -j REJECT
+          done
+          # Containers' bridge addresses, asked for directly.
+          rule iptables -m owner --uid-owner "$WORKER_USER" -m conntrack --ctorigdst 172.16.0.0/12 -j REJECT
+          as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
+          # Nor may it drive Docker, which would reach every container.
+          if as_worker docker ps >/dev/null 2>&1; then
+            echo "worker can use docker; refusing to start" >&2
+            exit 1
+          fi
+          # Prove it: a listener in the range answers the runner and refuses the worker.
+          python3 -c 'import socket,time;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("127.0.0.1",55000));s.listen(8);time.sleep(30)' &
+          LISTENER=$!
+          trap 'kill "$LISTENER" 2>/dev/null || true' EXIT
+          for _ in $(seq 50); do timeout 1 bash -c '</dev/tcp/127.0.0.1/55000' 2>/dev/null && break; sleep 0.2; done
+          timeout 5 bash -c '</dev/tcp/127.0.0.1/55000'
+          if as_worker timeout 5 bash -c '</dev/tcp/127.0.0.1/55000' 2>/dev/null; then
+            echo "worker can reach the sandbox port range; refusing to start" >&2
+            exit 1
+          fi
       - name: Browser system libraries
         if: contains(inputs.needs, 'browser')
         run: |
@@ -73,6 +104,7 @@ jobs:
           SUPABASE="$GITHUB_WORKSPACE/company/harness/node_modules/.bin/supabase"
           DB="$RUNNER_TEMP/localdb"
           mkdir -p "$DB/supabase/migrations"
+          # Its ports (54321-54329) stay below 55000-59999, the range closed to the worker for the migration sandbox.
           printf '%s\n' 'project_id = "quad-local"' '[api]' 'enabled = true' '[db]' 'port = 54322' > "$DB/supabase/config.toml"
           find "$WORK_DIR/supabase/migrations" -maxdepth 1 -type f -name '*.sql' ! -type l -exec cp {} "$DB/supabase/migrations/" \; 2>/dev/null || true
           if [ -f "$WORK_DIR/supabase/seed.sql" ] && [ ! -L "$WORK_DIR/supabase/seed.sql" ]; then cp "$WORK_DIR/supabase/seed.sql" "$DB/supabase/seed.sql"; fi

@@ -183,8 +183,8 @@ describe('vetBySandbox', () => {
     expect(await why(MORE_ATTACKS.domain_writer)).toMatch(/type public\.d, which calls public\.wipe0\(\)/);
     expect(await why(MORE_ATTACKS.operator_index)).toMatch(/calls public\.eq\(integer,integer\)/);
     expect(await why(MORE_ATTACKS.default_notify)).toMatch(/pg_notify\(text,text\), a built-in that acts outside the row/);
-    expect(await why(MORE_ATTACKS.update)).toMatch(/write to an existing table .*UPDATE on public\.other/);
-    expect(await why(MORE_ATTACKS.update_caught)).toMatch(/write to table public\.other while they run, even if the error was caught/);
+    expect(await why(MORE_ATTACKS.update)).toMatch(/write to table public\.other while they run/);
+    expect(await why(MORE_ATTACKS.update_caught)).toMatch(/write to table public\.other while they run/);
   });
 
   it.each(Object.entries(LASTING_ATTACKS))('refuses %s, which a rollback cannot undo', async (_name, sql) => {
@@ -196,6 +196,23 @@ describe('vetBySandbox', () => {
 
   it('passes the whole probe9 feature and the realistic probe6 forms through both layers', async () => {
     for (const sql of [STUDY_GOALS, ...PROBE6_ALLOWED]) {
+      expect(vetMigrations(one(sql)), sql).toBeNull();
+      for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql)), sql).toBeNull();
+    }
+  });
+
+  it('agrees with the text layer on defaults for existing tables: volatile ones are refused by both, stable ones pass both', async () => {
+    for (const d of ['gen_random_uuid()', 'random()', 'clock_timestamp()']) {
+      const sql = `alter table essays add column z ${d === 'random()' ? 'float8' : d === 'gen_random_uuid()' ? 'uuid' : 'timestamptz'} default ${d};`;
+      expect(vetMigrations(one(sql)), sql).not.toBeNull();
+      for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql)), sql).not.toBeNull();
+    }
+    for (const sql of ['alter table essays add column z serial;']) {
+      expect(vetMigrations(one(sql)), sql).not.toBeNull();
+      expect(await vetBySandbox(full, one(sql)), sql).not.toBeNull();
+    }
+    for (const sql of ['alter table essays add column z timestamptz default now();', "alter table essays add column z text not null default 'x';",
+      'alter table essays add column z timestamptz default statement_timestamp();']) {
       expect(vetMigrations(one(sql)), sql).toBeNull();
       for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql)), sql).toBeNull();
     }
@@ -224,6 +241,61 @@ describe('vetBySandbox', () => {
   });
 });
 
+/** Writes behind turned-off triggers, session_replication_role or track_counts, or a caught error. */
+const QUIET_WRITES: Record<string, string> = {
+  disable_trigger_all: 'alter table public.other disable trigger all; update public.other set v = 0; alter table public.other enable trigger all;',
+  disable_trigger_user: 'alter table public.other disable trigger user; update public.other set v = 0; alter table public.other enable trigger user;',
+  replication_role: 'set session_replication_role = replica; update public.other set v = 0; set session_replication_role = origin;',
+  replication_role_local: 'set local session_replication_role = replica; delete from public.essays; set local session_replication_role = origin;',
+  replication_role_insert: "set session_replication_role = replica; insert into public.other values (1); set session_replication_role = default;",
+  reset_stats: "alter table public.other disable trigger all; update public.other set v = 0; alter table public.other enable trigger all; select pg_stat_reset(); select pg_stat_reset_single_table_counters('public.other'::regclass); select pg_stat_clear_snapshot();",
+  track_counts_off: 'set track_counts = off; alter table public.other disable trigger all; update public.other set v = 0; alter table public.other enable trigger all; reset track_counts;',
+  track_counts_off_delete: 'set local track_counts = off; set local session_replication_role = replica; delete from public.essays; set local session_replication_role = origin; set local track_counts = on;',
+  // Round 4's tripwire raised on each write and kept a record in a temp sequence; this caught the error and reset it.
+  reset_tripwire: "do $$ declare r record; begin begin update public.other set v = 0; exception when others then null; end; for r in select c.oid::regclass n from pg_class c where relkind = 'S' and relnamespace = pg_my_temp_schema() loop execute format('select setval(%L, 0, false)', r.n); end loop; end $$;",
+  set_role_toggle: 'set role postgres; alter table public.other disable trigger all; update public.other set v = 9; alter table public.other enable trigger all; reset role;',
+};
+
+describe('writes to existing tables', () => {
+  // The production sandbox's tables are empty (main's migrations, no data): each route must be refused there too.
+  it.each(Object.entries(QUIET_WRITES))('refuses %s, with rows and on empty tables', async (_name, sql) => {
+    for (const empty of [false, true]) {
+      const db = await stubSandbox({ empty });
+      try {
+        expect(await vetBySandbox(db, one(sql)), `empty=${empty}`).toMatch(/write to table public\.(other|essays) while they run/);
+        if (!empty) expect((await db.query<{ v: number }>('select v from public.other'))[0].v).toBe(5);
+      } finally { await db.close(); }
+    }
+  });
+
+  it('refuses a write its savepoint undid where the counters saw rows; on empty tables nothing happened, as in production', async () => {
+    const sql = 'alter table public.other disable trigger all; savepoint s; update public.other set v = 0; rollback to savepoint s; alter table public.other enable trigger all;';
+    const [full, empty] = await Promise.all([stubSandbox(), stubSandbox({ empty: true })]);
+    try {
+      expect(await vetBySandbox(full, one(sql))).toMatch(/write to table public\.other while they run \(rows inserted\/updated\/deleted went from/);
+      expect(await vetBySandbox(empty, one(sql))).toBeNull();
+    } finally { await full.close(); await empty.close(); }
+  });
+
+  it('refuses writes to a table no trigger can be put on (as auth.* in real Supabase)', async () => {
+    const db = await stubSandbox();
+    try {
+      // Like Supabase (where the sandbox's role does not own auth.*), nothing here may put a trigger on auth tables.
+      await db.exec(`create function public.no_auth_triggers() returns event_trigger language plpgsql as $$ begin
+          if exists (select 1 from pg_catalog.pg_event_trigger_ddl_commands() c where c.object_identity ~ ' on auth\\.') then
+            raise exception 'no triggers on auth tables'; end if; end $$;
+        create event trigger no_auth_triggers on ddl_command_end when tag in ('CREATE TRIGGER') execute function public.no_auth_triggers();`);
+      await expect(db.exec('create trigger t before insert on auth.users for each statement execute function suppress_redundant_updates_trigger()'))
+        .rejects.toThrow(/no triggers on auth tables/);
+      for (const sql of ['insert into auth.users (id) values (gen_random_uuid());', "update auth.users set email = 'x';",
+        'set local track_counts = off; set local session_replication_role = replica; delete from auth.users; set local session_replication_role = origin;'])
+        expect(await vetBySandbox(db, one(sql)), sql).toMatch(/write to table (auth\.users|public\.profiles) while they run/);
+      expect(await vetBySandbox(db, one(STUDY_GOALS))).toBeNull();
+      expect((await db.query<{ n: number }>('select count(*)::int n from auth.users'))[0].n).toBe(1);
+    } finally { await db.close(); }
+  });
+});
+
 describe('the built-in denylist', () => {
   it('denies what acts outside the row and allows the everyday built-ins', async () => {
     const db = await stubSandbox({ empty: true });
@@ -234,7 +306,7 @@ describe('the built-in denylist', () => {
       for (const n of ['setval', 'nextval', 'pg_advisory_lock', 'pg_try_advisory_lock', 'lo_import', 'lo_unlink', 'loread', 'lowrite', 'pg_read_file',
         'pg_read_binary_file', 'pg_ls_dir', 'pg_stat_file', 'pg_terminate_backend', 'pg_cancel_backend', 'set_config', 'pg_notify', 'pg_sleep',
         'query_to_xml', 'table_to_xml', 'ts_stat', 'pg_reload_conf', 'pg_switch_wal', 'pg_create_logical_replication_slot', 'pg_logical_emit_message',
-        'pg_stat_reset', 'pg_export_snapshot', 'brin_summarize_range', 'gin_clean_pending_list', 'setseed'])
+        'pg_stat_reset', 'pg_export_snapshot', 'brin_summarize_range', 'gin_clean_pending_list', 'setseed', 'pg_input_is_valid', 'pg_input_error_info'])
         expect(denied, n).toContain(n);
       for (const n of ['now', 'lower', 'upper', 'length', 'char_length', 'gen_random_uuid', 'jsonb_build_object', 'to_tsvector', 'date_trunc',
         'current_setting', 'btrim', 'abs', 'round', 'timezone', 'array_length', 'random'])
@@ -242,7 +314,8 @@ describe('the built-in denylist', () => {
       // A volatile built-in that is not on VOLATILE_OK is refused too, denylisted or not.
       expect(VOLATILE_OK.has('pg_relation_size') || deniedBuiltin('pg_relation_size')).toBe(false);
       for (const fn of ['pg_sleep(0)', "pg_read_file('x')", "pg_stat_file('x')", 'lo_creat(-1)', "set_config('x', 'y', true)",
-        'pg_try_advisory_lock(1)', "query_to_xml('select 1', true, true, '')", "pg_relation_size('essays')"])
+        'pg_try_advisory_lock(1)', "query_to_xml('select 1', true, true, '')", "pg_relation_size('essays')",
+        "pg_input_is_valid('1', 'int4')", "(pg_input_error_info('x', 'int4')).message"])
         expect(await vetBySandbox(db, one(`alter table essays add column z text default (${fn})::text;`)), fn).toMatch(/built-in/);
       expect(await vetBySandbox(db, one('alter table essays add column z timestamptz default clock_timestamp();'))).toMatch(/rewrite/);
       expect(await vetBySandbox(db, one("alter table essays add column z text default lower('X');"))).toBeNull();
