@@ -42,10 +42,11 @@ export async function getSettings(sql: Sql): Promise<Settings> {
     boost_cap: s.boost_cap == null ? null : Number(s.boost_cap) };
 }
 
-export async function setBoost(sql: Sql, cap: number, days: number, now: Date): Promise<Date> {
+export async function setBoost(sql: Sql, cap: number, now: Date): Promise<Date> {
   if (!(cap >= 0.5 && cap <= 0.9)) throw new Error(`boost cap must be between 0.5 and 0.9, got ${cap}`);
-  if (!(days > 0 && days <= 30)) throw new Error(`boost days must be greater than 0 and at most 30, got ${days}`);
-  const until = new Date(now.getTime() + days * 86_400_000);
+  const [r] = await sql.q<{ resets_at: Date | null }>("select resets_at from usage where window_type = 'seven_day'");
+  // Ends at the next weekly reset; 7 days is a placeholder until recordRateLimit learns the real one.
+  const until = r?.resets_at && r.resets_at > now ? r.resets_at : new Date(now.getTime() + 7 * 86_400_000);
   await sql.q('update settings set boost_cap = $1, boost_until = $2 where id = 1', [cap, until]);
   return until;
 }
@@ -69,6 +70,10 @@ export async function recordRateLimit(sql: Sql, info: SDKRateLimitInfo): Promise
      on conflict (window_type) do update set status = excluded.status, utilization = coalesce(excluded.utilization, usage.utilization),
        resets_at = coalesce(excluded.resets_at, case when usage.resets_at > now() then usage.resets_at end), updated_at = now()`,
     [info.rateLimitType ?? 'unknown', info.status, normUtil(info.utilization), resetDate(info.resetsAt)]);
+  const reset = resetDate(info.resetsAt);
+  if (info.rateLimitType === 'seven_day' && reset) {
+    await sql.q('update settings set boost_until = $1 where id = 1 and boost_until is not null and boost_until > now() and boost_until > $1', [reset]);
+  }
 }
 
 export function totalTokens(mu: Record<string, ModelUsage>): number {

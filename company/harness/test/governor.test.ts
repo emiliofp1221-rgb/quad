@@ -124,27 +124,59 @@ describe('governor', () => {
       expect(gate(now, settings, warn, none).open).toBe(false);
     });
 
-    it('accepts the exact bounds', async () => {
+    it('accepts the exact cap bounds', async () => {
       const sql = await freshNotebook();
-      await expect(setBoost(sql, 0.5, 30, now)).resolves.toBeInstanceOf(Date);
-      await expect(setBoost(sql, 0.9, 30, now)).resolves.toBeInstanceOf(Date);
+      await expect(setBoost(sql, 0.5, now)).resolves.toBeInstanceOf(Date);
+      await expect(setBoost(sql, 0.9, now)).resolves.toBeInstanceOf(Date);
     });
 
     it('a boost ending exactly now is expired', () => {
       expect(effectiveCap({ ...settings, boost_cap: 0.75, boost_until: now }, now)).toBe(0.5);
     });
 
+    describe('weekly reset', () => {
+      const sec = (d: Date) => Math.floor(d.getTime() / 1000);
+      const days = (n: number) => new Date(now.getTime() + n * 86_400_000);
+      const until = async (sql: Awaited<ReturnType<typeof freshNotebook>>) => (await getSettings(sql)).boost_until!.getTime();
+
+      it('(f) ends at the known seven_day reset', async () => {
+        const sql = await freshNotebook();
+        await sql.q("insert into usage (window_type, status, utilization, resets_at, updated_at) values ('seven_day','allowed',0.2,$1,$2)", [days(3), now]);
+        expect((await setBoost(sql, 0.75, now)).getTime()).toBe(days(3).getTime());
+        expect(await until(sql)).toBe(days(3).getTime());
+      });
+
+      it('(g) falls back to 7 days, then clamps when the weekly reset arrives', async () => {
+        const sql = await freshNotebook();
+        expect((await setBoost(sql, 0.75, now)).getTime()).toBe(days(7).getTime());
+        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.3, resetsAt: sec(days(2)) });
+        expect(await until(sql)).toBe(days(2).getTime());
+      });
+
+      it('(h) a five_hour event leaves the boost alone', async () => {
+        const sql = await freshNotebook();
+        await setBoost(sql, 0.75, now);
+        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.3, resetsAt: sec(days(1)) });
+        expect(await until(sql)).toBe(days(7).getTime());
+      });
+
+      it('(i) a later seven_day reset does not extend the boost', async () => {
+        const sql = await freshNotebook();
+        await setBoost(sql, 0.75, now);
+        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.3, resetsAt: sec(days(10)) });
+        expect(await until(sql)).toBe(days(7).getTime());
+      });
+    });
+
     it('setBoost validates its inputs', async () => {
       const sql = await freshNotebook();
-      await expect(setBoost(sql, 0.95, 7, now)).rejects.toThrow(/cap/);
-      await expect(setBoost(sql, 0.4, 7, now)).rejects.toThrow(/cap/);
-      await expect(setBoost(sql, 0.75, 0, now)).rejects.toThrow(/days/);
-      await expect(setBoost(sql, 0.75, 31, now)).rejects.toThrow(/days/);
+      await expect(setBoost(sql, 0.95, now)).rejects.toThrow(/cap/);
+      await expect(setBoost(sql, 0.4, now)).rejects.toThrow(/cap/);
     });
 
     it('setBoost round-trips and clearBoost restores the normal cap', async () => {
       const sql = await freshNotebook();
-      const until = await setBoost(sql, 0.75, 7, now);
+      const until = await setBoost(sql, 0.75, now);
       expect(until.getTime()).toBe(now.getTime() + 7 * 86_400_000);
       const s = await getSettings(sql);
       expect(s.boost_cap).toBeCloseTo(0.75);
