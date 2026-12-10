@@ -1,7 +1,7 @@
 // First line of defence only. Glob and quote obfuscation (`cat /pr?c/self/environ`, `cat .e[n]v`) is out of
 // scope here: process isolation (separate Unix user, own clone) covers it.
 import picomatch from 'picomatch';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { realpathSync } from 'node:fs';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { LOCKED_GLOBS } from './checks.js';
@@ -414,7 +414,21 @@ function reachesProc(abs: string): boolean {
   return root === '/' || /^\/proc(\/|$)/.test(root);
 }
 
-export function denyReason(tool: string, input: Record<string, unknown>, cwd: string): string | null {
+/** The real path of `p`, through its nearest existing ancestor (the file itself may not exist yet). */
+function realish(p: string): string {
+  let head = p, tail = '';
+  for (;;) {
+    try { return join(realpathSync(head), tail); } catch {
+      const up = dirname(head);
+      if (up === head) return p;
+      tail = tail ? join(basename(head), tail) : basename(head);
+      head = up;
+    }
+  }
+}
+
+/** `alt`: the other spelling of the work dir (as given, when `cwd` is its real path). File writes are judged against both. */
+export function denyReason(tool: string, input: Record<string, unknown>, cwd: string, alt?: string): string | null {
   if (WRITE_TOOLS.has(tool) || tool === 'Read' || tool === 'Grep' || tool === 'Glob') {
     for (const p of pathStrings(tool, input)) {
       const abs = resolve(cwd, p);
@@ -427,13 +441,18 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
     const p = pathStrings(tool, input)[0];
     if (!p) return null;
     const abs = resolve(cwd, p);
-    const rel = relative(cwd, abs);
-    const outside = rel.startsWith('..') || isAbsolute(rel);
-    // Locked paths first: the checkout itself may live under /tmp.
-    if (!outside && (locked(rel) || PROT_REL.test(rel))) return `${rel} is locked: only the owner changes the engine, workflows and dashboard.`;
-    if (abs.startsWith('/tmp/')) return null;
-    if (outside) return 'Writing outside the Quad checkout is not allowed.';
-    return null;
+    // Locked paths first, for the path as given and its real path, against both spellings of the work dir:
+    // on macOS /tmp is /private/tmp, and the checkout itself may live there.
+    let inside = false;
+    for (const root of new Set([cwd, alt ?? cwd])) for (const x of new Set([abs, realish(abs)])) {
+      const rel = relative(root, x);
+      if (rel.startsWith('..') || isAbsolute(rel)) continue;
+      inside = true;
+      if (locked(rel) || PROT_REL.test(rel)) return `${rel} is locked: only the owner changes the engine, workflows and dashboard.`;
+    }
+    // /tmp is open only for paths under neither spelling of the work dir.
+    if (inside || abs.startsWith('/tmp/')) return null;
+    return 'Writing outside the Quad checkout is not allowed.';
   }
   if (tool === 'Bash') {
     const cmd = String(input.command ?? '');
@@ -444,8 +463,8 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
 
 export function guardHooks(workDir: string, onDeny?: (tool: string, reason: string, input: Record<string, unknown>, toolUseId: string) => void): Options['hooks'] {
   // The CLI runs in the real path of the work dir (on macOS /var/folders/… is /private/var/folders/…), and so do the paths the
-  // model writes. Judge against that, or every write in the checkout reads as outside it. A file tool given the other spelling reads as
-  // outside and is refused; a shell command is checked against both spellings, since it has no outside rule to catch it.
+  // model writes. Judge against that, or every write in the checkout reads as outside it. Both spellings are checked, for file tools
+  // (denyReason's alt) and for shell commands alike.
   let cwd = workDir;
   try { cwd = realpathSync(workDir); } catch { /* not made yet (tests): keep it as given */ }
   return {
@@ -457,7 +476,7 @@ export function guardHooks(workDir: string, onDeny?: (tool: string, reason: stri
         try {
           if (input.hook_event_name !== 'PreToolUse') return {};
           const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
-          const reason = denyReason(input.tool_name, toolInput, cwd)
+          const reason = denyReason(input.tool_name, toolInput, cwd, workDir)
             ?? (input.tool_name === 'Bash' && cwd !== workDir ? denyReason('Bash', toolInput, workDir) : null);
           if (!reason) return {};
           onDeny?.(input.tool_name, reason, toolInput, input.tool_use_id);

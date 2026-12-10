@@ -64,6 +64,25 @@ describe('guards', () => {
     } finally { rmSync(base, { recursive: true, force: true }); }
   });
 
+  it('keeps locked paths locked under every spelling of a work dir in /tmp', async () => {
+    // macOS: /tmp is /private/tmp. The /tmp spelling must not read as "outside, under /tmp" and slip through.
+    const work = mkdtempSync('/tmp/guard-tmpwork-');
+    try {
+      const fn = guardHooks(work)!.PreToolUse![0].hooks[0];
+      const call = (tool_name: string, file_path: string) => fn({ hook_event_name: 'PreToolUse', tool_name, tool_input: { file_path }, tool_use_id: 't',
+        session_id: 's', transcript_path: '', cwd: work } as never, 't', { signal: new AbortController().signal });
+      const denied = { hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/locked/) } };
+      const real = realpathSync(work);
+      for (const w of new Set([work, real])) {
+        expect(await call('Write', `${w}/dashboard/x.md`), w).toMatchObject(denied);
+        expect(await call('Edit', `${w}/company/harness/src/shift.ts`), w).toMatchObject(denied);
+        expect(await call('Write', `${w}/src/app/x.ts`), w).toEqual({});
+      }
+      expect(await call('Write', '/tmp/scratch-elsewhere.txt')).toEqual({});
+      expect(await call('Write', 'dashboard/x.md')).toMatchObject(denied);
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+
   it('returns a deny decision from the hook', async () => {
     const denied: string[] = [];
     const hooks = guardHooks(cwd, (t) => denied.push(t))!;
