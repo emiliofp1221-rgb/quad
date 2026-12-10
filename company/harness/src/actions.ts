@@ -11,7 +11,12 @@ import type { Review, Finding } from './types.js';
 export interface Ctx {
   sql: Sql; gh: GitHubPort; cfg: ChecksConfig; roles: Map<string, Role>;
   employee: string; role: Role;
-  release: (item: WorkItem, by: string) => Promise<string>;
+  /** beat: call while a long release waits, so the shift's stall watchdog knows it is alive. */
+  release: (item: WorkItem, by: string, beat?: () => void) => Promise<string>;
+  /** The commit this shift checked out for the employee (shifts.checked_out_sha). A review is stamped with it. */
+  checkedOutSha?: string | null;
+  /** Marks the shift as making progress. */
+  progress?: () => void;
 }
 
 export class Refusal extends Error {}
@@ -257,6 +262,7 @@ async function arbitrate(ctx: Ctx, w: WorkItem, check: string, reviewId: number)
 export async function submitReview(ctx: Ctx, workItem: number, check: string, verdict: 'pass' | 'block', findings: { where: string; why: string; fix: string }[]) {
   const w = await getItem(ctx, workItem);
   if (!ctx.role.owns_checks.includes(check)) refuse(`You don't own the ${check} check.`);
+  if (w.owner && w.owner === ctx.employee) refuse(`You built #${w.id}, so you can't review it.`);
   if (verdict === 'block' && !findings.length) refuse('A block must list findings: where it is, why it is wrong, and what would fix it.');
   const clean = verdict === 'pass' ? [] : findings.map(({ where, why, fix }) => ({ where, why, fix }));
   const insert = async (sha: string) => (await ctx.sql.q<{ id: number }>(
@@ -278,7 +284,15 @@ export async function submitReview(ctx: Ctx, workItem: number, check: string, ve
   if (w.stage !== 'checks' || !w.pr) refuse(`#${w.id} has no change waiting for review (stage: ${w.stage}).`);
   const info = await ctx.gh.prInfo(w.pr!);
   if (info.state !== 'open') refuse(`PR #${w.pr} is ${info.state}.`);
-  const id = await insert(info.headSha);
+  const read = ctx.checkedOutSha;
+  if (!read) refuse('This shift has no checked-out commit, so the review cannot be tied to what you read.');
+  if (read !== info.headSha) {
+    await enqueueFor(ctx, checkOwner(check, ctx.cfg), { kind: `check:${check}`, priority: PRIORITY.check, work_item: w.id,
+      note: `PR #${w.pr} moved to ${info.headSha.slice(0, 7)}. Review that commit.` });
+    refuse(`PR #${w.pr} moved from ${read!.slice(0, 7)}, the commit you read, to ${info.headSha.slice(0, 7)}. Your review was not recorded. `
+      + `A new ${check} check is queued for the new commit. End your shift.`);
+  }
+  const id = await insert(read!);
   if (verdict === 'block') {
     if ((await blockCount(ctx, w.id, check)) >= 3) await arbitrate(ctx, w, check, id);
     else if (w.owner) await enqueueFor(ctx, roleIdOf(w.owner), { kind: 'fix', priority: PRIORITY.fix, work_item: w.id, employee: w.owner, note: `Review #${id} (${check}) blocked the change.` });
@@ -327,5 +341,5 @@ export async function ruleOnFinding(ctx: Ctx, reviewId: number, finding: number,
 
 export async function release(ctx: Ctx, workItem: number) {
   if (!is(ctx, 'release-manager')) refuse('Only the release manager releases.');
-  return ctx.release(await getItem(ctx, workItem), ctx.employee);
+  return ctx.release(await getItem(ctx, workItem), ctx.employee, ctx.progress);
 }

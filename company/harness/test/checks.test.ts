@@ -28,7 +28,7 @@ describe('checks', () => {
   });
 
   it('role changes owe security and the CEO', () => {
-    expect(owedChecks([f('company/roles/engineer.md', 50)], cfg)).toEqual(['ceo-approval', 'security']);
+    expect(owedChecks([f('company/roles/engineer.md', 50)], cfg)).toEqual(['ceo-approval', 'code-review', 'security']);
     expect(checkOwner('ceo-approval', cfg)).toBe('ceo');
   });
 
@@ -46,5 +46,15 @@ describe('checks', () => {
 
   it('flags changes to locked paths', () => {
     expect(touchesLocked([f('company/harness/src/shift.ts'), f('.github/workflows/ci.yml'), f('src/a.ts')])).toEqual(['company/harness/src/shift.ts', '.github/workflows/ci.yml']);
+  });
+
+  it('flags locked paths whatever their case', () => {
+    expect(touchesLocked([f('Company/Harness/src/shift.ts'), f('.GitHub/workflows/ci.yml'), f('DASHBOARD/x.html'), f('company/Checks.json')]))
+      .toEqual(['Company/Harness/src/shift.ts', '.GitHub/workflows/ci.yml', 'DASHBOARD/x.html', 'company/Checks.json']);
+  });
+
+  it('every changed file owes code review, docs and dotfiles included', () => {
+    for (const p of ['README.md', '.env.production', '.npmrc', 'scripts/deploy.sh', 'docs/notes.txt', 'public/logo.png'])
+      expect(owedChecks([f(p, 2)], cfg), p).toContain('code-review');
   });
 });

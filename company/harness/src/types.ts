@@ -1,5 +1,5 @@
 export type ModelAlias = 'fable' | 'opus' | 'sonnet' | 'haiku';
-export type Stage = 'debate' | 'decided' | 'plan' | 'design' | 'build' | 'checks' | 'released' | 'rejected' | 'parked';
+export type Stage = 'debate' | 'decided' | 'plan' | 'design' | 'build' | 'checks' | 'released' | 'rejected' | 'parked' | 'broken';
 
 export interface WorkItem {
   id: number; kind: 'idea' | 'bug' | 'change'; title: string; body: string; stage: Stage;

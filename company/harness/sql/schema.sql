@@ -28,7 +28,7 @@ create table if not exists work_items (
   kind text not null check (kind in ('idea','bug','change')),
   title text not null,
   body text not null default '',
-  stage text not null check (stage in ('debate','decided','plan','design','build','checks','released','rejected','parked')),
+  stage text not null check (stage in ('debate','decided','plan','design','build','checks','released','rejected','parked','broken')),
   author text not null,
   owner text,
   size text check (size in ('small','medium','large')),
@@ -99,7 +99,8 @@ create table if not exists shifts (
   total_tokens bigint not null default 0,
   cost_usd real not null default 0,
   outcome text,
-  summary text
+  summary text,
+  checked_out_sha text
 );
 
 create table if not exists events (

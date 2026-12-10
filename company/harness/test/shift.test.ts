@@ -125,5 +125,7 @@ describe('runShift', () => {
     expect(gh.calls[0]).toBe('checkout w/1-deadline-reminders new');
     const [w] = await sql.q<{ branch: string; owner: string }>('select branch, owner from work_items');
     expect(w).toEqual({ branch: 'w/1-deadline-reminders', owner: 'engineer-1' });
+    const [s] = await sql.q<{ checked_out_sha: string }>('select checked_out_sha from shifts');
+    expect(s.checked_out_sha).toBe('sha1');
   });
 });

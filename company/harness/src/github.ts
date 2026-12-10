@@ -13,8 +13,9 @@ export interface GitHubPort {
   currentBranch(): Promise<string>;
   /** The employee's committed work compared with origin/main, plus whether uncommitted edits exist. Records the inspected commit for pushBranch. */
   localChanges(): Promise<{ files: ChangedFile[]; diff: string; dirty: boolean }>;
-  /** Shift start, before the employee runs. create=true: new branch from origin/main. create=false: the existing remote branch. */
-  checkout(branch: string, create: boolean): Promise<void>;
+  /** Shift start, before the employee runs. create=true: new branch from origin/main. create=false: the existing remote branch.
+   *  Returns the commit checked out, read from the harness clone. */
+  checkout(branch: string, create: boolean): Promise<string>;
   /** Pushes the commit the last localChanges() inspected. Never main. */
   pushBranch(branch: string): Promise<void>;
   openOrUpdatePr(branch: string, title: string, body: string): Promise<number>;
@@ -22,7 +23,11 @@ export interface GitHubPort {
   prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[] }>;
   /** Checks out the PR head, which must be headSha, in a harness-owned clone and returns that directory. */
   checkoutPr(pr: number, headSha: string): Promise<string>;
+  /** Paths whose content differs between origin/main and `sha`, from git in the harness-owned clone. */
+  changedSinceMain(sha: string): Promise<string[]>;
   ciGreen(sha: string): Promise<boolean>;
+  /** CI on `sha`: no run yet or still running is pending; any finished run that did not succeed is failure. */
+  ciState(sha: string): Promise<'success' | 'pending' | 'failure'>;
   merge(pr: number, headSha: string): Promise<string>;
   revert(sha: string): Promise<void>;
   productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout'>;
@@ -190,6 +195,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       const refs = ['main', ...(create ? [] : [branch])].map(b => `+refs/remotes/origin/${b}:refs/remotes/origin/${b}`);
       await wgit(['-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', o.harnessGitDir, ...refs]);
       await wgit(['checkout', '--quiet', '--force', '-B', branch, `origin/${create ? 'main' : branch}`, '--']);
+      return (await hgit(['rev-parse', '--verify', `refs/remotes/origin/${create ? 'main' : branch}^{commit}`])).trim();
     },
     async pushBranch(branch) {
       if (checkBranch(branch) === 'main') throw new Error('refusing to push main');
@@ -234,9 +240,19 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       await hgit(['clean', '-ffdxq']);
       return o.harnessGitDir;
     },
+    async changedSinceMain(sha) {
+      if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
+      await fetchMain();
+      return (await hgit(['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', 'refs/remotes/origin/main', sha, '--'])).split('\0').filter(Boolean);
+    },
     async ciGreen(sha) {
       const r = await api<{ check_runs: Array<{ status: string; conclusion: string | null }> }>(`${R}/commits/${sha}/check-runs?check_name=ci`);
       return r.check_runs.length > 0 && r.check_runs.every(c => c.status === 'completed' && c.conclusion === 'success');
+    },
+    async ciState(sha) {
+      const r = await api<{ check_runs: Array<{ status: string; conclusion: string | null }> }>(`${R}/commits/${sha}/check-runs?check_name=ci`);
+      if (r.check_runs.some(c => c.status === 'completed' && c.conclusion !== 'success')) return 'failure';
+      return r.check_runs.length > 0 && r.check_runs.every(c => c.status === 'completed') ? 'success' : 'pending';
     },
     async merge(pr, headSha) {
       const r = await api<{ sha: string }>(`${R}/pulls/${pr}/merge`, { method: 'PUT', body: JSON.stringify({ merge_method: 'squash', sha: headSha }) });
@@ -291,8 +307,9 @@ export function noGitHub(workDir: string): GitHubPort {
     async checkout(branch, create) {
       checkBranch(branch);
       await git(['checkout', '--quiet', ...(create ? ['-B', branch, 'origin/main'] : [branch]), '--']);
+      return (await git(['rev-parse', 'HEAD'])).trim();
     },
-    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, ciGreen: off, merge: off, revert: off, productionStatus: off,
+    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, ciGreen: off, ciState: off, merge: off, revert: off, productionStatus: off,
     async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
   };
 }

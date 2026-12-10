@@ -1,6 +1,6 @@
 {
   "checks": {
-    "code-review":   { "owner": "code-reviewer",          "when": ["**/*.{ts,tsx,js,mjs,cjs,sql,css,html,json,toml,yml,yaml}"] },
+    "code-review":   { "owner": "code-reviewer",          "when": ["**"] },
     "tests":         { "owner": "qa-tester",              "when": ["src/**", "api/**", "supabase/**", "tests/**", "index.html", "public/**", "package.json", "package-lock.json", "vite.config.ts", "playwright.config.ts"] },
     "security":      { "owner": "security-reviewer",      "when": ["api/**", "supabase/**", "src/auth/**", "src/lib/**", "src/app/billing/**", "vercel.json", "package.json", "package-lock.json", "company/**"] },
     "design":        { "owner": "design-critic",          "when": ["src/**/*.tsx", "src/styles/**", "index.html", "public/**"] },

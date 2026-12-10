@@ -54,7 +54,8 @@ export function checkStatus(owed: string[], reviews: Review[], sha: string): Rec
 
 export const allPassed = (s: Record<string, CheckState>) => Object.values(s).every(v => v === 'passed');
 
+/** Locked paths, matched without regard to case: `Company/Harness/x` is refused like `company/harness/x`. */
 export function touchesLocked(files: ChangedFile[]): string[] {
-  const m = matches(LOCKED_GLOBS);
+  const m = picomatch(LOCKED_GLOBS, { dot: true, nocase: true });
   return files.map(f => f.path).filter(p => m(p));
 }

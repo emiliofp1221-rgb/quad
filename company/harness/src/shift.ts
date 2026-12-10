@@ -94,16 +94,19 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   }, lim.tickMs);
 
   try {
+    let checkedOutSha: string | null = null;
     if (job.work_item != null) {
       const [w] = await d.sql.q<WorkItem>('select * from work_items where id = $1', [job.work_item]);
-      if (w?.branch) await d.gh.checkout(w.branch, false);
+      if (w?.branch) checkedOutSha = await d.gh.checkout(w.branch, false);
       else if (w && job.kind === 'build') {
         const branch = `w/${w.id}-${slug(w.title)}`;
-        await d.gh.checkout(branch, true);
+        checkedOutSha = await d.gh.checkout(branch, true);
         await d.sql.q('update work_items set branch = $2, owner = $3, updated_at = now() where id = $1', [w.id, branch, employee]);
       }
+      if (checkedOutSha) await d.sql.q('update shifts set checked_out_sha = $2 where id = $1', [shiftId, checkedOutSha]);
     }
-    const ctx: Ctx = { sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, employee, role, release: d.release };
+    const ctx: Ctx = { sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, employee, role, release: d.release,
+      checkedOutSha, progress: () => { lastProgress = Date.now(); } };
     const tools = officeTools(ctx, { progress: () => { lastProgress = Date.now(); }, end: (summary, next) => { ended = { summary, next }; } });
     const brief = await buildBriefing(d.sql, job, role, employee, d.handbook, now());
     const options: Options = {

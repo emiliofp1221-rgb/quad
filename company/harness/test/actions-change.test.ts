@@ -8,8 +8,8 @@ import type { GitHubPort } from '../src/github.js';
 let sql: Sql;
 let gh: ReturnType<typeof fakeGitHub>;
 const cfgP = loadChecks();
-const as = async (employee: string, g: GitHubPort = gh): Promise<A.Ctx> => ({ sql, gh: g, cfg: await cfgP, roles: ALL_ROLES, employee,
-  role: ALL_ROLES.get(employee.replace(/-\d+$/, ''))!, release: async () => 'released' });
+const as = async (employee: string, g: GitHubPort = gh, checkedOutSha: string | null = 'sha1'): Promise<A.Ctx> => ({ sql, gh: g, cfg: await cfgP, roles: ALL_ROLES, employee,
+  role: ALL_ROLES.get(employee.replace(/-\d+$/, ''))!, release: async () => 'released', checkedOutSha });
 const queued = async () => (await sql.q<{ role: string; kind: string; employee: string | null }>("select role, kind, employee from jobs where state = 'queued' order by id"))
   .map(j => `${j.role}:${j.kind}${j.employee ? '@' + j.employee : ''}`);
 const block = [{ where: 'src/app/PlannerPage.tsx:12', why: 'Crashes when the list is empty', fix: 'Guard the empty case' }];
@@ -81,6 +81,22 @@ describe('reviews', () => {
     expect(await queued()).toContain('release-manager:release');
     const [d] = await sql.q<{ what: string }>('select what from decisions');
     expect(d.what).toBe('refuted finding 1 of review #2');
+  });
+
+  it('stamps the commit the shift checked out, and refuses a review of a commit the PR has moved past', async () => {
+    await A.submitReview(await as('qa-tester'), 1, 'tests', 'pass', []);
+    expect((await sql.q<{ commit_sha: string }>('select commit_sha from reviews'))[0].commit_sha).toBe('sha1');
+    await sql.q("update jobs set state = 'done'");
+    await expect(A.submitReview(await as('code-reviewer', gh, 'sha0'), 1, 'code-review', 'pass', [])).rejects.toThrow(/moved from sha0, .* to sha1/);
+    expect(await sql.q('select 1 from reviews')).toHaveLength(1);
+    expect(await queued()).toEqual(['code-reviewer:check:code-review']);
+    await expect(A.submitReview(await as('code-reviewer', gh, null), 1, 'code-review', 'pass', [])).rejects.toThrow(/no checked-out commit/);
+  });
+
+  it('a builder cannot review their own change', async () => {
+    const own = { ...(await as('engineer-1')), role: { ...ALL_ROLES.get('engineer')!, owns_checks: ['code-review'] } };
+    await expect(A.submitReview(own, 1, 'code-review', 'pass', [])).rejects.toThrow(/You built #1/);
+    expect(await sql.q('select 1 from reviews')).toHaveLength(0);
   });
 
   it('only the release manager can release', async () => {

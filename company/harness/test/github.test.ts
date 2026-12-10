@@ -35,6 +35,9 @@ function fakeApi(o: { clock?: () => number; token?: string } = {}) {
       return json([{ filename: 'company/other/x.ts', previous_filename: 'company/harness/src/x.ts', status: 'renamed', additions: 0, deletions: 0 }]);
     if (path === '/repos/o/r/pulls/9') return json({ message: `boom ${o.token ?? 'ghs_x'} -----BEGIN RSA PRIVATE KEY-----abc` }, 500);
     if (path.startsWith('/repos/o/r/commits/abc/check-runs')) return json({ check_runs: [{ status: 'completed', conclusion: 'success' }] });
+    if (path.startsWith('/repos/o/r/commits/red/check-runs')) return json({ check_runs: [{ status: 'completed', conclusion: 'failure' }, { status: 'in_progress', conclusion: null }] });
+    if (path.startsWith('/repos/o/r/commits/busy/check-runs')) return json({ check_runs: [{ status: 'in_progress', conclusion: null }] });
+    if (path.startsWith('/repos/o/r/commits/none/check-runs')) return json({ check_runs: [] });
     if (path.startsWith('/repos/o/r/commits/old/check-runs')) {
       if (unauthorizedOnce) { unauthorizedOnce = false; return json({ message: 'Bad credentials' }, 401); }
       return json({ check_runs: [] });
@@ -72,6 +75,8 @@ describe('realGitHub API', () => {
     const gh = realGitHub({ ...opts, fetchFn: api.fetchFn });
     expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }] });
     expect(await gh.ciGreen('abc')).toBe(true);
+    expect([await gh.ciState('abc'), await gh.ciState('red'), await gh.ciState('busy'), await gh.ciState('none')])
+      .toEqual(['success', 'failure', 'pending', 'pending']);
     expect(api.seen[0]).toMatch(/^GET \/repos\/o\/r\/installation Bearer eyJ/);
     expect(api.mints()).toBe(1);
     expect(api.seen.at(-1)).toMatch(/Bearer ghs_x/);
@@ -146,6 +151,7 @@ describe('realGitHub git', () => {
     expect(local.diff).toMatch(/\+\+\+ b\/company\/other\/x\.ts/);
     await gh.pushBranch('w/1-move');
     expect(g(r.origin, 'rev-parse', 'refs/heads/w/1-move').trim()).toBe(g(r.work, 'rev-parse', 'HEAD').trim());
+    expect((await gh.changedSinceMain(g(r.work, 'rev-parse', 'HEAD').trim())).sort()).toEqual(['company/harness/src/x.ts', 'company/other/x.ts']);
     await expect(gh.pushBranch('main')).rejects.toThrow(/main/);
   });
 
@@ -160,7 +166,7 @@ describe('realGitHub git', () => {
     g(r.work, 'config', 'core.fsmonitor', evil);
     g(r.work, 'config', 'diff.external', evil);
     const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
-    await gh.checkout('w/2-new', true);
+    expect(await gh.checkout('w/2-new', true)).toBe(g(r.origin, 'rev-parse', 'refs/heads/main').trim());
     await writeFile(join(r.work, 'y.ts'), 'export const y = 2;\n');
     const safe = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
     g(r.work, ...safe, 'add', 'y.ts');
