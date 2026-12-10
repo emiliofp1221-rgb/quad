@@ -86,6 +86,19 @@ describe('governor', () => {
     expect(await readGate(sql, now)).toMatchObject({ open: true, fableOpen: false });
   });
 
+  it('readGate counts an in-flight shift at its reservation, and an ended one at what it used', async () => {
+    const sql = await freshNotebook();
+    await sql.q("insert into jobs (role, kind, priority) values ('architect','plan',50)");
+    await sql.q('update settings set daily_token_budget = 1000, fable_daily_tokens = 400 where id = 1');
+    await sql.q("insert into shifts (job, employee, model, billing, total_tokens, tokens, started_at) values (1,'architect','fable','subscription',10,'{\"reserved\":300}',$1)", [now]);
+    expect(await readGate(sql, now)).toMatchObject({ open: true, fableOpen: true });
+    await sql.q("insert into shifts (job, employee, model, billing, total_tokens, tokens, started_at) values (1,'architect','fable','subscription',900,'{\"reserved\":300}',$1)", [now]);
+    // 300 (reserved, 10 used) + 900 (more than its reservation) = 1200
+    expect(await readGate(sql, now)).toMatchObject({ open: false, fableOpen: false });
+    await sql.q("update shifts set ended_at = $1, tokens = '{}', total_tokens = 50", [now]);
+    expect(await readGate(sql, now)).toMatchObject({ open: true, fableOpen: true });
+  });
+
   it('counts tokens without cache reads', () => {
     expect(totalTokens({ opus: { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 1000, cacheCreationInputTokens: 20, webSearchRequests: 0, costUSD: 0, contextWindow: 0, maxOutputTokens: 0 } as never })).toBe(35);
   });

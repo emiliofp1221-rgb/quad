@@ -33,7 +33,7 @@ export function gate(now: Date, s: Settings, usage: UsageRow[], today: { total: 
   return { open: true, fableOpen, reason: fableOpen ? 'open' : 'open; fable daily share used', retryAt: null };
 }
 
-const nextUtcMidnight = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
+export const nextUtcMidnight = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
 const utcMidnight = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 export async function getSettings(sql: Sql): Promise<Settings> {
@@ -55,13 +55,21 @@ export async function clearBoost(sql: Sql): Promise<void> {
   await sql.q('update settings set boost_cap = null, boost_until = null where id = 1');
 }
 
+/**
+ * Today's tokens (UTC day). A shift that hasn't ended counts as the larger of what it has used and its reservation
+ * (half its token budget, stored by the shift in tokens->>'reserved'), so a burst of shifts can't all start on the same headroom.
+ */
+export async function tokensToday(sql: Sql, now: Date, exceptShift?: number): Promise<{ total: number; fable: number }> {
+  const [t] = await sql.q<{ total: string; fable: string }>(
+    `select coalesce(sum(t),0) as total, coalesce(sum(t) filter (where model = 'fable'),0) as fable from (
+       select model, case when ended_at is null then greatest(total_tokens, coalesce((tokens->>'reserved')::bigint, 0)) else total_tokens end as t
+         from shifts where started_at >= $1 and id <> $2) s`, [utcMidnight(now), exceptShift ?? -1]);
+  return { total: Number(t.total), fable: Number(t.fable) };
+}
+
 export async function readGate(sql: Sql, now: Date): Promise<Gate> {
   const usage = await sql.q<UsageRow>('select window_type, status, utilization, resets_at, updated_at from usage');
-  const [t] = await sql.q<{ total: string; fable: string }>(
-    `select coalesce(sum(total_tokens),0) as total,
-            coalesce(sum(total_tokens) filter (where model = 'fable'),0) as fable
-       from shifts where started_at >= $1`, [utcMidnight(now)]);
-  return gate(now, await getSettings(sql), usage, { total: Number(t.total), fable: Number(t.fable) });
+  return gate(now, await getSettings(sql), usage, await tokensToday(sql, now));
 }
 
 export async function recordRateLimit(sql: Sql, info: SDKRateLimitInfo): Promise<void> {

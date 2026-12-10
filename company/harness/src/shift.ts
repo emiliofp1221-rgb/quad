@@ -5,7 +5,7 @@ import type { ChecksConfig } from './checks.js';
 import { type Role, employeeIds, modelId } from './roles.js';
 import type { Job, WorkItem } from './types.js';
 import { getJob } from './jobs.js';
-import { readGate, getSettings, recordRateLimit, totalTokens } from './governor.js';
+import { readGate, getSettings, recordRateLimit, totalTokens, tokensToday, nextUtcMidnight } from './governor.js';
 import { guardHooks } from './guards.js';
 import { EventSink, eventsFrom } from './events.js';
 import { officeTools, type OfficeTool } from './office.js';
@@ -26,7 +26,7 @@ export interface ShiftDeps {
   /** Test seam for the isolated spawn. */
   spawnFn?: SpawnFn;
   run?: (prompt: string, options: Options, tools: OfficeTool[]) => AsyncIterable<SDKMessage>;
-  limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number };
+  limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number; beatMs?: number; endGraceMs?: number; abortWaitMs?: number };
   now?: () => Date;
 }
 
@@ -34,30 +34,49 @@ export type Outcome = 'done' | 'max_turns' | 'budget' | 'stalled' | 'timeout' | 
 export const BOUND_KINDS = ['fix', 'rebuttal', 'look-back'];
 
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
-const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'billing_error', 'account_on_hold']);
+const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'billing_error', 'account_on_hold', 'verification_required', 'cloud_credential_error']);
+const LIMIT_ERRORS = new Set(['rate_limit', 'overloaded']);
 
-/** Put a job back in the queue. undoAttempt=true when the shift's failure wasn't the job's fault (limits, auth). */
-async function requeue(sql: Sql, job: Job, notBefore: Date, note: string, undoAttempt: boolean) {
-  await sql.q(
-    `update jobs set state = 'queued', not_before = $2, note = $3, started_at = null,
-       employee = $4, attempts = attempts - $5 where id = $1`,
-    [job.id, notBefore, note, BOUND_KINDS.includes(job.kind) ? job.employee : null, undoAttempt ? 1 : 0]);
+/** The claim on a job: the id and the started_at (as text, to keep microseconds) of the dispatch this shift was started for. */
+interface Own { id: number; tok: string }
+/** True only while the job is still running under that same dispatch. $1 = id, $2 = token. */
+const OWNS = "id = $1 and state = 'running' and started_at::text = $2";
+
+/** Put a job back in the queue, if this shift still owns it. undoAttempt=true when the shift's failure wasn't the job's fault (limits, auth). */
+async function requeue(sql: Sql, own: Own, job: Job, notBefore: Date, note: string, undoAttempt: boolean): Promise<boolean> {
+  const r = await sql.q(
+    `update jobs set state = 'queued', not_before = $3, note = $4, started_at = null,
+       employee = $5, attempts = attempts - $6 where ${OWNS} returning id`,
+    [own.id, own.tok, notBefore, note, BOUND_KINDS.includes(job.kind) ? job.employee : null, undoAttempt ? 1 : 0]);
+  return r.length > 0;
 }
+
+/** Clear the employee's row, if this shift still owns the job. Call before the job's state changes. */
+const releaseEmployee = (sql: Sql, own: Own, employee: string) => sql.q(
+  `update employees set state = 'off', status_line = '', work_item = null, shift_started = null
+    where id = $1 and exists (select 1 from jobs where id = $2 and state = 'running' and started_at::text = $3)`,
+  [employee, own.id, own.tok]);
 
 export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   const now = d.now ?? (() => new Date());
+  // Claim check: only a job that is running under a dispatch may be worked. Anything else (reaped, finished, requeued) exits with no writes.
+  const [claim] = await d.sql.q<{ state: string; tok: string | null }>('select state, started_at::text as tok from jobs where id = $1', [jobId]);
+  if (!claim || claim.state !== 'running' || !claim.tok) return 'gated';
+  const own: Own = { id: jobId, tok: claim.tok };
   const job = await getJob(d.sql, jobId);
   const role = d.roles.get(job.role);
   if (!role) {
-    await d.sql.q("update jobs set state = 'failed', note = $2 where id = $1", [job.id, `No role file for ${job.role}.`]);
+    await d.sql.q(`update jobs set state = 'failed', note = $3 where ${OWNS}`, [own.id, own.tok, `No role file for ${job.role}.`]);
     return 'no_role';
   }
   const employee = job.employee ?? employeeIds(role)[0];
 
   const gate = await readGate(d.sql, now());
-  if (!gate.open || (role.model === 'fable' && !gate.fableOpen)) {
-    await requeue(d.sql, job, gate.retryAt ?? new Date(now().getTime() + 30 * 60_000), `Waited: ${gate.reason}.`, false);
-    await d.sql.q("update employees set state = 'off' where id = $1", [employee]);
+  const fableClosed = role.model === 'fable' && !gate.fableOpen;
+  if (!gate.open || fableClosed) {
+    await releaseEmployee(d.sql, own, employee);
+    const retryAt = !gate.open ? gate.retryAt ?? new Date(now().getTime() + 30 * 60_000) : nextUtcMidnight(now());
+    await requeue(d.sql, own, job, retryAt, `Waited: ${gate.reason}.`, false);
     return 'gated';
   }
 
@@ -68,9 +87,12 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   if (credits && d.secrets.apiKey) authEnv.ANTHROPIC_API_KEY = d.secrets.apiKey;
   if (!credits && d.secrets.oauthToken) authEnv.CLAUDE_CODE_OAUTH_TOKEN = d.secrets.oauthToken;
 
+  const claimed = await d.sql.q(`update jobs set attempts = attempts + 1, employee = $3 where ${OWNS} returning id`, [own.id, own.tok, employee]);
+  if (!claimed.length) return 'gated';
+  // The shift's reservation against the daily caps while it runs: half its token budget (see governor.tokensToday).
   const [{ id: shiftId }] = await d.sql.q<{ id: number }>(
-    'insert into shifts (job, employee, model, billing) values ($1,$2,$3,$4) returning id', [job.id, employee, role.model, billing]);
-  await d.sql.q('update jobs set attempts = attempts + 1, employee = $2 where id = $1', [job.id, employee]);
+    'insert into shifts (job, employee, model, billing, tokens) values ($1,$2,$3,$4,$5::jsonb) returning id',
+    [job.id, employee, role.model, billing, JSON.stringify({ reserved: Math.floor(role.shift_token_budget / 2) })]);
   await d.sql.q(
     `insert into employees (id, role, state, work_item, status_line, shift_started) values ($1,$2,'working',$3,'Starting',now())
      on conflict (id) do update set state = 'working', work_item = excluded.work_item, status_line = 'Starting', shift_started = now()`,
@@ -78,20 +100,44 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
 
   const sink = new EventSink(d.sql, shiftId, employee);
   let outcome = 'error' as Outcome; // `as`: stop() changes it inside callbacks, so don't let TypeScript narrow it
-  let ended: { summary: string; next: string } | null = null;
+  // Object, not `let`s, so TypeScript doesn't narrow what the callbacks change.
+  const st = { ended: null as { summary: string; next: string } | null, endedAt: 0, fableStop: false, finished: false };
   let resultText = '';
   let lastProgress = Date.now();
   let liveTokens = 0, turns = 0, cost = 0;
+  const usageById = new Map<string, number>(); // the last usage seen per assistant message id: one message streams as several blocks
+  let anon = 0;
+  let lastErr: string | null = null;
   let modelUsage: Record<string, ModelUsage> = {};
   let resetAt: Date | null = null;
   const abort = new AbortController();
-  const stop = (o: Outcome) => { if (!abort.signal.aborted) { outcome = o; abort.abort(); } };
-  const lim = { stallMs: 15 * 60_000, hardStopMs: 5 * 3600_000, tickMs: 30_000, ...d.limits };
+  // Once the employee has ended the shift, whatever stops it afterwards, the shift is done.
+  const stop = (o: Outcome) => { if (!abort.signal.aborted) { outcome = st.ended ? 'done' : o; abort.abort(); } };
+  const lim = { stallMs: 15 * 60_000, hardStopMs: 5 * 3600_000, tickMs: 30_000, beatMs: 2000, endGraceMs: 60_000, abortWaitMs: 10_000, ...d.limits };
   const started = Date.now();
   const timer = setInterval(() => {
     if (Date.now() - lastProgress > lim.stallMs) stop('stalled');
     else if (Date.now() - started > lim.hardStopMs) stop('timeout');
   }, lim.tickMs);
+  // Heartbeat: write the running total so in-flight and crashed shifts count against the caps, and stop a Fable shift that passes its daily share.
+  let beating = false;
+  const beat = setInterval(() => {
+    if (st.ended && st.endedAt && Date.now() - st.endedAt > lim.endGraceMs) stop('done');
+    if (beating) return;
+    beating = true;
+    void (async () => {
+      try {
+        await d.sql.q('update shifts set total_tokens = $2 where id = $1 and ended_at is null', [shiftId, liveTokens]);
+        if (role.model === 'fable' && !st.ended && !abort.signal.aborted) {
+          const others = await tokensToday(d.sql, now(), shiftId);
+          if (others.fable + liveTokens > settings.fable_daily_tokens) { st.fableStop = true; stop('budget'); }
+        }
+      } catch { /* the next beat tries again */ } finally { beating = false; }
+    })();
+  }, lim.beatMs);
+  let settleTimer: NodeJS.Timeout | undefined;
+  // After an abort the stream gets abortWaitMs to wind down; a stuck one is abandoned.
+  const settled = new Promise<void>(res => abort.signal.addEventListener('abort', () => { settleTimer = setTimeout(res, lim.abortWaitMs); }, { once: true }));
 
   try {
     let checkedOutSha: string | null = null;
@@ -107,8 +153,14 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
     }
     const ctx: Ctx = { sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, employee, role, release: d.release,
       checkedOutSha, progress: () => { lastProgress = Date.now(); } };
-    const tools = officeTools(ctx, { progress: () => { lastProgress = Date.now(); }, end: (summary, next) => { ended = { summary, next }; } });
+    const tools = officeTools(ctx, { progress: () => { lastProgress = Date.now(); }, end: (summary, next) => {
+      st.ended = { summary, next }; st.endedAt = Date.now();
+      if (!abort.signal.aborted) outcome = 'done'; // the result message may still follow; it is waited for, not cut off
+    } });
     const brief = await buildBriefing(d.sql, job, role, employee, d.handbook, now());
+    const hooks = guardHooks(d.workDir, (tool, reason) => sink.push({ kind: 'deny', tool, text: reason }));
+    // A guard that crashes blocks the tool call instead of letting it through.
+    for (const ms of Object.values(hooks ?? {})) for (const m of ms ?? []) m.onFailure = 'block';
     const options: Options = {
       model: modelId(role.model),
       cwd: d.workDir,
@@ -116,7 +168,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       settingSources: ['project'],
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
-      hooks: guardHooks(d.workDir, (tool, reason) => sink.push({ kind: 'deny', tool, text: reason })),
+      hooks,
       mcpServers: { office: createSdkMcpServer({ name: 'office', version: '1.0.0', tools }) },
       disallowedTools: ['Agent', 'Task', 'WebSearch', 'WebFetch'],
       maxTurns: role.max_turns,
@@ -132,72 +184,92 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       ...(d.isolateAs ? { spawnClaudeCodeProcess: claudeSpawn(d.isolateAs, d.spawnFn) } : {}),
     };
     const run = d.run ?? ((prompt: string, o: Options) => query({ prompt, options: o }));
-    try {
-      for await (const m of run(brief.prompt, options, tools)) {
-        sink.push(...eventsFrom(m));
-        if (m.type === 'assistant') {
-          const u = m.message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number } | undefined;
-          liveTokens += (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
-          if (m.error && AUTH_ERRORS.has(m.error)) stop('auth');
-          for (const b of m.message.content as Array<{ type: string; name?: string; input?: { command?: string } }>)
-            if (b.type === 'tool_use' && b.name === 'Bash' && /\bgit\s+commit\b/.test(b.input?.command ?? '')) lastProgress = Date.now();
-          if (liveTokens > role.shift_token_budget) stop('budget');
-        }
-        if (m.type === 'rate_limit_event') {
-          await recordRateLimit(d.sql, m.rate_limit_info);
-          if (m.rate_limit_info.status === 'rejected') {
-            const r = m.rate_limit_info.resetsAt;
-            resetAt = r == null ? null : new Date(r > 1e12 ? r : r * 1000);
-            stop('rate_limited');
+    const consume = async () => {
+      try {
+        for await (const m of run(brief.prompt, options, tools)) {
+          if (st.finished) break;
+          sink.push(...eventsFrom(m));
+          if (m.type === 'assistant') {
+            const u = m.message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number } | undefined;
+            const id = (m.message as { id?: string }).id ?? `anon-${anon++}`;
+            const n = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
+            liveTokens += n - (usageById.get(id) ?? 0);
+            usageById.set(id, n);
+            if (m.error) lastErr = m.error;
+            if (m.error && AUTH_ERRORS.has(m.error)) stop('auth');
+            for (const b of m.message.content as Array<{ type: string; name?: string; input?: { command?: string } }>)
+              if (b.type === 'tool_use' && b.name === 'Bash' && /\bgit\s+commit\b/.test(b.input?.command ?? '')) lastProgress = Date.now();
+            if (liveTokens > role.shift_token_budget) stop('budget');
           }
+          if (m.type === 'rate_limit_event') {
+            await recordRateLimit(d.sql, m.rate_limit_info);
+            if (m.rate_limit_info.status === 'rejected') {
+              const r = m.rate_limit_info.resetsAt;
+              resetAt = r == null ? null : new Date(r > 1e12 ? r : r * 1000);
+              stop('rate_limited');
+            }
+          }
+          if (m.type === 'result') {
+            // The one result message per run: record it whenever it arrives, even after end_shift.
+            turns = m.num_turns; cost = m.total_cost_usd; modelUsage = m.modelUsage;
+            if ('result' in m) resultText = String(m.result ?? '');
+            if (!abort.signal.aborted && !st.ended) {
+              if (m.subtype === 'error_max_turns') outcome = 'max_turns';
+              else if (m.is_error) outcome = lastErr && LIMIT_ERRORS.has(lastErr) ? 'rate_limited' : 'error';
+              else outcome = m.subtype === 'success' ? 'done' : 'error';
+            }
+            break;
+          }
+          if (abort.signal.aborted) break;
         }
-        if (m.type === 'result') {
-          turns = m.num_turns; cost = m.total_cost_usd; modelUsage = m.modelUsage;
-          if ('result' in m) resultText = String(m.result ?? '');
-          if (!abort.signal.aborted) outcome = m.subtype === 'error_max_turns' ? 'max_turns' : m.subtype === 'success' ? 'done' : 'error';
-        }
-        if (ended && !abort.signal.aborted) { outcome = 'done'; abort.abort(); }
-        if (abort.signal.aborted) break;
+      } catch (e) {
+        if (!abort.signal.aborted) sink.push({ kind: 'end', text: `error: ${String(e).slice(0, 200)}` });
       }
-    } catch (e) {
-      if (!abort.signal.aborted) sink.push({ kind: 'end', text: `error: ${String(e).slice(0, 200)}` });
-    }
+    };
+    await Promise.race([consume(), settled]);
   } catch (e) {
     sink.push({ kind: 'end', text: `setup error: ${String(e).slice(0, 200)}` });
     outcome = 'error';
   } finally {
+    st.finished = true;
     clearInterval(timer);
+    clearInterval(beat);
+    clearTimeout(settleTimer);
   }
 
-  await sink.close();
-  const endedNow = ended as { summary: string; next: string } | null;
-  const summary = endedNow ? endedNow.summary : resultText.slice(0, 1000) || null;
+  // Finalise. A failing sink must not stop the shift, job and employee rows from being written.
+  try { await sink.close(); } catch { /* events are best effort */ }
+  const ended = st.ended;
+  const summary = ended ? `${ended.summary}\nNext: ${ended.next}` : resultText.slice(0, 1000) || null;
   const total = Object.keys(modelUsage).length ? totalTokens(modelUsage) : liveTokens;
   await d.sql.q(
     `update shifts set ended_at = now(), outcome = $2, turns = $3, tokens = $4::jsonb, total_tokens = $5, cost_usd = $6, summary = $7 where id = $1`,
-    [shiftId, outcome, turns, JSON.stringify(modelUsage), total, cost, endedNow ? `${endedNow.summary}\nNext: ${endedNow.next}` : summary]);
-  await d.sql.q("update employees set state = 'off', status_line = '', work_item = null, shift_started = null where id = $1", [employee]);
+    [shiftId, outcome, turns, JSON.stringify(modelUsage), total, cost, summary]);
+  await releaseEmployee(d.sql, own, employee);
 
+  // Every write below is conditional on still owning the job, so a shift that was reaped but kept running can't overwrite newer state.
   const fresh = await getJob(d.sql, job.id);
+  const limitDelay = (lastErr && LIMIT_ERRORS.has(lastErr) ? 10 : 60) * 60_000;
   if (outcome === 'done') {
-    await d.sql.q("update jobs set state = 'done' where id = $1", [job.id]);
-    if (billing === 'subscription' && settings.auth_mode === 'credits')
+    const r = await d.sql.q(`update jobs set state = 'done' where ${OWNS} returning id`, [own.id, own.tok]);
+    if (r.length && billing === 'subscription' && settings.auth_mode === 'credits')
       await d.sql.q("update settings set auth_mode = 'subscription', auth_retry_at = null where id = 1");
   } else if (outcome === 'rate_limited') {
-    await requeue(d.sql, fresh, resetAt ?? new Date(Date.now() + 60 * 60_000), 'Paused by the usage limit.', true);
+    await requeue(d.sql, own, fresh, resetAt ?? new Date(Date.now() + limitDelay), 'Paused by the usage limit.', true);
   } else if (outcome === 'auth') {
     if (billing === 'subscription') {
-      await d.sql.q("update settings set auth_mode = 'credits', auth_retry_at = now() + interval '24 hours' where id = 1");
-      await requeue(d.sql, fresh, new Date(), 'The subscription token was refused; retrying on API credits.', true);
-    } else {
-      await requeue(d.sql, fresh, new Date(Date.now() + 6 * 3600_000), 'Both the subscription and the API credits were refused.', true);
+      if (await requeue(d.sql, own, fresh, new Date(), 'The subscription token was refused; retrying on API credits.', true))
+        await d.sql.q("update settings set auth_mode = 'credits', auth_retry_at = now() + interval '24 hours' where id = 1");
+    } else if (await requeue(d.sql, own, fresh, new Date(Date.now() + 6 * 3600_000), 'Both the subscription and the API credits were refused.', true)) {
       await d.sql.q("insert into messages (author, kind, body) values ('engine','alert','Both the subscription token and the API credits were refused. The company is waiting.')");
     }
+  } else if (st.fableStop) {
+    await requeue(d.sql, own, fresh, nextUtcMidnight(now()), "Stopped: the company's daily Fable share ran out.", true);
   } else if (fresh.attempts < 2) {
-    await requeue(d.sql, fresh, new Date(), `Previous shift ended: ${outcome}. ${summary ?? ''}`.trim(), false);
+    await requeue(d.sql, own, fresh, new Date(), `Previous shift ended: ${outcome}. ${summary ?? ''}`.trim(), false);
   } else {
-    await d.sql.q("update jobs set state = 'failed', note = $2 where id = $1", [job.id, `Failed twice (last: ${outcome}).`]);
-    await d.sql.q("insert into messages (work_item, author, kind, body) values ($1,'engine','alert',$2)",
+    const r = await d.sql.q(`update jobs set state = 'failed', note = $3 where ${OWNS} returning id`, [own.id, own.tok, `Failed twice (last: ${outcome}).`]);
+    if (r.length) await d.sql.q("insert into messages (work_item, author, kind, body) values ($1,'engine','alert',$2)",
       [job.work_item, `Job #${job.id} (${job.kind} for ${job.role}) failed twice; last outcome ${outcome}. The chief of staff should look at it.`]);
   }
   await d.gh.dispatch('dispatch.yml', {}).catch(() => {});

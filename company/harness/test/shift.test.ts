@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES, msg, callTool } from './helpers.js';
 import { runShift, type ShiftDeps } from '../src/shift.js';
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { loadChecks } from '../src/checks.js';
 import type { SpawnFn } from '../src/isolate.js';
 import type { Sql } from '../src/db.js';
@@ -127,5 +128,167 @@ describe('runShift', () => {
     expect(w).toEqual({ branch: 'w/1-deadline-reminders', owner: 'engineer-1' });
     const [s] = await sql.q<{ checked_out_sha: string }>('select checked_out_sha from shifts');
     expect(s.checked_out_sha).toBe('sha1');
+  });
+
+  describe('fix round 1', () => {
+    const withId = (m: SDKMessage, id: string): SDKMessage => ({ ...m, message: { ...(m as never as { message: object }).message, id } }) as never;
+    const reject = (m: SDKMessage): SDKMessage => ({ ...m, is_error: true }) as never;
+    const untilAborted = async (o: { abortController?: AbortController }) => {
+      for (let i = 0; i < 500; i++) { await sleep(10); if (o.abortController?.signal.aborted) throw new Error('aborted'); }
+    };
+    const fast = { beatMs: 10, tickMs: 10, abortWaitMs: 200 };
+    const nextMidnight = () => { const n = new Date(); return Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() + 1); };
+    const notBefore = async () => (await sql.q<{ nb: Date }>('select not_before as nb from jobs where id = 1'))[0].nb.getTime();
+
+    it('counts usage once per message id, whatever the number of content blocks', async () => {
+      await runShift(await deps(async function* () {
+        yield withId(msg.say('a', 1000), 'm1'); yield withId(msg.say('a2', 1000), 'm1'); yield withId(msg.say('b', 500), 'm2');
+      }), 1); // no result message: the live total is what is recorded
+      expect((await shift()).total_tokens).toBe(1500);
+    });
+
+    it('writes the running total to the shift while it works', async () => {
+      let mid = -1;
+      await runShift(await deps(async function* () {
+        yield withId(msg.say('x', 700), 'm1');
+        await sleep(100);
+        mid = (await sql.q<{ total_tokens: number }>('select total_tokens from shifts where ended_at is null'))[0].total_tokens;
+        yield msg.result();
+      }, { limits: fast }), 1);
+      expect(mid).toBe(700);
+    });
+
+    it('an in-flight shift reserves half its budget, closing the gate for a second one', async () => {
+      await sql.q('update settings set daily_token_budget = 50000');
+      let second: string | undefined;
+      await runShift(await deps(async function* () {
+        await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('hello','routine:manual',60,'running','hello', now())");
+        second = await runShift(await deps(async function* () { throw new Error('must not run'); }), 2);
+        yield msg.result();
+      }), 1);
+      expect(second).toBe('gated');
+      expect((await sql.q<{ state: string }>('select state from jobs where id = 2'))[0].state).toBe('queued');
+    });
+
+    it('stops a Fable shift that passes the daily Fable share and requeues it for after midnight', async () => {
+      await sql.q('update settings set fable_daily_tokens = 1000');
+      await sql.q("update jobs set role = 'architect', kind = 'plan', employee = 'architect' where id = 1");
+      const out = await runShift(await deps(async function* (_p, o) {
+        yield withId(msg.say('big', 5000), 'm1');
+        await untilAborted(o);
+      }, { limits: fast }), 1);
+      expect(out).toBe('budget');
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 0 });
+      expect(await notBefore()).toBe(nextMidnight());
+    });
+
+    it('waits until after midnight when only Fable is closed', async () => {
+      await sql.q('update settings set fable_daily_tokens = 100');
+      await sql.q("update jobs set role = 'architect', kind = 'plan', employee = 'architect' where id = 1");
+      await sql.q("insert into shifts (job, employee, model, billing, total_tokens, ended_at) values (1,'architect','fable','subscription',500, now())");
+      expect(await runShift(await deps(async function* () { throw new Error('must not run'); }), 1)).toBe('gated');
+      expect(await notBefore()).toBe(nextMidnight());
+    });
+
+    it('records the result that arrives after end_shift', async () => {
+      const out = await runShift(await deps(async function* (_p, _o, tools) {
+        await callTool(tools, 'end_shift', { summary: 'Done early.', next_steps: 'None.' });
+        yield msg.say('goodbye');
+        await sleep(50);
+        yield msg.result();
+      }), 1);
+      expect(out).toBe('done');
+      expect(await shift()).toMatchObject({ outcome: 'done', turns: 3, total_tokens: 150 });
+      expect((await sql.q<{ cost_usd: number }>('select cost_usd from shifts'))[0].cost_usd).toBeCloseTo(0.01);
+    });
+
+    it('aborts after the grace period when no result follows end_shift', async () => {
+      const out = await runShift(await deps(async function* (_p, o, tools) {
+        await callTool(tools, 'end_shift', { summary: 'Done.', next_steps: 'None.' });
+        await untilAborted(o);
+      }, { limits: { ...fast, endGraceMs: 50 } }), 1);
+      expect(out).toBe('done');
+      expect(await job()).toMatchObject({ state: 'done' });
+    });
+
+    it('does not call an is_error result done', async () => {
+      expect(await runShift(await deps(async function* () { yield reject(msg.result()); }), 1)).toBe('error');
+      expect((await job()).state).toBe('queued');
+    });
+
+    it('turns an overloaded or rate-limited API error into rate_limited and gives the attempt back', async () => {
+      const out = await runShift(await deps(async function* () { yield msg.say('', 1, 'overloaded'); yield reject(msg.result()); }), 1);
+      expect(out).toBe('rate_limited');
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 0 });
+    });
+
+    it('treats verification_required as an auth failure', async () => {
+      expect(await runShift(await deps(async function* () { yield msg.say('', 1, 'verification_required'); }), 1)).toBe('auth');
+    });
+
+    it('still finalises when closing the event sink fails', async () => {
+      const out = await runShift(await deps(async function* (_p, _o, tools) {
+        await sql.q('alter table events rename to events_gone');
+        yield msg.say('hello');
+        await callTool(tools, 'end_shift', { summary: 'Fine.', next_steps: 'None.' });
+        yield msg.result();
+      }), 1);
+      expect(out).toBe('done');
+      expect(await job()).toMatchObject({ state: 'done' });
+      expect((await sql.q<{ ended_at: Date | null }>('select ended_at from shifts'))[0].ended_at).not.toBeNull();
+      expect((await sql.q<{ state: string }>("select state from employees where id = 'hello'"))[0].state).toBe('off');
+    });
+
+    it('ends a shift that outlives the hard stop', async () => {
+      const out = await runShift(await deps(async function* (_p, o) { await untilAborted(o); }, { limits: { ...fast, hardStopMs: 50 } }), 1);
+      expect(out).toBe('timeout');
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 1 });
+    });
+
+    it('abandons a stream that will not stop after an abort', async () => {
+      const out = await runShift(await deps(async function* () {
+        yield withId(msg.say('big', 200_000), 'm1');
+        await new Promise(() => {}); // never returns, never checks the abort
+      }, { limits: { ...fast, abortWaitMs: 50 } }), 1);
+      expect(out).toBe('budget');
+    });
+
+    it('finalises when the stream throws', async () => {
+      const out = await runShift(await deps(async function* () { yield msg.say('x', 5); throw new Error('boom'); }), 1);
+      expect(out).toBe('error');
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 1 });
+      expect((await sql.q<{ outcome: string; ended_at: Date | null }>('select outcome, ended_at from shifts'))[0]).toMatchObject({ outcome: 'error' });
+      expect((await sql.q<{ state: string }>("select state from employees where id = 'hello'"))[0].state).toBe('off');
+    });
+
+    it('refuses a job that is not running', async () => {
+      for (const state of ['queued', 'done', 'failed']) {
+        await sql.q("update jobs set state = $1, started_at = null where id = 1", [state]);
+        expect(await runShift(await deps(async function* () { throw new Error('must not run'); }), 1)).toBe('gated');
+      }
+      expect(await sql.q('select 1 from shifts')).toHaveLength(0);
+      expect(await job()).toMatchObject({ state: 'failed', attempts: 0 });
+    });
+
+    it("a shift the reaper already replaced can't overwrite the newer state", async () => {
+      await sql.q("insert into employees (id, role) values ('hello','hello') on conflict do nothing");
+      await runShift(await deps(async function* (_p, _o, tools) {
+        // The reaper requeued the job and a new dispatch started it; this shift is a stale survivor.
+        await sql.q("update jobs set state = 'running', started_at = now() + interval '1 minute', note = 'newer', attempts = 5 where id = 1");
+        await sql.q("update employees set state = 'working', status_line = 'newer' where id = 'hello'");
+        await callTool(tools, 'end_shift', { summary: 'Late.', next_steps: 'None.' });
+        yield msg.result();
+      }), 1);
+      expect(await job()).toMatchObject({ state: 'running', attempts: 5, note: 'newer' });
+      expect((await sql.q<{ state: string; status_line: string }>("select state, status_line from employees where id = 'hello'"))[0]).toEqual({ state: 'working', status_line: 'newer' });
+    });
+
+    it('blocks the tool call when a guard hook fails', async () => {
+      let o: Record<string, unknown> = {};
+      await runShift(await deps(async function* (_p, opts) { o = opts as never; yield msg.result(); }), 1);
+      const matchers = Object.values(o.hooks as Record<string, { onFailure?: string }[]>).flat();
+      expect(matchers.length).toBeGreaterThan(0);
+      for (const m of matchers) expect(m.onFailure).toBe('block');
+    });
   });
 });
