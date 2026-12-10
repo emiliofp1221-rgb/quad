@@ -48,7 +48,7 @@ There is one file per role in `company/roles/<id>.md`: YAML frontmatter followed
 id: code-reviewer
 title: Code reviewer
 team: review-board
-model: fable            # alias: fable | opus | sonnet | haiku
+model: opus             # alias: opus | sonnet | haiku; fable only for roles the engine allows
 cadence: on-demand      # on-demand | daily HH:MM | weekly <day> HH:MM | monthly <day>
 max_turns: 60
 shift_token_budget: 400000
@@ -61,9 +61,11 @@ Starting models, chosen for the job:
 
 | Model | Roles |
 |---|---|
-| **Fable** | CEO, architect, code reviewer, security reviewer, design critic, counsel |
-| **Opus** | Product manager, user researcher, product designer, copywriter, engineers, devil's advocate, user tester, claims checker, release manager, HR lead, chief of staff, accessibility reviewer |
+| **Fable** (used sparingly) | Security reviewer and architect only. Both run only when needed: security when a change touches sign-in, data or permissions; the architect only for medium or large work. |
+| **Opus** | CEO, chief of staff, product manager, user researcher, product designer, design critic, copywriter, accessibility reviewer, engineers, code reviewer, devil's advocate, user tester, counsel, claims checker, release manager, HR lead |
 | **Sonnet** | QA tester, site watcher |
+
+**Fable is used sparingly.** Fable burns through usage much faster than the other models, so the governor gives it a separate daily cap (a small share of the company's budget). Once the cap is reached, Fable roles wait for the next day instead of switching to another model. The CEO can't move more roles to Fable. That change is reserved for the owner, like the engine itself.
 
 Sonnet goes to QA and the site watcher because their work is mostly running tests and reading the output. The CEO can change any role's model.
 
@@ -73,7 +75,7 @@ Sonnet goes to QA and the site watcher because their work is mostly running test
 2. The CEO decides.
 3. The change ships as a pull request touching `company/roles/` and passes the "company setup" checks.
 
-The harness validates every role file against the schema at load time. A role file that fails validation is ignored and filed as a bug, so a bad edit can never stop the company.
+The harness validates every role file against the schema at load time, including the rule that only the security reviewer and the architect may use Fable. A role file that fails validation is ignored and filed as a bug, so a bad edit can never stop the company.
 
 ## 4. The engine (`company/harness/`)
 
