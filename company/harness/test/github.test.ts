@@ -476,6 +476,7 @@ describe('claudeSpawn', () => {
     expect(s.args).toContain('--preserve-env=CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY,DISABLE_AUTOUPDATER');
     expect(s.args).toContain('CI=1');
     expect(s.args).toContain('HOME=/home/worker');
+    expect(s.args).toEqual(expect.arrayContaining(['USER=worker', 'LOGNAME=worker']));
     expect(s.args.slice(-2)).toEqual(['node', 'cli.js']);
   });
 });

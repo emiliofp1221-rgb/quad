@@ -36,6 +36,9 @@ export const BOUND_KINDS = ['fix', 'rebuttal', 'look-back'];
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'billing_error', 'account_on_hold', 'verification_required', 'cloud_credential_error']);
 const LIMIT_ERRORS = new Set(['rate_limit', 'overloaded']);
+/** The non-secret variables the macOS keychain needs for claude's login; on Actions the token env is used instead. */
+const keychainEnv = () => Object.fromEntries((['USER', 'LOGNAME', 'SHELL'] as const)
+  .flatMap(k => (process.env[k] ? [[k, process.env[k]!]] : [])));
 
 /** The claim on a job: the id and the started_at (as text, to keep microseconds) of the dispatch this shift was started for. */
 interface Own { id: number; tok: string }
@@ -176,6 +179,8 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       persistSession: false,
       env: {
         PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp', LANG: 'C.UTF-8', CI: '1',
+        // Not secrets: the Mac's claude login lives in the keychain, which needs these (SPIKE.md). The isolated spawn drops them.
+        ...keychainEnv(),
         CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: d.secrets.codeMode ?? '0', DISABLE_AUTOUPDATER: '1',
         ...authEnv,
       },

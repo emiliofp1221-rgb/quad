@@ -44,6 +44,8 @@ describe('runShift', () => {
     expect(sawOptions.spawnClaudeCodeProcess).toBeUndefined();
     expect((sawOptions.env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
     expect((sawOptions.env as Record<string, string>).NOTEBOOK_URL).toBeUndefined();
+    // The macOS keychain login needs these non-secret variables (SPIKE.md).
+    for (const k of ['USER', 'LOGNAME', 'SHELL', 'TMPDIR']) if (process.env[k] || k === 'TMPDIR') expect((sawOptions.env as Record<string, string>)[k]).toBeTruthy();
     expect(gh.calls).toContain('dispatch dispatch.yml');
   });
 

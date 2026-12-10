@@ -58,8 +58,10 @@ export const msg = {
     message: { content: [{ type: 'tool_use', id: 't', name, input }], usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0 } } }) as never,
   result: (subtype = 'success'): SDKMessage => ({ type: 'result', subtype, num_turns: 3, total_cost_usd: 0.01, result: 'Finished.',
     modelUsage: { sonnet: { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 500, cacheCreationInputTokens: 30 } } }) as never,
+  /** A rate_limit_event shaped like the real ones (SPIKE.md): utilization only inside unifiedWindows, resetsAt in seconds. */
   limit: (status: string, utilization: number, resetsAt: number): SDKMessage => ({ type: 'rate_limit_event', uuid: 'u', session_id: 's',
-    rate_limit_info: { status, rateLimitType: 'five_hour', utilization, resetsAt } }) as never,
+    rate_limit_info: { status, resetsAt, rateLimitType: 'five_hour', overageStatus: 'rejected', overageDisabledReason: 'org_level_disabled', isUsingOverage: false,
+      unifiedWindows: { five_hour: { utilization, resetsAt, status }, seven_day: { utilization: 0.13, resetsAt: resetsAt + 6 * 86_400, status: 'allowed' } } } }) as never,
 };
 
 /** A fake employee: call office tools by name, yield messages, honour aborts. */

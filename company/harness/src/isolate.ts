@@ -34,7 +34,7 @@ export function claudeSpawn(user: string, spawnFn: SpawnFn = nodeSpawn): (o: Spa
   return (o) => {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(o.env)) if (v != null && CLAUDE_ENV.test(k)) env[k] = v;
-    return spawnFn('/usr/bin/sudo', sudoArgv(user, o.command, o.args, Object.keys(env), { CI: '1' }),
+    return spawnFn('/usr/bin/sudo', sudoArgv(user, o.command, o.args, Object.keys(env), { CI: '1', USER: user, LOGNAME: user }),
       { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'inherit'], signal: o.signal });
   };
 }

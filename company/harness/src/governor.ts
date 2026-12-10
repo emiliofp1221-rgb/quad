@@ -72,16 +72,32 @@ export async function readGate(sql: Sql, now: Date): Promise<Gate> {
   return gate(now, await getSettings(sql), usage, await tokensToday(sql, now));
 }
 
-export async function recordRateLimit(sql: Sql, info: SDKRateLimitInfo): Promise<void> {
-  await sql.q(
-    `insert into usage (window_type, status, utilization, resets_at, updated_at) values ($1,$2,$3,$4, now())
-     on conflict (window_type) do update set status = excluded.status, utilization = coalesce(excluded.utilization, usage.utilization),
-       resets_at = coalesce(excluded.resets_at, case when usage.resets_at > now() then usage.resets_at end), updated_at = now()`,
-    [info.rateLimitType ?? 'unknown', info.status, normUtil(info.utilization), resetDate(info.resetsAt)]);
-  const reset = resetDate(info.resetsAt);
-  if (info.rateLimitType === 'seven_day' && reset) {
-    await sql.q('update settings set boost_until = $1 where id = 1 and boost_until is not null and boost_until > $1', [reset]);
+/** One window of a rate_limit_event. The installed SDK's SDKRateLimitInfo doesn't declare these yet; the shapes are from the spike (SPIKE.md). */
+export interface RateLimitWindow { utilization?: number; resetsAt?: number; status?: SDKRateLimitInfo['status'] }
+/** What the CLI really sends: the top-level fields describe one window (five_hour in the spike); every window, with its utilization, is in unifiedWindows. */
+export type RateLimitInfo = SDKRateLimitInfo & { unifiedWindows?: Record<string, RateLimitWindow | undefined> };
+
+/**
+ * One usage row per window in unifiedWindows (utilization 0–1, resetsAt in seconds); the top-level fields only when unifiedWindows is absent.
+ * A missing utilization keeps the last known one; a missing resets_at keeps the old one only while it is still in the future.
+ */
+export async function recordRateLimit(sql: Sql, info: RateLimitInfo): Promise<void> {
+  const top = info.rateLimitType ?? 'unknown';
+  const windows: Array<[string, RateLimitWindow]> = info.unifiedWindows
+    ? Object.entries(info.unifiedWindows).filter((e): e is [string, RateLimitWindow] => e[1] != null)
+    : [[top, info]];
+  for (const [type, w] of windows) {
+    // A window without its own status takes the top-level one only if the top-level fields describe that window.
+    const status = w.status ?? (type === top ? info.status : 'allowed');
+    await sql.q(
+      `insert into usage (window_type, status, utilization, resets_at, updated_at) values ($1,$2,$3,$4, now())
+       on conflict (window_type) do update set status = excluded.status, utilization = coalesce(excluded.utilization, usage.utilization),
+         resets_at = coalesce(excluded.resets_at, case when usage.resets_at > now() then usage.resets_at end), updated_at = now()`,
+      [type, status, normUtil(w.utilization), resetDate(w.resetsAt)]);
   }
+  // The boost ends at the next weekly reset, whatever window the event's top-level fields describe.
+  const reset = resetDate(info.unifiedWindows?.seven_day?.resetsAt ?? (info.rateLimitType === 'seven_day' ? info.resetsAt : undefined));
+  if (reset) await sql.q('update settings set boost_until = $1 where id = 1 and boost_until is not null and boost_until > $1', [reset]);
 }
 
 export function totalTokens(mu: Record<string, ModelUsage>): number {
