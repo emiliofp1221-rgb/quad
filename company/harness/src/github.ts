@@ -368,10 +368,19 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
       await fetchMain();
       await hgit(['checkout', '--quiet', '--force', '-B', 'company-revert', 'origin/main', '--']);
+      const who = ['-c', 'user.name=Quad Company', '-c', 'user.email=quad-company@users.noreply.github.com'];
       try {
-        await hgit(['-c', 'user.name=Quad Company', '-c', 'user.email=quad-company@users.noreply.github.com', 'revert', '--no-edit', sha]);
+        await hgit([...who, 'revert', '--no-edit', '--no-commit', sha]);
+        // The release already applied this commit's new migrations to the database. Keep their files on main, so the
+        // remote migration history never runs ahead of main and the next db push still works.
+        const kept = (await hgit(['diff', '--name-only', '--no-renames', '--no-ext-diff', '--diff-filter=A', '-z', `${sha}^`, sha, '--', 'supabase/migrations/']))
+          .split('\0').filter(Boolean);
+        if (kept.length) await hgit(['--literal-pathspecs', 'checkout', sha, '--', ...kept]);
+        await hgit([...who, 'commit', '--quiet', '--allow-empty', '--no-verify', '-m',
+          `Revert ${sha.slice(0, 7)}: the release failed${kept.length ? `\n\nKeeps its ${kept.length} applied migration file(s).` : ''}`]);
       } catch (e) {
         await hgit(['revert', '--abort']).catch(() => {});
+        await hgit(['reset', '--quiet', '--hard', 'origin/main']).catch(() => {});
         throw e;
       }
       await hgit(['push', '--quiet', remote, 'HEAD:refs/heads/main'], true);

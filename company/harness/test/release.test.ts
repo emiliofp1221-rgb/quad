@@ -10,6 +10,8 @@ import type { Sql } from '../src/db.js';
 import type { WorkItem } from '../src/types.js';
 
 let sql: Sql;
+/** A migration the vetter passes: a new table with row level security and a policy. */
+const NOTES_SQL = 'create table notes (id int); alter table notes enable row level security; create policy p on notes for select using (true);';
 const okFetch = (async () => new Response('<div id="root"></div>', { status: 200 })) as typeof fetch;
 const item = async () => (await sql.q<WorkItem>('select * from work_items where id = 1'))[0];
 const passAll = async () => {
@@ -91,7 +93,7 @@ describe('release', () => {
 
   it('reads and applies migrations from the harness checkout of the PR head', async () => {
     await passMigrationChecks();
-    const dir = await prHead('2027_x.sql', 'create table notes (id int);');
+    const dir = await prHead('2027_x.sql', NOTES_SQL);
     const log: string[] = [];
     const gh = migrationPr('2027_x.sql', dir, log);
     const applied: string[] = [];
@@ -244,14 +246,14 @@ describe('release migrations', () => {
   });
 
   it('applies a vetted migration after the scan and before the merge', async () => {
-    const dir = await prHead('2027_x.sql', 'create table notes (id int);');
+    const dir = await prHead('2027_x.sql', NOTES_SQL);
     expect(await rel(pr(dir, ['supabase/migrations/2027_x.sql']), apply)).toMatch(/Released #1/);
     expect(await summary()).toMatch(/with 1 migration/);
     expect(order).toEqual(['checkout', 'diff', 'apply', 'merge']);
   });
 
   it('scans every migration the clone changes against main, not only the ones the PR lists', async () => {
-    const dir = await prHead('2027_a.sql', 'create table notes (id int);');
+    const dir = await prHead('2027_a.sql', NOTES_SQL);
     await writeFile(join(dir, 'supabase/migrations/2027_b.sql'), 'drop table essays;');
     await expect(rel(pr(dir, ['supabase/migrations/2027_a.sql'], ['supabase/migrations/2027_a.sql', 'supabase/migrations/2027_b.sql']), apply))
       .rejects.toThrow(/2027_b\.sql/);
@@ -260,21 +262,21 @@ describe('release migrations', () => {
 
   it('checks row level security against the policies of every migration in the change', async () => {
     const dir = await prHead('2027_a.sql', 'create table notes (id int, user_id uuid); alter table notes enable row level security;');
-    await expect(rel(pr(dir, ['supabase/migrations/2027_a.sql']), apply)).rejects.toThrow(/no create policy/);
+    await expect(rel(pr(dir, ['supabase/migrations/2027_a.sql']), apply)).rejects.toThrow(/no permissive create policy/);
     await writeFile(join(dir, 'supabase/migrations/2027_b.sql'), 'create policy p on notes for select using (auth.uid() = user_id);');
     expect(await rel(pr(dir, ['supabase/migrations/2027_a.sql', 'supabase/migrations/2027_b.sql']), apply)).toMatch(/Released #1/);
     expect(await summary()).toMatch(/with 2 migration/);
   });
 
   it('refuses a supabase folder that is a link, a link anywhere under it, and a case variant of it', async () => {
-    const real = await prHead('2027_x.sql', 'create table notes (id int);');
+    const real = await prHead('2027_x.sql', NOTES_SQL);
     const linked = await mkdtemp(join(tmpdir(), 'rel-'));
     await symlink(join(real, 'supabase'), join(linked, 'supabase'));
     await expect(rel(pr(linked, ['supabase/migrations/2027_x.sql']), apply)).rejects.toThrow(/supabase\/ is not a real folder/);
-    const inner = await prHead('2027_x.sql', 'create table notes (id int);');
+    const inner = await prHead('2027_x.sql', NOTES_SQL);
     await symlink('/etc', join(inner, 'supabase/seed'));
     await expect(rel(pr(inner, ['supabase/config.toml']), apply)).rejects.toThrow(/supabase\/seed is a link/);
-    const migLink = await prHead('2027_x.sql', 'create table notes (id int);');
+    const migLink = await prHead('2027_x.sql', NOTES_SQL);
     await rm(join(migLink, 'supabase/migrations'), { recursive: true });
     await symlink(join(real, 'supabase/migrations'), join(migLink, 'supabase/migrations'));
     await expect(rel(pr(migLink, ['supabase/migrations/2027_x.sql']), apply)).rejects.toThrow(/supabase\/migrations\/ is not a real folder/);

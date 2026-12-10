@@ -200,13 +200,17 @@ export async function itemText(sql: Sql, id: number): Promise<string> {
 }
 export const describeItem = (ctx: Ctx, id: number) => itemText(ctx.sql, id);
 
-/** A queued or running job of this kind for the item. `ignoreOwnRunning`: don't count the caller's own running job,
- *  which is about to end without doing the work. */
-async function openJob(ctx: Ctx, workItem: number, kind: string, ignoreOwnRunning = false) {
+/** A queued or running job of this kind for the item. With `headSha`, a running job counts only if its shift has
+ *  checked out that commit (or has not checked anything out yet, so it will get the latest): a review of an older
+ *  commit will not cover the current head. */
+async function openJob(ctx: Ctx, workItem: number, kind: string, headSha?: string) {
   return (await ctx.sql.q(
-    `select 1 from jobs where work_item = $1 and kind = $2 and state in ('queued','running')
-       and not ($3 and state = 'running' and employee is not distinct from $4) limit 1`,
-    [workItem, kind, ignoreOwnRunning, ctx.employee])).length > 0;
+    `select 1 from jobs j
+      where j.work_item = $1 and j.kind = $2
+        and (j.state = 'queued' or (j.state = 'running' and ($3::text is null or coalesce(
+          (select s.checked_out_sha from shifts s where s.job = j.id order by s.id desc limit 1), $3) = $3)))
+      limit 1`,
+    [workItem, kind, headSha ?? null])).length > 0;
 }
 
 export async function evaluate(ctx: Ctx, w: WorkItem): Promise<Record<string, CheckState>> {
@@ -214,7 +218,7 @@ export async function evaluate(ctx: Ctx, w: WorkItem): Promise<Record<string, Ch
   const reviews = await ctx.sql.q<Review>('select * from reviews where work_item = $1', [w.id]);
   const st = checkStatus(owedChecks(info.files, ctx.cfg), reviews, info.headSha);
   for (const [check, s] of Object.entries(st))
-    if (s === 'waiting' && !(await openJob(ctx, w.id, `check:${check}`)))
+    if (s === 'waiting' && !(await openJob(ctx, w.id, `check:${check}`, info.headSha)))
       await enqueueFor(ctx, checkOwner(check, ctx.cfg), { kind: `check:${check}`, priority: PRIORITY.check, work_item: w.id });
   if (allPassed(st) && !(await openJob(ctx, w.id, 'release')))
     await enqueueFor(ctx, 'release-manager', { kind: 'release', priority: PRIORITY.release, work_item: w.id });
@@ -292,7 +296,7 @@ export async function submitReview(ctx: Ctx, workItem: number, check: string, ve
   const read = ctx.checkedOutSha;
   if (!read) refuse('This shift has no checked-out commit, so the review cannot be tied to what you read.');
   if (read !== info.headSha) {
-    if (!(await openJob(ctx, w.id, `check:${check}`, true)))
+    if (!(await openJob(ctx, w.id, `check:${check}`, info.headSha)))
       await enqueueFor(ctx, checkOwner(check, ctx.cfg), { kind: `check:${check}`, priority: PRIORITY.check, work_item: w.id,
         note: `PR #${w.pr} moved to ${info.headSha.slice(0, 7)}. Review that commit.` });
     refuse(`PR #${w.pr} moved from ${read!.slice(0, 7)}, the commit you read, to ${info.headSha.slice(0, 7)}. Your review was not recorded. `

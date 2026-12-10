@@ -189,6 +189,27 @@ describe('realGitHub git', () => {
     for (const bad of [LONG_TOKEN, 'ghs_', basic, 'BEGIN RSA']) expect(err).not.toContain(bad);
   });
 
+  it('a revert keeps the migrations the release applied and removes everything else', async () => {
+    const r = await repos();
+    const seed = join(r.root, 'seed');
+    await mkdir(join(seed, 'supabase/migrations'), { recursive: true });
+    await mkdir(join(seed, 'src'), { recursive: true });
+    await writeFile(join(seed, 'supabase/migrations/2027_notes.sql'), 'create table notes (id int);\n');
+    await writeFile(join(seed, 'src/notes.ts'), 'export const notes = 1;\n');
+    await writeFile(join(seed, 'company/harness/src/x.ts'), 'export const x = 2;\n');
+    g(seed, 'add', '-A');
+    g(seed, 'commit', '--quiet', '-m', 'release');
+    const merged = g(seed, 'rev-parse', 'HEAD').trim();
+    g(seed, 'push', '--quiet', r.origin, 'HEAD:refs/heads/main');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    await gh.revert(merged);
+    const files = g(r.origin, 'ls-tree', '-r', '--name-only', 'refs/heads/main').trim().split('\n').sort();
+    expect(files).toEqual(['company/harness/src/x.ts', 'supabase/migrations/2027_notes.sql']);
+    expect(g(r.origin, 'show', 'refs/heads/main:company/harness/src/x.ts')).toBe('export const x = 1;\n');
+    expect(g(r.origin, 'show', 'refs/heads/main:supabase/migrations/2027_notes.sql')).toBe('create table notes (id int);\n');
+    expect(g(r.origin, 'log', '-1', '--format=%s', 'refs/heads/main').trim()).toMatch(/^Revert .*release failed/);
+  });
+
   it('aborts a revert that conflicts, leaving the harness clone clean', async () => {
     const r = await repos();
     const seed = join(r.root, 'seed');

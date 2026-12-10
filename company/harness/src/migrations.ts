@@ -120,13 +120,15 @@ const FORMS = 'create table/index/view/type/sequence/policy/trigger/function, al
   + 'alter table … enable row level security, alter publication supabase_realtime add table, comment on, grant, revoke';
 
 /** Words that remove data or structure, or run SQL built at run time, wherever they appear. */
-const FORBIDDEN = /\b(drop|rename|disable|execute|inherits|dblink\w*|query_to_xml\w*|set_config|pg_read_\w+|pg_terminate_backend|lo_(import|export|unlink|put|from_bytea))\b/;
+const FORBIDDEN = /\b(drop|rename|disable|execute|inherits|dblink\w*|query_to_xml\w*|set_config|pg_read_\w+|pg_terminate_backend|lo_(import|export|unlink|put|from_bytea)|http_\w+)\b/;
+/** Supabase schemas that reach outside the database or hold secrets. */
+const OUTSIDE = /\b(net|vault|pgsodium|cron|supabase_functions|extensions|graphql|realtime|supabase_migrations|http) ?\./;
 /** Writes. Allowed only inside the body of a security-invoker function, which runs later as its caller. */
 const WRITES = /\b(insert|update|delete|merge|truncate)\b/;
 
 /** Functions a column default, generated column, check or index may call; and the keywords that come before '('. */
 const SAFE_CALLS = new Set([
-  'now', 'gen_random_uuid', 'uuid_generate_v4', 'extensions.uuid_generate_v4', 'clock_timestamp', 'statement_timestamp',
+  'now', 'gen_random_uuid', 'uuid_generate_v4', 'clock_timestamp', 'statement_timestamp',
   'transaction_timestamp', 'timezone', 'lower', 'upper', 'length', 'char_length', 'octet_length', 'btrim', 'trim',
   'coalesce', 'nullif', 'greatest', 'least', 'cast', 'abs', 'round', 'date_trunc', 'extract', 'to_tsvector',
   'jsonb_build_object', 'json_build_object', 'jsonb_build_array', 'cardinality', 'array_length', 'auth_fn',
@@ -135,6 +137,9 @@ const SAFE_CALLS = new Set([
   'using', 'where', 'btree', 'gin', 'gist', 'hash', 'brin', 'numeric', 'decimal', 'varchar', 'char', 'character',
   'varying', 'bit', 'varbit', 'time', 'timestamp', 'timestamptz', 'interval', 'float', 'vector', 'and', 'or', 'not',
 ]);
+
+/** What a policy on an existing table may call (auth_fn is auth.uid/jwt/role/email after permitted()). */
+const POLICY_CALLS = new Set(['auth_fn', 'now', 'current_setting', 'using', 'check', 'in', 'any', 'array', 'and', 'or', 'not']);
 
 /** The first call in `expr` that is not a vetted built-in, or null. */
 function unsafeCall(expr: string): string | null {
@@ -147,7 +152,8 @@ function permitted(text: string): string {
   let t = text
     .replace(/\bon (delete|update) (cascade|restrict|no action|set null|set default)\b/g, 'on change action')
     .replace(/\bauth ?\. ?(uid|jwt|role|email) ?\(/g, 'auth_fn(')
-    .replace(/\breferences auth ?\. ?users\b/g, 'references auth_users');
+    .replace(/\breferences auth ?\. ?users\b/g, 'references auth_users')
+    .replace(/\bextensions ?\. ?uuid_generate_v4 ?\(/g, 'uuid_generate_v4(');
   if (/^create trigger\b/.test(t)) {
     for (let k = 0; k < 4; k++) t = t.replace(/\b(before|after|instead of|or) (insert|update|delete|truncate)\b/g, '$1 event');
     t = t.replace(/\bexecute (function|procedure)\b/g, 'calls');
@@ -184,16 +190,53 @@ function closing(text: string, open: number): number {
 const objectNames = (list: string) =>
   topLevel(list.replace(/^(table|sequence|function|view) /, '')).map(raw => bare(raw.replace(/^(table|sequence|function|view) /, '').trim()));
 
+const TYPE_ALIAS: Record<string, string> = {
+  int: 'integer', int4: 'integer', int8: 'bigint', int2: 'smallint', bool: 'boolean', 'character varying': 'varchar',
+  'double precision': 'float8', float4: 'real', 'timestamp with time zone': 'timestamptz', 'timestamp without time zone': 'timestamp',
+  decimal: 'numeric',
+};
+const TYPE_FIRST = /^(int|int2|int4|int8|integer|smallint|bigint|text|varchar|char|character|boolean|bool|uuid|jsonb|json|timestamptz|timestamp|date|time|interval|numeric|decimal|real|float4|float8|double|bytea)\b/;
+
+/** The input argument types of a parameter list, normalised: `p_id uuid, n int default 1` → `uuid,integer`. */
+function argTypes(params: string): string {
+  if (!params.trim()) return '';
+  return topLevel(params).flatMap(raw => {
+    let p = raw.replace(/ (default|=) .*$/, '').trim();
+    const mode = /^(in|out|inout|variadic) /.exec(p);
+    if (mode) p = p.slice(mode[0].length);
+    if (mode?.[1] === 'out') return [];
+    if (p.includes(' ') && !TYPE_FIRST.test(p)) p = p.slice(p.indexOf(' ') + 1);
+    p = p.replace(/ ?\([^()]*\)/g, '').replace(/^public\./, '').trim();
+    const arr = p.endsWith('[]') ? '[]' : '';
+    const base = arr ? p.slice(0, -2).trim() : p;
+    return [(TYPE_ALIAS[base] ?? base) + arr];
+  }).join(',');
+}
+
+/** `public.f(a int)` → `f(integer)`; a name with no parentheses stays bare and stands for every overload. */
+function signature(text: string): string {
+  const open = text.indexOf('(');
+  if (open < 0) return bare(text.trim());
+  return `${bare(text.slice(0, open).trim())}(${argTypes(text.slice(open + 1, closing(text, open)))})`;
+}
+
+/** Whether `text` mentions `name` as a whole word: a call `f(`, or the attribute forms `x.f` and `(x).f`. */
+const mentions = (text: string, name: string) => new RegExp(`(^|[^a-z0-9_$])${name.replace(/\$/g, '\\$')}($|[^a-z0-9_$])`).test(text);
+
 interface Change {
   /** Objects created by a plain create (not or replace), by name, with the position of the first. */
   created: Map<string, number>;
-  /** Tables a policy is created on. */
+  /** Tables the change creates. */
+  tables: Set<string>;
+  /** Functions the change creates whose bodies write, directly or by calling another such function. */
+  writers: Set<string>;
+  /** Tables a permissive policy is created on. */
   policies: Set<string>;
   /** Tables row level security is turned on for. */
   rls: Set<string>;
-  /** Security definer functions, with the position they are created at. */
+  /** Security definer functions by signature, with the position they are created at. */
   definers: Map<string, number>;
-  /** Per function: the position of the last revoke of execute from public, and from anon. */
+  /** Per signature (or bare name, for every overload): the position of the last revoke of execute from public, and from anon. */
   revoked: Map<string, { public: number; anon: number }>;
 }
 
@@ -208,6 +251,8 @@ function vetStatement(p: Parsed, c: Change): string | null {
   const scan = `${head} ; ${code}`;
   const bad = FORBIDDEN.exec(scan);
   if (bad) return `contains "${bad[1]}"`;
+  const out = OUTSIDE.exec(scan);
+  if (out) return `uses the ${out[1]} schema, which reaches outside the database or holds secrets`;
   if (/\b(auth|storage)\b/.test(scan)) return 'touches the auth or storage schema (only auth.uid(), auth.jwt(), auth.role(), auth.email() and references auth.users may be used)';
   const alters = (scan.match(/\balter\b/g) ?? []).length;
   if (alters > (t.startsWith('alter ') ? 1 : 0)) return 'alters something other than adding a column or turning on row level security';
@@ -223,6 +268,13 @@ function vetStatement(p: Parsed, c: Change): string | null {
   }
   if (fn && (!/\blanguage (plpgsql|sql)\b/.test(t) || /\blanguage (?!plpgsql\b|sql\b)/.test(t)))
     return 'is a function not written in plpgsql or sql';
+  if (definer && /^create (or replace )?function [a-z0-9_$.]+/.test(t)) {
+    const name = bare(/^create (or replace )?function ([a-z0-9_$.]+)/.exec(t)![2]);
+    if (c.writers.has(name)) return `is a security definer function that calls a function that writes; a security definer body may only read`;
+  }
+  // A function whose body writes may be named only by its own create, grant, revoke and comment statements.
+  if (/^(create (table|(unique )?index|(or replace )?view|policy|trigger)|alter table)\b/.test(t))
+    for (const wr of c.writers) if (mentions(scan, wr)) return `uses ${wr}, which writes data; nothing that runs in a column, index, policy, view or trigger may write`;
 
   const replace = /^create or replace (function|view) ([a-z0-9_$.]+)/.exec(t);
   if (replace) {
@@ -237,6 +289,9 @@ function vetStatement(p: Parsed, c: Change): string | null {
     const open = m[0].length - 1, close = closing(t, open);
     const tail = t.slice(close + 1).trim();
     if (tail && !/^with \([^()]*\)$/.test(tail)) return `has "${tail.slice(0, 40)}" after its columns; a new table may only list its columns`;
+    const cols = t.slice(open + 1, close);
+    if (topLevel(cols).some(part => /^like\b/.test(part))) return 'copies another table with like; list the columns instead';
+    if (/\bselect\b/.test(cols)) return 'has a subquery in a column';
     const call = unsafeCall(permitted(t.slice(open + 1, close)).replace(/\breferences [a-z0-9_$.]+ ?\(/g, 'references ('));
     if (call) return `calls ${call}() in a column; defaults, checks and generated columns may only use built-ins`;
   }
@@ -253,22 +308,35 @@ function vetStatement(p: Parsed, c: Change): string | null {
   if (/^create policy\b/.test(t)) {
     const m = new RegExp(`^create policy \\S+ on (only )?${NAME}(.*)$`).exec(t);
     if (!m) return 'is a policy that could not be read';
-    if (!/^ as restrictive\b/.test(m[3]) && !c.created.has(bare(m[2])))
-      return `is a permissive policy on ${bare(m[2])}, which this change does not create (only restrictive policies may be added to existing tables)`;
+    if (!c.tables.has(bare(m[2]))) {
+      if (!/^ as restrictive\b/.test(m[3]))
+        return `is a permissive policy on ${bare(m[2])}, which this change does not create (only restrictive policies may be added to existing tables)`;
+      const at = m[3].search(/\b(using|with check)\b/);
+      const expr = at < 0 ? '' : permitted(m[3].slice(at));
+      for (const call of expr.matchAll(/([a-z_][a-z0-9_$.]*) ?\(/g))
+        if (!POLICY_CALLS.has(call[1])) return `calls ${call[1]}() in a policy on an existing table; only auth.uid(), auth.jwt(), auth.role(), now() and current_setting() may be used there`;
+      if (/[a-z0-9_$)] ?\. ?[a-z_]/.test(expr)) return 'uses dotted names in a policy on an existing table; refer to its columns by name only';
+    }
   }
   if (/^create trigger\b/.test(t)) {
     const m = new RegExp(`^create trigger \\S+ (before|after|instead of) .*? on (only )?${NAME}`).exec(t);
     if (!m) return 'is a trigger that could not be read';
-    if (!c.created.has(bare(m[3]))) return `adds a trigger to ${bare(m[3])}, which this change does not create`;
+    if (!c.tables.has(bare(m[3]))) return `adds a trigger to ${bare(m[3])}, which this change does not create`;
   }
   if (t.startsWith('alter table')) {
     const m = new RegExp(`^alter table (if exists )?(only )?${NAME} (.+)$`).exec(t);
     if (!m) return 'is an alter table that could not be read';
-    const rest = m[4];
-    if (rest === 'enable row level security') return null;
+    const rest = m[4], table = bare(m[3]), mine = c.tables.has(table);
+    if (rest === 'enable row level security')
+      return mine ? null : `turns on row level security for ${table}, which this change does not create; that can lock everyone out`;
     for (const part of topLevel(rest)) {
       if (!/^add column\b/.test(part)) return 'may only add columns (alter table … add column) or enable row level security';
       if (/\bnot null\b/.test(part) && !/\bdefault\b/.test(part)) return 'adds a not null column without a default, which fails on a table with rows';
+      if (/\bselect\b/.test(part)) return 'has a subquery in a new column';
+      if (!mine && /\b(check|generated)\b/.test(part))
+        return `adds a column with check or generated to ${table}, which this change does not create; those run on every existing row`;
+      if (!mine && /\bon delete (cascade|set null|set default)\b/.test(part))
+        return `adds a reference to ${table} that changes its rows when the other row is deleted; use on delete restrict or no action`;
       const call = unsafeCall(permitted(part).replace(/\breferences [a-z0-9_$.]+ ?\(/g, 'references ('));
       if (call) return `calls ${call}() in a new column, which would run on every existing row; use built-ins only`;
     }
@@ -278,41 +346,60 @@ function vetStatement(p: Parsed, c: Change): string | null {
       if (!c.created.has(obj)) return `adds ${obj} to realtime, which this change does not create`;
   }
   if (t.startsWith('grant')) {
-    const m = /^grant .+? on (.+?) to (.+)$/.exec(t);
+    const m = /^grant .+? on (.+?) to .+$/.exec(t);
     if (!m) return 'grants a role rather than privileges on an object';
-    const to = topLevel(m[2].replace(/ with grant option$/, ''));
     for (const obj of objectNames(m[1])) {
       if (!c.created.has(obj)) return `grants on ${obj}, which this change does not create (grant only on new objects)`;
-      if (c.definers.has(obj) && to.some(r => r === 'public' || r === 'anon'))
-        return `grants the security definer function ${obj} to ${to.join(', ')}; keep it away from public and anon`;
+      if ([...c.definers.keys()].some(sig => bare(sig) === obj))
+        return `grants the security definer function ${obj}; a security definer function may not be granted to anyone`;
     }
   }
-  if (t.startsWith('revoke') && !/^revoke .+? on .+? from .+$/.test(t)) return 'revokes a role rather than privileges on an object';
+  if (t.startsWith('revoke')) {
+    const m = /^revoke .+? on (.+?) from .+$/.exec(t);
+    if (!m) return 'revokes a role rather than privileges on an object';
+    for (const obj of objectNames(m[1]))
+      if (!c.created.has(obj)) return `revokes on ${obj}, which this change does not create; narrowing what exists can break the live app`;
+  }
+  if (t.startsWith('comment on') && !/ is (''|null)$/.test(t)) return 'is a comment whose text is not a plain string';
+  if (t.startsWith('create type') && !/^create type [a-z0-9_$.]+ as (enum )?\(/.test(t)) return 'may only create an enum or a composite type';
   return null;
 }
 
 /** Parses the change, then collects what it creates in order. */
 function collect(parsed: Parsed[]): Change {
-  const c: Change = { created: new Map(), policies: new Set(), rls: new Set(), definers: new Map(), revoked: new Map() };
-  for (const { stmt: { text: t }, index } of parsed) {
+  const c: Change = { created: new Map(), tables: new Set(), writers: new Set(), policies: new Set(), rls: new Set(), definers: new Map(), revoked: new Map() };
+  const bodies = new Map<string, string>();
+  for (const { stmt: { text: t }, code, index } of parsed) {
     const m = new RegExp(`^create (table (if not exists )?|view |sequence (if not exists )?|type |function )${NAME}`).exec(t);
     if (m && !c.created.has(bare(m[4]))) c.created.set(bare(m[4]), index);
-    const f = new RegExp(`^create (or replace )?function ${NAME}`).exec(t);
-    if (f && /\bsecurity definer\b/.test(t) && !c.definers.has(bare(f[2]))) c.definers.set(bare(f[2]), index);
-    const pm = new RegExp(`^create policy \\S+ on (only )?${NAME}`).exec(t);
-    if (pm) c.policies.add(bare(pm[2]));
+    if (m?.[1].startsWith('table')) c.tables.add(bare(m[4]));
+    const f = new RegExp(`^create (or replace )?function ${NAME} ?\\(`).exec(t);
+    if (f) {
+      bodies.set(bare(f[2]), `${bodies.get(bare(f[2])) ?? ''} ; ${permitted(code)}`);
+      const sig = signature(t.slice(t.indexOf(f[2], t.indexOf('function ') + 9)));
+      if (/\bsecurity definer\b/.test(t) && !c.definers.has(sig)) c.definers.set(sig, index);
+    }
+    const pm = new RegExp(`^create policy \\S+ on (only )?${NAME}(.*)$`).exec(t);
+    if (pm && !/^ as restrictive\b/.test(pm[3])) c.policies.add(bare(pm[2]));
     const rm = new RegExp(`^alter table (if exists )?(only )?${NAME} enable row level security$`).exec(t);
     if (rm) c.rls.add(bare(rm[3]));
     const rv = /^revoke (.+?) on function (.+?) from (.+)$/.exec(t);
     if (rv && /\b(execute|all)\b/.test(rv[1])) {
       const from = topLevel(rv[3].replace(/ (cascade|restrict)$/, ''));
-      for (const name of objectNames(rv[2])) {
+      for (const raw of topLevel(rv[2])) {
+        const name = signature(raw);
         const r = c.revoked.get(name) ?? { public: -1, anon: -1 };
         if (from.includes('public')) r.public = index;
         if (from.includes('anon')) r.anon = index;
         c.revoked.set(name, r);
       }
     }
+  }
+  for (const [name, code] of bodies) if (WRITES.test(code)) c.writers.add(name);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [name, code] of bodies)
+      if (!c.writers.has(name) && [...c.writers].some(wr => mentions(code, wr))) { c.writers.add(name); grew = true; }
   }
   return c;
 }
@@ -343,12 +430,15 @@ export function vetMigrations(files: { name: string; sql: string }[]): string | 
     const why = vetStatement(p, c);
     if (why) return `${p.file}: "${p.head}" ${why}.`;
   }
+  for (const table of c.tables)
+    if (!c.rls.has(table)) return `${table} is a new table without row level security, so the anon key could read it. Add: alter table ${table} enable row level security;`;
   for (const table of c.rls)
-    if (!c.policies.has(table)) return `Row level security is turned on for ${table} with no create policy on it in this change, which would lock everyone out.`;
-  for (const [name, at] of c.definers) {
-    const r = c.revoked.get(name);
-    if (!r || r.public < at || r.anon < at)
-      return `${name} is security definer, so anyone could call it over the API. Follow it with: revoke execute on function ${name} from public, anon;`;
+    if (!c.policies.has(table)) return `Row level security is turned on for ${table} with no permissive create policy on it in this change, which would lock everyone out.`;
+  for (const [sig, at] of c.definers) {
+    const exact = c.revoked.get(sig), any = c.revoked.get(bare(sig));
+    const last = (k: 'public' | 'anon') => Math.max(exact?.[k] ?? -1, any?.[k] ?? -1);
+    if (last('public') < at || last('anon') < at)
+      return `${sig} is security definer, so anyone could call it over the API. Follow it with: revoke execute on function ${sig} from public, anon;`;
   }
   return null;
 }

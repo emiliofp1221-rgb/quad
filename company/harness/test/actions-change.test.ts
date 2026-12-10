@@ -93,17 +93,36 @@ describe('reviews', () => {
     await expect(A.submitReview(await as('code-reviewer', gh, null), 1, 'code-review', 'pass', [])).rejects.toThrow(/no checked-out commit/);
   });
 
-  it('a stale review re-queues the check once: not while one is open, but past the reviewer\'s own running job', async () => {
+  it('a stale review re-queues the check once: not while a review of the new head is open, but past reviews of the old one', async () => {
     await sql.q("update jobs set state = 'done'");
-    await sql.q("insert into jobs (role, employee, work_item, kind, priority, state) values ('code-reviewer','code-reviewer',1,'check:code-review',20,'running')");
+    const running = async (employee: string, sha: string | null) => {
+      const [{ id }] = await sql.q<{ id: number }>(
+        "insert into jobs (role, employee, work_item, kind, priority, state) values ('code-reviewer',$1,1,'check:code-review',20,'running') returning id", [employee]);
+      await sql.q("insert into shifts (job, employee, model, billing, checked_out_sha) values ($1,$2,'opus','subscription',$3)", [id, employee, sha]);
+    };
+    await running('code-reviewer', 'sha0');
     await expect(A.submitReview(await as('code-reviewer', gh, 'sha0'), 1, 'code-review', 'pass', [])).rejects.toThrow(/moved from/);
     expect(await queued()).toEqual(['code-reviewer:check:code-review']);
     await expect(A.submitReview(await as('code-reviewer', gh, 'sha0'), 1, 'code-review', 'pass', [])).rejects.toThrow(/moved from/);
     expect(await queued()).toEqual(['code-reviewer:check:code-review']);
     await sql.q("update jobs set state = 'done' where state = 'queued'");
-    await sql.q("update jobs set employee = 'code-reviewer-2' where state = 'running'");
+    await running('code-reviewer-2', 'sha1');
     await expect(A.submitReview(await as('code-reviewer', gh, 'sha0'), 1, 'code-review', 'pass', [])).rejects.toThrow(/moved from/);
     expect(await queued()).toEqual([]);
+  });
+
+  it('a push during a review gets a fresh check: the running review of the old head does not count as open', async () => {
+    await sql.q("update jobs set state = 'done'");
+    const [{ id }] = await sql.q<{ id: number }>(
+      "insert into jobs (role, employee, work_item, kind, priority, state) values ('code-reviewer','code-reviewer',1,'check:code-review',20,'running') returning id");
+    await sql.q("insert into shifts (job, employee, model, billing, checked_out_sha) values ($1,'code-reviewer','opus','subscription','sha1')", [id]);
+    await A.submitReview(await as('code-reviewer'), 1, 'code-review', 'pass', []);
+    await A.submitReview(await as('qa-tester'), 1, 'tests', 'pass', []);
+    await sql.q("update jobs set state = 'done' where state = 'queued'");
+    // The builder pushes B while the reviewer's job is still running.
+    const pushed = fakeGitHub({ prInfo: async () => ({ headSha: 'sha2', state: 'open', files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] }) });
+    await A.openChange(await as('engineer-1', pushed), { work_item: 1, title: 't', summary: 's' });
+    expect(await queued()).toEqual(['code-reviewer:check:code-review', 'qa-tester:check:tests']);
   });
 
   it('a builder cannot review their own change', async () => {
