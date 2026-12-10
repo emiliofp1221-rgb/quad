@@ -72,7 +72,7 @@ export async function recordRateLimit(sql: Sql, info: SDKRateLimitInfo): Promise
     [info.rateLimitType ?? 'unknown', info.status, normUtil(info.utilization), resetDate(info.resetsAt)]);
   const reset = resetDate(info.resetsAt);
   if (info.rateLimitType === 'seven_day' && reset) {
-    await sql.q('update settings set boost_until = $1 where id = 1 and boost_until is not null and boost_until > now() and boost_until > $1', [reset]);
+    await sql.q('update settings set boost_until = $1 where id = 1 and boost_until is not null and boost_until > $1', [reset]);
   }
 }
 

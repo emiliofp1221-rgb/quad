@@ -51,12 +51,13 @@ describe('governor', () => {
 
   it('keeps the last utilization when a later event omits it', async () => {
     const sql = await freshNotebook();
-    const resetsAt = Math.floor(later.getTime() / 1000);
+    // The upsert compares against the database clock, so use a reset relative to the real clock.
+    const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
     await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.62, resetsAt } as never);
     await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'five_hour' } as never);
     const [r] = await sql.q<{ utilization: number; resets_at: Date }>("select utilization, resets_at from usage where window_type = 'five_hour'");
     expect(r.utilization).toBeCloseTo(0.62);
-    expect(r.resets_at.getTime()).toBe(later.getTime());
+    expect(r.resets_at.getTime()).toBe(resetsAt * 1000);
   });
 
   it('a rejected row with no reset time closes for an hour, then is skipped', () => {
