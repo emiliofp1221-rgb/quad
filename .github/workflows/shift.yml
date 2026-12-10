@@ -57,7 +57,12 @@ jobs:
           fi
       - name: Browser system libraries
         if: contains(inputs.needs, 'browser')
-        run: cd "$RUNNER_TEMP" && sudo -n env PATH="$PATH" npx playwright@1.66.0 install-deps chromium
+        run: |
+          set -euo pipefail
+          # Quad's own locked version, read as data; pinned to an exact version before npx may fetch it.
+          PW="$(node -p "require('$WORK_DIR/package-lock.json').packages['node_modules/playwright'].version")"
+          [[ "$PW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd "$RUNNER_TEMP" && sudo -n env PATH="$PATH" npx --yes "playwright@$PW" install-deps chromium
       - name: Throwaway local database
         if: contains(inputs.needs, 'local-db')
         run: |
@@ -83,7 +88,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/env.local" ]; then sudo install -o "$WORKER_USER" -g "$WORKER_USER" -m 0600 "$RUNNER_TEMP/env.local" "$WORK_DIR/.env.local"; fi
           cd "$WORK_DIR"
           as_worker npm ci
-          if [[ "$NEEDS" == *browser* ]]; then as_worker npx playwright@1.66.0 install chromium; fi
+          if [[ "$NEEDS" == *browser* ]]; then as_worker npx --no playwright install chromium; fi
         env:
           NEEDS: ${{ inputs.needs }}
       - name: Run the shift

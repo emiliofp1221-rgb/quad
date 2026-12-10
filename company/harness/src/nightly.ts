@@ -11,7 +11,7 @@ export async function compactEvents(sql: Sql, now: Date): Promise<number> {
   const cutoff = new Date(Date.UTC(back.getUTCFullYear(), back.getUTCMonth(), back.getUTCDate()));
   await sql.q(
     `insert into daily_summaries (day, employee, shifts, tokens, tools)
-     select s.started_at::date, s.employee, count(*)::int, coalesce(sum(s.total_tokens),0), coalesce(sum(e.tools),0)::int
+     select (s.started_at at time zone 'UTC')::date, s.employee, count(*)::int, coalesce(sum(s.total_tokens),0), coalesce(sum(e.tools),0)::int
        from shifts s
        left join (select shift, count(*) filter (where kind = 'tool') as tools from events group by shift) e on e.shift = s.id
       where s.started_at < $1

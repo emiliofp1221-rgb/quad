@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, writeFile, readdir, lstat, copyFile, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -56,22 +56,38 @@ try {
         sql, gh, cfg, liveUrl,
         applyMigrations: async (dir) => {
           if (!env.QUAD_DB_URL) throw new Error('QUAD_DB_URL is not set, so migrations cannot be applied');
-          // The password travels in PGPASSWORD, never in argv. The pinned supabase binary runs with the harness's own
-          // package folder as cwd, so a .npmrc or config in the PR is never read next to the secret. No npx.
-          const url = new URL(env.QUAD_DB_URL);
-          const password = decodeURIComponent(url.password);
-          url.password = '';
-          const pkg = join(harnessDir, 'company/harness');
-          await exec(join(pkg, 'node_modules/.bin/supabase'), ['db', 'push', '--workdir', dir, '--db-url', url.toString(), '--yes'],
-            { cwd: pkg, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', PGPASSWORD: password }, timeout: 10 * 60_000 });
+          // The PR's own supabase/ folder is never the workdir: its config.toml and .env would load next to the password.
+          // Build a project folder here from a config the harness writes and the vetted regular .sql files only.
+          const proj = await mkdtemp(join(tmpdir(), 'quad-db-push-'));
+          try {
+            await mkdir(join(proj, 'supabase/migrations'), { recursive: true });
+            await writeFile(join(proj, 'supabase/config.toml'), 'project_id = "quad-release"\n');
+            const src = join(dir, 'supabase/migrations');
+            for (const name of (await readdir(src)).filter(n => /\.sql$/i.test(n))) {
+              const st = await lstat(join(src, name));
+              if (!st.isFile()) throw new Error(`${name} is not a regular file, so migrations cannot be applied`);
+              await copyFile(join(src, name), join(proj, 'supabase/migrations', name));
+            }
+            // The password travels in PGPASSWORD, never in argv. cwd is the harness's own package folder, no npx.
+            const url = new URL(env.QUAD_DB_URL);
+            const password = decodeURIComponent(url.password);
+            url.password = '';
+            const pkg = join(harnessDir, 'company/harness');
+            await exec(join(pkg, 'node_modules/.bin/supabase'), ['db', 'push', '--workdir', proj, '--db-url', url.toString(), '--yes'],
+              { cwd: pkg, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', PGPASSWORD: password }, timeout: 10 * 60_000 });
+          } finally {
+            await rm(proj, { recursive: true, force: true });
+          }
         },
       });
       // An empty LIVE_URL must not look like a failed deploy and trigger a revert: refuse, and say why.
       const release: typeof real = liveUrl
         ? real
-        : async (w, by) => {
+        : async () => {
           const body = 'LIVE_URL is not set, so the release was refused before anything merged. Set the LIVE_URL variable and try again.';
-          await sql.q("insert into messages (work_item, author, kind, body) values ($1,$2,'alert',$3)", [w.id, by, body]);
+          // Posted once a week as the engine, like dispatch's role-file alerts.
+          const seen = await sql.q("select 1 from messages where kind = 'alert' and body = $1 and created_at > now() - interval '7 days' limit 1", [body]);
+          if (!seen.length) await sql.q("insert into messages (author, kind, body) values ('engine','alert',$1)", [body]);
           throw new Refusal(body);
         };
       const outcome = await runShift({
