@@ -125,9 +125,36 @@ describe('governor', () => {
       const sql = await freshNotebook();
       await sql.q("insert into usage (window_type, status, utilization, resets_at, updated_at) values ('seven_day','allowed',0.13,now() - interval '1 hour', now())");
       await recordRateLimit(sql, event({ seven_day: { utilization: 0.14, status: 'allowed' } }));
-      const [r] = await usageRows(sql);
+      const [r] = (await usageRows(sql)).filter(u => u.window_type === 'seven_day');
       expect(r).toMatchObject({ window_type: 'seven_day', resets_at: null });
       expect(r.utilization).toBeCloseTo(0.14);
+    });
+
+    it('records the top-level window when unifiedWindows lacks it, and closes on it', async () => {
+      const sql = await freshNotebook();
+      const h = soon();
+      await recordRateLimit(sql, { ...event({ five_hour: { utilization: 0.07, resetsAt: soon(), status: 'allowed' }, seven_day: { utilization: 0.13, resetsAt: week(), status: 'allowed' } }, 'rejected'),
+        rateLimitType: 'seven_day_opus', resetsAt: h });
+      const rows = await usageRows(sql);
+      expect(rows.map(r => [r.window_type, r.status])).toEqual([['five_hour', 'allowed'], ['seven_day', 'allowed'], ['seven_day_opus', 'rejected']]);
+      expect(rows[2].resets_at?.getTime()).toBe(h * 1000);
+      expect(await readGate(sql, new Date())).toMatchObject({ open: false, reason: 'seven_day_opus limit reached' });
+    });
+
+    it('a top-level rejected beats the same window\'s own status', async () => {
+      const sql = await freshNotebook();
+      await recordRateLimit(sql, event({ five_hour: { utilization: 0.07, resetsAt: soon(), status: 'allowed' }, seven_day: { utilization: 0.13, resetsAt: week(), status: 'allowed' } }, 'rejected'));
+      expect((await usageRows(sql)).map(r => [r.window_type, r.status])).toEqual([['five_hour', 'rejected'], ['seven_day', 'allowed']]);
+      expect((await readGate(sql, new Date())).reason).toBe('five_hour limit reached');
+    });
+
+    it('drops the old utilization once its reset has passed', async () => {
+      const sql = await freshNotebook();
+      await sql.q("insert into usage (window_type, status, utilization, resets_at, updated_at) values ('seven_day','allowed',0.9,now() - interval '1 hour', now())");
+      await recordRateLimit(sql, event({ seven_day: { status: 'allowed' } }));
+      const [r] = (await usageRows(sql)).filter(u => u.window_type === 'seven_day');
+      expect(r).toMatchObject({ utilization: null, resets_at: null });
+      expect((await readGate(sql, new Date())).open).toBe(true);
     });
 
     it('top-level shape (no unifiedWindows) still records the top-level window', async () => {
@@ -244,29 +271,37 @@ describe('governor', () => {
         const sql = await freshNotebook();
         expect((await setBoost(sql, 0.75, now)).getTime()).toBe(days(7).getTime());
         await recordRateLimit(sql, event({ five_hour: { utilization: 0.07, resetsAt: sec(days(0.1)), status: 'allowed' },
-          seven_day: { utilization: 0.13, resetsAt: sec(days(2)), status: 'allowed' } }));
+          seven_day: { utilization: 0.13, resetsAt: sec(days(2)), status: 'allowed' } }), now);
         expect(await until(sql)).toBe(days(2).getTime());
       });
 
       it('(g2) top-level shape: a seven_day-typed event clamps too', async () => {
         const sql = await freshNotebook();
         await setBoost(sql, 0.75, now);
-        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.3, resetsAt: sec(days(2)) });
+        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.3, resetsAt: sec(days(2)) }, now);
         expect(await until(sql)).toBe(days(2).getTime());
       });
 
       it('(h) an event with no seven_day window leaves the boost alone', async () => {
         const sql = await freshNotebook();
         await setBoost(sql, 0.75, now);
-        await recordRateLimit(sql, event({ five_hour: { utilization: 0.07, resetsAt: sec(days(1)), status: 'allowed' } }));
-        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.3, resetsAt: sec(days(1)) });
+        await recordRateLimit(sql, event({ five_hour: { utilization: 0.07, resetsAt: sec(days(1)), status: 'allowed' } }), now);
+        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.3, resetsAt: sec(days(1)) }, now);
+        expect(await until(sql)).toBe(days(7).getTime());
+      });
+
+      it('(j) a seven_day reset already past leaves the boost alone', async () => {
+        const sql = await freshNotebook();
+        await setBoost(sql, 0.75, now);
+        await recordRateLimit(sql, event({ seven_day: { utilization: 0.13, resetsAt: sec(days(-1)), status: 'allowed' } }), now);
+        await recordRateLimit(sql, { status: 'allowed', rateLimitType: 'seven_day', resetsAt: sec(days(-1)) }, now);
         expect(await until(sql)).toBe(days(7).getTime());
       });
 
       it('(i) a later seven_day reset does not extend the boost', async () => {
         const sql = await freshNotebook();
         await setBoost(sql, 0.75, now);
-        await recordRateLimit(sql, event({ seven_day: { utilization: 0.13, resetsAt: sec(days(10)), status: 'allowed' } }));
+        await recordRateLimit(sql, event({ seven_day: { utilization: 0.13, resetsAt: sec(days(10)), status: 'allowed' } }), now);
         expect(await until(sql)).toBe(days(7).getTime());
       });
     });
