@@ -259,7 +259,7 @@ describe('release migrations', () => {
   });
 
   it('checks row level security against the policies of every migration in the change', async () => {
-    const dir = await prHead('2027_a.sql', 'alter table notes enable row level security;');
+    const dir = await prHead('2027_a.sql', 'create table notes (id int, user_id uuid); alter table notes enable row level security;');
     await expect(rel(pr(dir, ['supabase/migrations/2027_a.sql']), apply)).rejects.toThrow(/no create policy/);
     await writeFile(join(dir, 'supabase/migrations/2027_b.sql'), 'create policy p on notes for select using (auth.uid() = user_id);');
     expect(await rel(pr(dir, ['supabase/migrations/2027_a.sql', 'supabase/migrations/2027_b.sql']), apply)).toMatch(/Released #1/);

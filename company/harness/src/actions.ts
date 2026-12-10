@@ -200,8 +200,13 @@ export async function itemText(sql: Sql, id: number): Promise<string> {
 }
 export const describeItem = (ctx: Ctx, id: number) => itemText(ctx.sql, id);
 
-async function openJob(ctx: Ctx, workItem: number, kind: string) {
-  return (await ctx.sql.q("select 1 from jobs where work_item = $1 and kind = $2 and state in ('queued','running') limit 1", [workItem, kind])).length > 0;
+/** A queued or running job of this kind for the item. `ignoreOwnRunning`: don't count the caller's own running job,
+ *  which is about to end without doing the work. */
+async function openJob(ctx: Ctx, workItem: number, kind: string, ignoreOwnRunning = false) {
+  return (await ctx.sql.q(
+    `select 1 from jobs where work_item = $1 and kind = $2 and state in ('queued','running')
+       and not ($3 and state = 'running' and employee is not distinct from $4) limit 1`,
+    [workItem, kind, ignoreOwnRunning, ctx.employee])).length > 0;
 }
 
 export async function evaluate(ctx: Ctx, w: WorkItem): Promise<Record<string, CheckState>> {
@@ -287,8 +292,9 @@ export async function submitReview(ctx: Ctx, workItem: number, check: string, ve
   const read = ctx.checkedOutSha;
   if (!read) refuse('This shift has no checked-out commit, so the review cannot be tied to what you read.');
   if (read !== info.headSha) {
-    await enqueueFor(ctx, checkOwner(check, ctx.cfg), { kind: `check:${check}`, priority: PRIORITY.check, work_item: w.id,
-      note: `PR #${w.pr} moved to ${info.headSha.slice(0, 7)}. Review that commit.` });
+    if (!(await openJob(ctx, w.id, `check:${check}`, true)))
+      await enqueueFor(ctx, checkOwner(check, ctx.cfg), { kind: `check:${check}`, priority: PRIORITY.check, work_item: w.id,
+        note: `PR #${w.pr} moved to ${info.headSha.slice(0, 7)}. Review that commit.` });
     refuse(`PR #${w.pr} moved from ${read!.slice(0, 7)}, the commit you read, to ${info.headSha.slice(0, 7)}. Your review was not recorded. `
       + `A new ${check} check is queued for the new commit. End your shift.`);
   }

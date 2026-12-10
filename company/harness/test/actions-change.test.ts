@@ -93,6 +93,19 @@ describe('reviews', () => {
     await expect(A.submitReview(await as('code-reviewer', gh, null), 1, 'code-review', 'pass', [])).rejects.toThrow(/no checked-out commit/);
   });
 
+  it('a stale review re-queues the check once: not while one is open, but past the reviewer\'s own running job', async () => {
+    await sql.q("update jobs set state = 'done'");
+    await sql.q("insert into jobs (role, employee, work_item, kind, priority, state) values ('code-reviewer','code-reviewer',1,'check:code-review',20,'running')");
+    await expect(A.submitReview(await as('code-reviewer', gh, 'sha0'), 1, 'code-review', 'pass', [])).rejects.toThrow(/moved from/);
+    expect(await queued()).toEqual(['code-reviewer:check:code-review']);
+    await expect(A.submitReview(await as('code-reviewer', gh, 'sha0'), 1, 'code-review', 'pass', [])).rejects.toThrow(/moved from/);
+    expect(await queued()).toEqual(['code-reviewer:check:code-review']);
+    await sql.q("update jobs set state = 'done' where state = 'queued'");
+    await sql.q("update jobs set employee = 'code-reviewer-2' where state = 'running'");
+    await expect(A.submitReview(await as('code-reviewer', gh, 'sha0'), 1, 'code-review', 'pass', [])).rejects.toThrow(/moved from/);
+    expect(await queued()).toEqual([]);
+  });
+
   it('a builder cannot review their own change', async () => {
     const own = { ...(await as('engineer-1')), role: { ...ALL_ROLES.get('engineer')!, owns_checks: ['code-review'] } };
     await expect(A.submitReview(own, 1, 'code-review', 'pass', [])).rejects.toThrow(/You built #1/);
