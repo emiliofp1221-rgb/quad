@@ -26,7 +26,7 @@ export function scrub(s: string): string {
     .replace(/npm_[A-Za-z0-9]{30,}/g, R)
     .replace(/github_pat_\w+/g, R)
     .replace(/gh[pousr]_\w+/g, R)
-    .replace(/eyJ[\w-]+\.[\w-]+(?:\.[\w-]+)?/g, R)
+    .replace(/eyJ[\w-]{1,2000}\.[\w-]{1,2000}(?:\.[\w-]{1,2000})?/g, R)
     .replace(/[A-Fa-f0-9]{40,}/g, R)
     .replace(/[A-Za-z0-9+/=]{40,}/g, R);
 }

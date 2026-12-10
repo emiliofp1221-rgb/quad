@@ -118,10 +118,11 @@ describe('events', () => {
   });
 
   it('scrub is fast on pathological input', () => {
-    for (const input of ['key'.repeat(7000), 'a'.repeat(50000)]) {
+    // 1000 ms: 200 ms flaked under parallel load (259 ms), while an unbounded regex takes minutes.
+    for (const input of ['key'.repeat(7000), 'a'.repeat(50000), 'eyJ'.repeat(16000)]) {
       const t0 = performance.now();
       scrub(input);
-      expect(performance.now() - t0).toBeLessThan(200);
+      expect(performance.now() - t0).toBeLessThan(1000);
     }
   });
 
