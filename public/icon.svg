@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Quad">
+  <rect width="512" height="512" rx="114" fill="#3d6a4e" />
+  <circle cx="184" cy="184" r="52" fill="#f6f4ee" />
+  <circle cx="328" cy="184" r="52" fill="#f6f4ee" opacity="0.75" />
+  <circle cx="184" cy="328" r="52" fill="#f6f4ee" opacity="0.75" />
+  <circle cx="328" cy="328" r="52" fill="#d9a03f" />
+</svg>

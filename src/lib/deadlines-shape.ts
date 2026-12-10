@@ -1,0 +1,189 @@
+/* The shape of a dated thing — the half of the deadline layer that touches
+   nothing.
+
+   Split out of ./deadlines for the same reason ./caseload-signals was split out
+   of ./caseload: `deadlines.ts` imports the browser supabase client, which
+   throws at import time outside Vite, so none of the rules below could be
+   tested. They are the rules most worth testing — what a day collapses to, and
+   which kinds the calendar is allowed to delete. `deadlines.ts` re-exports this
+   module wholesale, so `from './deadlines'` still works everywhere. */
+
+import { plural, spell } from './brief-copy'
+import type { ListSchool, WsEvent } from './types'
+
+export type DeadlineKind = 'round' | 'requirement' | 'task' | 'event' | 'scholarship' | 'essay'
+
+export interface DatedItem {
+  /** Prefixed, unique across kinds — safe as a React key. */
+  id: string
+  /** The underlying row's uuid, unprefixed. Needed to mutate the source row. */
+  rowId: string
+  date: string
+  title: string
+  kind: DeadlineKind
+  schoolId?: string | null
+  schoolName?: string | null
+  assignedTo?: string | null
+  done?: boolean
+  link: string
+  eventKind?: WsEvent['kind']
+}
+
+export const KIND_LABEL: Record<DeadlineKind, string> = {
+  round: 'App deadline',
+  requirement: 'Requirement',
+  task: 'Task',
+  event: 'Event',
+  scholarship: 'Scholarship',
+  essay: 'Essay',
+}
+
+/** The sheet's tag colour per kind. Shared so the Planner's schedule, the
+ *  month grid and the day sheet cannot drift into three vocabularies. */
+export const KIND_TAG: Record<DeadlineKind, string> = {
+  round: 'tag-clay',
+  requirement: 'tag-sun',
+  task: 'tag-sky',
+  event: 'tag-ivy',
+  scholarship: 'tag-plum',
+  // Ink on paper, and deliberately the quietest of the six: an essay date is a
+  // target the student chose for themselves, not a deadline a school set.
+  essay: 'tag-stone',
+}
+
+/** The same six kinds as a colour, for the month grid's entry rules. */
+export const KIND_COLOR: Record<DeadlineKind, string> = {
+  round: 'var(--clay-500)',
+  requirement: 'var(--sun-700)',
+  task: 'var(--sky-500)',
+  event: 'var(--ivy-600)',
+  scholarship: 'var(--plum)',
+  essay: 'var(--stone-600)',
+}
+
+/** `events.kind` — the calendar's own five flavours. */
+export const EVENT_KIND_LABEL: Record<WsEvent['kind'], string> = {
+  deadline: 'Deadline',
+  test: 'Test date',
+  visit: 'Campus visit',
+  aid: 'Financial aid',
+  other: 'Event',
+}
+
+/** What this thing IS, in one phrase. An event says which flavour it is. */
+export function itemLabel(it: DatedItem): string {
+  if (it.kind === 'event' && it.eventKind) return EVENT_KIND_LABEL[it.eventKind]
+  return KIND_LABEL[it.kind]
+}
+
+/**
+ * Only ONE of the six dated kinds is the calendar's own row: an `events` row,
+ * created by "Add to calendar". The other five are PROJECTIONS of rows that
+ * live somewhere else and mean something else there —
+ *
+ *   round        a `list_schools.round_date`; deleting it means clearing a
+ *                school's application deadline (or deleting the school)
+ *   requirement  a `requirements` checklist item on a school's application
+ *   task         a `tasks` row on the to-do board, which already deletes there
+ *   scholarship  a `scholarships` row in the finance module
+ *   essay        an `essays.due_date` — a target the student set on a piece of
+ *                writing; clearing it here would be reachable from a grid cell,
+ *                and deleting the row would destroy the essay itself
+ *
+ * so a Delete on the calendar grid would silently destroy a school's
+ * application plan, a checklist, a to-do, a money record or a draft. Each of
+ * those rows is deletable from the page that owns it; the calendar only offers
+ * to remove what the calendar made. `it.link` already points at the owning page.
+ */
+export function isCalendarEvent(it: DatedItem): boolean {
+  return it.kind === 'event'
+}
+
+/* ---------- the day-collapse rule ---------- */
+
+/** One line on a day. Either a single dated item, or a stand-in for several. */
+export interface DayEntry {
+  key: string
+  /** Prose label, for lists with room to breathe. */
+  title: string
+  /** Tight label, for a month-grid cell ~90px wide. */
+  short: string
+  /** Secondary line — school name, or which schools a collapsed line covers. */
+  sub: string
+  kind: DeadlineKind
+  link: string
+  done: boolean
+  /** True when this one line stands in for several application rounds. */
+  collapsed: boolean
+  /** What the line represents: one item, or all of the collapsed ones. */
+  items: DatedItem[]
+}
+
+/** Above this many application rounds on one date, they become a single line. */
+const COLLAPSE_AT = 2
+
+/**
+ * Nine schools sharing November 1 is ONE line, not nine — the rule the Planner
+ * was built around (v0.27.0). Only application rounds collapse: they are the
+ * kind that arrives in identical piles, and their titles differ by school name
+ * alone. Everything else keeps its own line, because a task and a test date on
+ * the same day are genuinely two different things to know about — and an essay
+ * a student chose to date is the last thing to fold into a pile of school
+ * deadlines.
+ *
+ * The collapsed line is a summary, not a hiding place — callers expand it
+ * (`entry.items`) on click, and the day sheet always lists every item.
+ */
+export function collapseDay(list: DatedItem[]): DayEntry[] {
+  const rounds = list.filter((i) => i.kind === 'round')
+  const rest = list.filter((i) => i.kind !== 'round')
+  const out: DayEntry[] = []
+
+  if (rounds.length > COLLAPSE_AT) {
+    const lead = rounds
+      .map((r) => r.schoolName)
+      .filter((n): n is string => !!n)
+      .slice(0, 2)
+    const others = rounds.length - lead.length
+    out.push({
+      key: `${rounds[0].date}-rounds`,
+      title: `${spell(rounds.length)} applications close`,
+      short: `${rounds.length} app deadlines`,
+      sub: lead.length
+        ? others > 0
+          ? `${lead.join(', ')} and ${plural(others, 'more', 'more')}`
+          : lead.join(' and ')
+        : plural(rounds.length, 'school'),
+      kind: 'round',
+      link: '/app/schools',
+      done: rounds.every((r) => !!r.done),
+      collapsed: true,
+      items: rounds,
+    })
+  } else {
+    for (const r of rounds) out.push(single(r))
+  }
+  for (const r of rest) out.push(single(r))
+  return out
+}
+
+function single(it: DatedItem): DayEntry {
+  return {
+    key: it.id,
+    title: it.title,
+    // A round's title already carries the school name and the round; in a grid
+    // cell the school alone is the legible half.
+    short: it.kind === 'round' ? (it.schoolName ?? it.title) : it.title,
+    sub: it.kind === 'round' ? '' : (it.schoolName ?? ''),
+    kind: it.kind,
+    link: it.link,
+    done: !!it.done,
+    collapsed: false,
+    items: [it],
+  }
+}
+
+/** Schools that claim an Early Decision round — more than one is a conflict. */
+export function edConflicts(schools: ListSchool[]): ListSchool[] {
+  return schools.filter((s) => s.round === 'ed')
+}

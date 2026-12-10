@@ -1,0 +1,325 @@
+/* ============================================================
+   Quad design tokens — "Quad Design System" (claude.ai/design)
+   Ivy (primary) · Clay (accent) · Sun (honors) · Sky (info)
+   on warm Stone paper neutrals.
+   Newsreader (editorial/display) · Hanken Grotesk (UI) ·
+   JetBrains Mono (meta: counts, dates, word limits).
+
+   STRUCTURE
+   1. DS primitive scales     — the raw palette
+   2. DS semantic aliases     — reference THESE in new code
+   3. Type / spacing / effects / motion
+   4. Legacy alias layer      — old --moss/--paper/--ink names mapped
+                                onto the new values so the existing
+                                ~4k lines of app.css / ui.css /
+                                marketing.css pick the system up
+                                without a mass rename. Prefer the
+                                semantic names above for new work.
+   ============================================================ */
+
+:root {
+  /* ============================================================
+     1. PRIMITIVE SCALES
+     ============================================================ */
+
+  /* --- Ivy (primary brand green — the campus quad) --- */
+  --ivy-50:  #edf5ef;
+  --ivy-100: #d3e7d9;
+  --ivy-200: #a9cfb5;
+  --ivy-300: #79b28c;
+  --ivy-400: #4c9268;
+  --ivy-500: #2f7350;
+  --ivy-600: #1f5e47; /* brand */
+  --ivy-700: #184b3a;
+  --ivy-800: #133b2e;
+  --ivy-900: #0d2a21;
+
+  /* --- Clay (warm coral accent — action, energy, highlights) --- */
+  --clay-50:  #fcf0ec;
+  --clay-100: #f8d9cf;
+  --clay-200: #f2b3a0;
+  --clay-300: #ea8a6f;
+  --clay-400: #e2643f;
+  --clay-500: #cf4f2b; /* accent */
+  --clay-600: #b03f20;
+  --clay-700: #8c3219;
+
+  /* --- Sun (amber — honors, awards, starred) --- */
+  --sun-100: #fdf1cf;
+  --sun-300: #f5cf6b;
+  --sun-400: #f0b429;
+  --sun-500: #de9b0a;
+  --sun-700: #a06e05;
+
+  /* --- Sky (calm blue — calendar, info, links) --- */
+  --sky-100: #dcedf8;
+  --sky-300: #8fc5e8;
+  --sky-400: #3d9bd6;
+  --sky-500: #2a7fb8;
+  --sky-700: #1c5c88;
+
+  /* --- Stone (warm paper neutrals) --- */
+  --stone-0:   #ffffff;
+  --stone-50:  #faf8f3;
+  --stone-100: #f2efe7;
+  --stone-200: #e6e1d5;
+  --stone-300: #d3ccbb;
+  --stone-400: #b0a894;
+  --stone-500: #857e6d;
+  --stone-600: #5f5949;
+  --stone-700: #443f33;
+  --stone-800: #2b271f;
+  --stone-900: #1a170f;
+
+  /* --- Rose (warm danger red) --- */
+  --rose-100: #f8dcd6;
+  --rose-400: #d75f4a;
+  --rose-500: #c0392b;
+  --rose-700: #8f271c;
+
+  /* --- Plum — retained from the previous palette. The DS defines no
+         fifth accent; Quad uses this for @mentions and decisions. --- */
+  --plum: #7d5a78;
+  --plum-tint: #efe6ee;
+
+  /* ============================================================
+     2. SEMANTIC ALIASES — reference these in product code
+     ============================================================ */
+
+  /* text */
+  --text-primary:   var(--stone-900);
+  --text-secondary: var(--stone-600);
+  --text-muted:     var(--stone-500);
+  --text-inverse:   var(--stone-50);
+  --text-brand:     var(--ivy-600);
+  --text-link:      var(--sky-700);
+
+  /* surfaces */
+  --surface-page:       var(--stone-50);
+  --surface-card:       var(--stone-0);
+  --surface-sunken:     var(--stone-100);
+  --surface-raised:     var(--stone-0);
+  --surface-inverse:    var(--ivy-800);
+  --surface-brand-tint: var(--ivy-50);
+
+  /* borders */
+  --border-subtle:  var(--stone-200);
+  --border-default: var(--stone-300);
+  --border-strong:  var(--stone-400);
+  --border-brand:   var(--ivy-600);
+
+  /* brand action */
+  --brand:        var(--ivy-600);
+  --brand-hover:  var(--ivy-700);
+  --brand-active: var(--ivy-800);
+  --on-brand:     var(--stone-0);
+
+  /* accent action — one high-energy CTA per view, no more */
+  --accent:        var(--clay-500);
+  --accent-hover:  var(--clay-600);
+  --accent-active: var(--clay-700);
+  --on-accent:     var(--stone-0);
+
+  /* semantic status */
+  --success:    var(--ivy-500);
+  --success-bg: var(--ivy-50);
+  --warning:    var(--sun-500);
+  --warning-bg: var(--sun-100);
+  --danger:     var(--rose-500);
+  --danger-bg:  var(--rose-100);
+  --info:       var(--sky-500);
+  --info-bg:    var(--sky-100);
+  --honor:      var(--sun-400);
+
+  /* ============================================================
+     3. TYPE
+     ============================================================ */
+  --font-serif: 'Newsreader Variable', Newsreader, Georgia, 'Times New Roman', serif;
+  --font-sans:  'Hanken Grotesk Variable', 'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-mono:  'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+
+  /* semantic roles */
+  --font-display:   var(--font-serif); /* hero / page titles */
+  --font-editorial: var(--font-serif); /* essay body, long-form quotes */
+  --font-ui:        var(--font-sans);  /* everything chrome */
+  --font-body:      var(--font-sans);
+  --font-meta:      var(--font-mono);  /* counts, dates, word limits, IDs */
+
+  /* scale */
+  --text-2xs:  0.6875rem; /* 11 */
+  --text-xs:   0.75rem;   /* 12 */
+  --text-sm:   0.8125rem; /* 13 */
+  --text-base: 0.9375rem; /* 15 — UI default */
+  --text-md:   1rem;      /* 16 */
+  --text-lg:   1.1875rem; /* 19 */
+  --text-xl:   1.4375rem; /* 23 */
+  --text-2xl:  1.75rem;   /* 28 */
+  --text-3xl:  2.1875rem; /* 35 */
+  --text-4xl:  2.75rem;   /* 44 */
+  --text-5xl:  3.5rem;    /* 56 */
+  --text-6xl:  4.5rem;    /* 72 */
+
+  /* weights */
+  --fw-regular:  400;
+  --fw-medium:   500;
+  --fw-semibold: 600;
+  --fw-bold:     700;
+  --fw-black:    800;
+
+  /* line heights */
+  --leading-tight:   1.1;
+  --leading-snug:    1.25;
+  --leading-normal:  1.5;
+  --leading-relaxed: 1.7; /* essay reading */
+
+  /* letter spacing */
+  --tracking-tight:  -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide:   0.04em;
+  --tracking-caps:   0.08em; /* eyebrow / caps labels */
+
+  /* ============================================================
+     4. SPACING (4px base grid)
+     ============================================================ */
+  --space-0:  0;
+  --space-1:  0.25rem;  /* 4 */
+  --space-2:  0.5rem;   /* 8 */
+  --space-3:  0.75rem;  /* 12 */
+  --space-4:  1rem;     /* 16 */
+  --space-5:  1.25rem;  /* 20 */
+  --space-6:  1.5rem;   /* 24 */
+  --space-8:  2rem;     /* 32 */
+  --space-10: 2.5rem;   /* 40 */
+  --space-12: 3rem;     /* 48 */
+  --space-16: 4rem;     /* 64 */
+  --space-20: 5rem;     /* 80 */
+  --space-24: 6rem;     /* 96 */
+  --gutter:   var(--space-6);
+
+  /* ============================================================
+     5. EFFECTS — radius, borders, shadows
+     ============================================================ */
+  --radius-xs:   4px;
+  --radius-sm:   6px;
+  --radius-md:   10px; /* inputs, buttons */
+  --radius-lg:   14px; /* default card */
+  --radius-xl:   20px;
+  --radius-2xl:  28px;
+  --radius-full: 999px;
+
+  --border-thin:  1px;
+  --border-med:   1.5px;
+  --border-thick: 2px;
+
+  /* warm stone-tinted, low-contrast, layered */
+  --shadow-xs: 0 1px 2px rgba(43, 39, 31, 0.06);
+  --shadow-sm: 0 1px 2px rgba(43, 39, 31, 0.05), 0 2px 6px rgba(43, 39, 31, 0.06);
+  --shadow-md: 0 2px 4px rgba(43, 39, 31, 0.05), 0 6px 16px rgba(43, 39, 31, 0.08);
+  --shadow-lg: 0 4px 8px rgba(43, 39, 31, 0.06), 0 14px 32px rgba(43, 39, 31, 0.12);
+  --shadow-xl: 0 8px 16px rgba(43, 39, 31, 0.08), 0 24px 56px rgba(43, 39, 31, 0.16);
+  --shadow-inset: inset 0 1px 2px rgba(43, 39, 31, 0.08);
+
+  /* focus — 3px soft ivy ring on every interactive element */
+  --ring: color-mix(in srgb, var(--ivy-500) 45%, transparent);
+  --focus-ring: 0 0 0 3px var(--ring);
+
+  /* dialog/sheet scrim — DS: 45% ink, paired with a 2px backdrop blur */
+  --overlay: color-mix(in srgb, var(--stone-900) 45%, transparent);
+
+  /* ============================================================
+     6. MOTION — calm and quick; spring reserved for delight
+     ============================================================ */
+  --dur-instant: 80ms;
+  --dur-fast:    120ms;
+  --dur-normal:  180ms;
+  --dur-slow:    280ms;
+  --dur-slower:  420ms;
+
+  --ease-out:      cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out:   cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring:   cubic-bezier(0.34, 1.56, 0.64, 1); /* delight only */
+
+  /* ============================================================
+     7. LAYOUT
+     ============================================================ */
+  --sidebar-w:     264px;
+  --topbar-h:      56px;
+  --content-max:   1120px; /* app content + marketing shell */
+  --container-max: 1200px;
+  /* The app chrome above the content: the masthead's identity row plus the
+     section rail (56+40 on desktop, 52+44 on a phone — the same 96 either
+     way). Anything sticky under the header, or sized to "the rest of the
+     screen", measures from this. `--topbar-h` is the pre-masthead topbar and
+     is not it. */
+  --chrome-h: 96px;
+  /* Breathing room at the foot of a phone page, over the home indicator. It
+     used to clear a bottom tab bar; that bar was removed 2026-07-30 when the
+     section rail took over navigation. */
+  --bottom-gutter: calc(18px + env(safe-area-inset-bottom, 0px));
+
+  /* ============================================================
+     8. LEGACY ALIAS LAYER
+     Old token names, remapped onto the DS values above. These keep
+     app.css / ui.css / marketing.css working unchanged. Do not add
+     new usages — reach for the semantic names in section 2.
+     ============================================================ */
+
+  /* neutrals */
+  --paper:      var(--stone-50);
+  --paper-deep: var(--stone-100);
+  --surface:    var(--stone-0);
+  --surface-2:  var(--stone-50);
+  --ink:        var(--stone-900);
+  --ink-2:      var(--stone-600);
+  --ink-3:      var(--stone-500);
+  --line:       var(--stone-200);
+  --line-2:     var(--stone-300);
+
+  /* brand + accents */
+  --moss:      var(--ivy-600);
+  --moss-deep: var(--ivy-700);
+  --moss-tint: var(--ivy-50);
+  --moss-wash: color-mix(in srgb, var(--ivy-50) 55%, var(--stone-50));
+  --brick:      var(--clay-500);
+  --brick-deep: var(--clay-600);
+  --brick-tint: var(--clay-50);
+  --gold:      var(--sun-400);
+  --gold-deep: var(--sun-700); /* text-safe on paper */
+  --gold-tint: var(--sun-100);
+  --sky:      var(--sky-500);
+  --sky-deep: var(--sky-700);
+  --sky-tint: var(--sky-100);
+
+  /* semantic */
+  --danger-tint: var(--rose-100);
+  --ok:   var(--success);
+  --warn: var(--sun-700);
+
+  /* Reach / Target / Safety */
+  --cat-reach:       var(--clay-500);
+  --cat-reach-tint:  var(--clay-50);
+  --cat-target:      var(--sun-700);
+  --cat-target-tint: var(--sun-100);
+  --cat-safety:      var(--ivy-600);
+  --cat-safety-tint: var(--ivy-50);
+
+  /* radii */
+  --r-sm:   var(--radius-md);   /* 10 — inputs, buttons */
+  --r-md:   var(--radius-lg);   /* 14 — cards */
+  --r-lg:   var(--radius-xl);   /* 20 */
+  --r-xl:   var(--radius-2xl);  /* 28 */
+  --r-pill: var(--radius-full);
+
+  /* shadows */
+  --shadow-1:   var(--shadow-xs);
+  --shadow-2:   var(--shadow-sm);
+  --shadow-3:   var(--shadow-lg);
+  --shadow-pop: var(--shadow-xl);
+
+  /* motion */
+  --ease-soft: var(--ease-out);
+  --t-fast:    var(--dur-fast);
+  --t-med:     var(--dur-normal);
+  --t-slow:    var(--dur-slow);
+}

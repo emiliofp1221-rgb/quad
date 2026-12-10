@@ -1,0 +1,206 @@
+/**
+ * The copy deck for the Morning Brief.
+ *
+ * THE VOICE MODEL — three layers, and the rules that keep it from going stale:
+ *
+ *   spine     Always present, always plain: subject + verb + fact.
+ *             "Ms. Rivera left six notes on your personal statement."
+ *             It cannot wear out because it is not trying to be funny.
+ *   turn      Usually present: the perspective clause. "About twenty minutes
+ *             of honest work." Small pools, no-repeat window.
+ *   flourish  SILENT BY DEFAULT. "Genuinely — go outside." Fires only on a
+ *             rare state, behind a cooldown, never twice running.
+ *
+ * Four mechanics do the real work:
+ *
+ *  1. STABLE WITHIN THE DAY. Selection is seeded by user + date + situation,
+ *     so refreshing the page never rerolls the wording. It is an edition, not
+ *     a slot machine.
+ *  2. RARITY IS INHERITED. A flourish is gated on a state that is itself rare
+ *     ("everything is done" happens a handful of times all autumn), so it
+ *     lands every time instead of becoming a catchphrase.
+ *  3. DECAY, NOT ESCALATION. A situation seen repeatedly gets *quieter*.
+ *     Restraint reads as character; escalation reads as nagging.
+ *  4. TONE GATES. Hard-coded, not stylistic: never joke while something is
+ *     overdue or someone is waiting; never characterise the student, only the
+ *     work or the day; no pronouns for people (Quad never stores them).
+ *
+ * There is no model call here and there never will be — every string below is
+ * written by a human and selected by arithmetic. That is a promise Quad makes
+ * in its marketing copy, not a preference.
+ */
+
+/* ------------------------------------------------------------------ *
+ * Deterministic selection
+ * ------------------------------------------------------------------ */
+
+/** FNV-1a. Small, stable, and dependency-free. */
+function hash(s: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return h >>> 0
+}
+
+/**
+ * Pick one variant, stable for a given seed. The seed always includes the
+ * date, so the wording holds all day and changes tomorrow.
+ */
+export function pick<T>(pool: readonly T[], seed: string): T {
+  if (pool.length === 0) throw new Error('empty variant pool')
+  return pool[hash(seed) % pool.length]
+}
+
+/** Today as YYYY-MM-DD in the viewer's own timezone (not UTC — a brief that
+    flips wording at 7pm local because UTC rolled over reads as a bug). */
+export function todayKey(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+/* ------------------------------------------------------------------ *
+ * Numbers as words
+ * ------------------------------------------------------------------ */
+
+const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+  'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen',
+  'eighteen', 'nineteen']
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+
+/**
+ * Spell a number for PROSE. Above 99 we keep digits — a word count is an
+ * instrument, not a sentence.
+ */
+export function spell(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return String(n)
+  if (n < 20) return ONES[n]
+  if (n < 100) {
+    const t = TENS[Math.floor(n / 10)]
+    const o = n % 10
+    return o ? `${t}-${ONES[o]}` : t
+  }
+  return String(n)
+}
+
+export const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** "one note" / "three notes", spelled — for prose. */
+export const plural = (n: number, one: string, many?: string): string =>
+  `${spell(n)} ${n === 1 ? one : (many ?? `${one}s`)}`
+
+/** "a, b and c" — a list that reads aloud. */
+export function andList(parts: string[]): string {
+  const p = parts.filter(Boolean)
+  if (p.length <= 1) return p[0] ?? ''
+  return `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}`
+}
+
+/* ------------------------------------------------------------------ *
+ * The conditions line — the day's weather, in three words.
+ * The playful anti-KPI. It describes THE DAY, never the student, and it
+ * never jokes past "one squall" while something is overdue.
+ * ------------------------------------------------------------------ */
+
+const CONDITIONS_CLEAR = ['clear skies', 'nothing on the radar', 'quiet and bright', 'fair all day'] as const
+const CONDITIONS_FAIR = ['busy but fair', 'a full desk, no storms', 'plenty on, nothing urgent'] as const
+const CONDITIONS_SQUALL = ['one squall, passing', 'a bit of weather', 'gusty in places'] as const
+const CONDITIONS_HEAVY = ['heavy going', 'weather ahead', 'a lot at once'] as const
+/* An account with nothing in it yet. "A full desk, no storms" and "clear skies"
+   are both untrue on day one — one invents work, the other congratulates
+   somebody for having none. */
+const CONDITIONS_NEW = ['a blank page', 'nothing on the board yet', 'day one'] as const
+
+export function conditions(opts: {
+  liveItems: number
+  overdue: number
+  seed: string
+  /** Nothing exists yet — no schools, no essays, no dates. */
+  fresh?: boolean
+}): string {
+  const { liveItems, overdue, seed, fresh } = opts
+  if (overdue >= 2) return pick(CONDITIONS_HEAVY, seed)
+  if (overdue === 1) return pick(CONDITIONS_SQUALL, seed)
+  if (fresh) return pick(CONDITIONS_NEW, seed)
+  if (liveItems === 0) return pick(CONDITIONS_CLEAR, seed)
+  return pick(CONDITIONS_FAIR, seed)
+}
+
+/* ------------------------------------------------------------------ *
+ * Turns — the perspective clause. Situation-scoped pools.
+ * ------------------------------------------------------------------ */
+
+export const TURNS = {
+  shortJob: [
+    'about twenty minutes of honest work',
+    'twenty minutes, give or take',
+    'shorter than it looks from here',
+  ],
+  eveningJob: [
+    "that's an evening, not a season",
+    'one sitting would clear it',
+    'less than a school night',
+  ],
+  yourCall: [
+    'it stays your call either way',
+    'take it or leave it — your name is on this',
+    'nobody is going to overrule you',
+  ],
+  noHurry: ['no hurry', 'whenever you have the appetite', 'today or tomorrow, both fine'],
+} as const
+
+/* ------------------------------------------------------------------ *
+ * Flourishes — rare, gated, silent by default.
+ *
+ * `allClear` fires only when a student has genuinely nothing waiting, which
+ * for a senior in October happens a handful of times all autumn. Rotation is
+ * seeded by the day, so the same student never sees the same one twice
+ * running unless the pool is exhausted.
+ * ------------------------------------------------------------------ */
+
+export const FLOURISH = {
+  allClear: [
+    'Genuinely — go outside.',
+    'Nothing is on fire. Enjoy that.',
+    'Close the laptop with a clear conscience.',
+    'This is what ahead-of-it feels like.',
+    'Go be seventeen for an evening.',
+    'The desk can stay empty tonight.',
+  ],
+  firstFinish: [
+    'That is the first one finished. It gets easier from here — a little.',
+    'One down. The hardest part was starting it.',
+  ],
+} as const
+
+/**
+ * Should a flourish fire at all?
+ *
+ * TONE GATE — this is the rule that keeps character from becoming shtick, and
+ * it is deliberately strict:
+ *   · never while anything is overdue
+ *   · never while a person is waiting on the student
+ *   · never twice in a row (the caller passes the last one shown)
+ *   · only when the qualifying state is actually rare
+ */
+export function flourishAllowed(opts: {
+  overdue: number
+  peopleWaiting: number
+  lastFlourishOn?: string | null
+  today: string
+}): boolean {
+  if (opts.overdue > 0) return false
+  if (opts.peopleWaiting > 0) return false
+  if (opts.lastFlourishOn === opts.today) return false
+  return true
+}
+
+/* ------------------------------------------------------------------ *
+ * Decay — a situation seen repeatedly gets quieter, not louder.
+ * ------------------------------------------------------------------ */
+
+export function decayed(base: string, subject: string, seen: number): string {
+  if (seen <= 1) return base
+  if (seen === 2) return `${subject} still hasn't moved.`
+  return `${subject}, still.`
+}

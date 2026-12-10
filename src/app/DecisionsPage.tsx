@@ -1,0 +1,398 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Flag, Milestone, PartyPopper, RotateCcw } from 'lucide-react'
+import { supabase } from '../lib/supabase'
+import { useWorkspace, useTableVersion } from '../lib/workspace-context'
+import { logActivity, notifyUsers } from '../lib/activity'
+import { cls, fmtMoney } from '../lib/utils'
+import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
+import { confettiBurst } from '../components/confetti'
+import type { Decision, ListSchool } from '../lib/types'
+
+const OUTCOMES: Array<{ value: NonNullable<Decision['outcome']>; label: string }> = [
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'waitlisted', label: 'Waitlisted' },
+  { value: 'deferred', label: 'Deferred' },
+  { value: 'denied', label: 'Denied' },
+]
+
+const ENROLL_TASKS = [
+  'Pay the enrollment deposit',
+  'Apply for housing',
+  'Register for orientation',
+  'Submit immunization forms',
+  'Send final transcript',
+]
+
+export default function DecisionsPage() {
+  const { wsId, session, members, canEdit, canView, isSupportingAdult, ownerName } = useWorkspace()
+  const toast = useToast()
+  const version = useTableVersion('list_schools', 'decisions', 'decision_aid')
+  const [schools, setSchools] = useState<ListSchool[]>([])
+  const [decisions, setDecisions] = useState<Map<string, Decision>>(new Map())
+  const [uncommitting, setUncommitting] = useState<ListSchool | null>(null)
+  const editable = canEdit('decisions')
+  const seeMoney = canView('finance')
+
+  const load = useCallback(async () => {
+    if (!wsId) return
+    const [ls, dc, da] = await Promise.all([
+      supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
+      supabase.from('decisions').select('*').eq('workspace_id', wsId),
+      supabase.from('decision_aid').select('*').eq('workspace_id', wsId),
+    ])
+    setSchools((ls.data as ListSchool[]) ?? [])
+    // Aid figures live in the finance-gated decision_aid table (MED-1); overlay
+    // them onto each decision so the read sites (d.coa, d.aid_grants, …) are
+    // unchanged. A finance-denied caller gets no decision_aid rows, so the aid
+    // stays absent — which the UI already hides behind its `seeMoney` gate.
+    const aid = new Map(
+      ((da.data as Array<Record<string, number | string | null>>) ?? []).map((a) => [a.list_school_id as string, a]),
+    )
+    setDecisions(
+      new Map(
+        ((dc.data as Decision[]) ?? []).map((d) => {
+          const a = aid.get(d.list_school_id)
+          return [
+            d.list_school_id,
+            a
+              ? {
+                  ...d,
+                  coa: a.coa as number | null,
+                  aid_grants: a.aid_grants as number | null,
+                  aid_work_study: a.aid_work_study as number | null,
+                  aid_loans: a.aid_loans as number | null,
+                }
+              : d,
+          ]
+        }),
+      ),
+    )
+  }, [wsId])
+
+  useEffect(() => {
+    load()
+  }, [load, version])
+
+  const FINANCE_KEYS: Array<keyof Decision> = ['coa', 'aid_grants', 'aid_work_study', 'aid_loans']
+
+  async function upsert(school: ListSchool, fields: Partial<Decision>) {
+    if (!wsId) return
+    const existing = decisions.get(school.id)
+    const next = { ...(existing ?? { list_school_id: school.id, workspace_id: wsId }), ...fields } as Decision
+    setDecisions(new Map(decisions).set(school.id, next))
+    // Non-finance fields go to `decisions`; the aid figures go to the
+    // finance-gated `decision_aid` child table (MED-1). Split the write.
+    const { error } = await supabase.from('decisions').upsert({
+      list_school_id: next.list_school_id,
+      workspace_id: next.workspace_id,
+      outcome: next.outcome ?? null,
+      decided_on: next.decided_on ?? null,
+      deposit_deadline: next.deposit_deadline ?? null,
+      committed: next.committed ?? false,
+      notes: next.notes ?? '',
+    })
+    if (error) {
+      toast('Could not save')
+      return
+    }
+    if (FINANCE_KEYS.some((k) => k in fields)) {
+      const { error: ae } = await supabase.from('decision_aid').upsert({
+        list_school_id: next.list_school_id,
+        workspace_id: next.workspace_id,
+        coa: next.coa ?? null,
+        aid_grants: next.aid_grants ?? null,
+        aid_work_study: next.aid_work_study ?? null,
+        aid_loans: next.aid_loans ?? null,
+      })
+      if (ae) toast('Could not save aid')
+    }
+  }
+
+  async function setOutcome(school: ListSchool, outcome: Decision['outcome']) {
+    await upsert(school, {
+      outcome,
+      decided_on: outcome ? new Date().toISOString().slice(0, 10) : null,
+    })
+    if (school.app_status !== 'decided' && outcome) {
+      await supabase.from('list_schools').update({ app_status: 'decided' }).eq('id', school.id)
+    }
+    if (outcome === 'accepted' && wsId && session) {
+      confettiBurst()
+      logActivity({
+        workspaceId: wsId,
+        actorId: session.user.id,
+        verb: 'accepted',
+        entityType: 'school',
+        entityId: school.id,
+        summary: `got into ${school.name} 🎉`,
+      })
+      notifyUsers({
+        workspaceId: wsId,
+        actorId: session.user.id,
+        userIds: members.map((m) => m.user_id),
+        kind: 'decision',
+        title: `Accepted at ${school.name} 🎉`,
+        link: '/app/decisions',
+      })
+    }
+  }
+
+  // The enrollment checklist belongs to the commitment: remove the tasks we
+  // auto-added for a school, but never anything already checked off — an undo
+  // shouldn't erase work someone actually did. Returns how many were removed.
+  async function removeEnrollmentTasks(schoolId: string) {
+    const { data } = await supabase
+      .from('tasks')
+      .delete()
+      .eq('list_school_id', schoolId)
+      .in('title', ENROLL_TASKS)
+      .neq('status', 'done')
+      .select('id')
+    return data?.length ?? 0
+  }
+
+  async function commit(school: ListSchool) {
+    if (!wsId || !session) return
+    // Only one commitment at a time — clear any prior pick and its leftover checklist.
+    const next = new Map(decisions)
+    for (const [sid, d] of decisions) {
+      if (d.committed && sid !== school.id) {
+        await supabase.from('decisions').upsert({ ...d, committed: false })
+        next.set(sid, { ...d, committed: false })
+        await removeEnrollmentTasks(sid)
+      }
+    }
+    const existing = decisions.get(school.id)
+    const mine = {
+      ...(existing ?? { list_school_id: school.id, workspace_id: wsId }),
+      committed: true,
+    } as Decision
+    next.set(school.id, mine)
+    setDecisions(next)
+    const { error } = await supabase.from('decisions').upsert(mine)
+    if (error) {
+      toast('Could not save')
+      return
+    }
+    confettiBurst()
+    const rows = ENROLL_TASKS.map((t, i) => ({
+      workspace_id: wsId,
+      title: t,
+      list_school_id: school.id,
+      created_by: session.user.id,
+      position: i,
+    }))
+    await supabase.from('tasks').insert(rows)
+    logActivity({
+      workspaceId: wsId,
+      actorId: session.user.id,
+      verb: 'committed',
+      entityType: 'school',
+      entityId: school.id,
+      summary: `committed to ${school.name}! 🎓`,
+    })
+    notifyUsers({
+      workspaceId: wsId,
+      actorId: session.user.id,
+      userIds: members.map((m) => m.user_id),
+      kind: 'decision',
+      title: `Committed to ${school.name} 🎓`,
+      body: 'Enrollment tasks were added to the board.',
+      link: '/app/decisions',
+    })
+    toast('Committed! Enrollment checklist added to Tasks.')
+  }
+
+  // Reverse a commitment — the escape hatch for a wrong pick or a mis-click.
+  async function uncommit(school: ListSchool) {
+    if (!wsId || !session) return
+    await upsert(school, { committed: false })
+    const removed = await removeEnrollmentTasks(school.id)
+    logActivity({
+      workspaceId: wsId,
+      actorId: session.user.id,
+      verb: 'uncommitted',
+      entityType: 'school',
+      entityId: school.id,
+      summary: `un-committed from ${school.name}`,
+    })
+    toast(
+      removed > 0
+        ? `Commitment cleared — removed ${removed} enrollment ${removed === 1 ? 'task' : 'tasks'}.`
+        : 'Commitment cleared.',
+    )
+  }
+
+  const relevant = schools.filter(
+    (s) => s.app_status === 'submitted' || s.app_status === 'decided' || decisions.get(s.id)?.outcome,
+  )
+  const accepted = relevant.filter((s) => decisions.get(s.id)?.outcome === 'accepted')
+  const committedSchool = relevant.find((s) => decisions.get(s.id)?.committed)
+
+  const netCost = (d: Decision | undefined) => {
+    if (!d || d.coa == null) return null
+    return d.coa - (d.aid_grants ?? 0) - (d.aid_work_study ?? 0)
+  }
+
+  return (
+    <div className="psheet wide page rise-in">
+      <div className="ph">
+        <div>
+          <h1 className="page-title">Decisions</h1>
+          <p className="ph-sub">Outcomes, offers side by side, and the final call.</p>
+        </div>
+      </div>
+
+      {committedSchool && (
+        <div className="commit-banner">
+          <PartyPopper />
+          <div style={{ flex: 1 }}>
+            <strong>Committed to {committedSchool.name}</strong>
+            <p className="u-sm" style={{ opacity: 0.85 }}>
+              The enrollment checklist is on the <Link to="/app/tasks" style={{ color: 'inherit', textDecoration: 'underline' }}>task board</Link>. Go be great.
+            </p>
+          </div>
+          {editable && (
+            <button className="btn btn-sm" onClick={() => setUncommitting(committedSchool)}>
+              <RotateCcw /> Undo
+            </button>
+          )}
+        </div>
+      )}
+
+      {relevant.length === 0 ? (
+        <EmptyState icon={<Milestone />} title="No decisions yet">
+          Once applications are submitted, log each outcome here — and when the offers
+          come in, compare them side by side.
+        </EmptyState>
+      ) : (
+        <div className="u-stack" style={{ gap: 10 }}>
+          {relevant.map((s) => {
+            const d = decisions.get(s.id)
+            const outcome = d?.outcome ?? null
+            return (
+              <div className={cls('card card-pad decision-card', outcome && `dec-${outcome}`)} key={s.id}>
+                <div className="u-spread" style={{ flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <strong style={{ fontSize: 'var(--text-md)' }}>{s.name}</strong>
+                    <span className="u-sm u-muted"> · {s.app_status === 'submitted' ? 'submitted' : 'decided'}</span>
+                  </div>
+                  <div className="u-row" style={{ flexWrap: 'wrap' }}>
+                    {OUTCOMES.map((o) => (
+                      <button
+                        key={o.value}
+                        className={cls('outcome-btn', outcome === o.value && `on ${o.value}`)}
+                        disabled={!editable}
+                        onClick={() => setOutcome(s, outcome === o.value ? null : o.value)}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {outcome === 'accepted' && seeMoney && (
+                  <div className="offer-fields">
+                    {(
+                      [
+                        ['coa', 'Cost of attendance'],
+                        ['aid_grants', 'Grants & scholarships'],
+                        ['aid_work_study', 'Work-study'],
+                        ['aid_loans', 'Loans offered'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label className="field" key={key}>
+                        <span className="field-label">{label}</span>
+                        <input
+                          className="input cost-input u-tabular"
+                          type="number"
+                          min={0}
+                          disabled={!editable}
+                          value={(d?.[key] as number | null) ?? ''}
+                          placeholder="—"
+                          onChange={(e) =>
+                            upsert(s, { [key]: e.target.value === '' ? null : Number(e.target.value) } as Partial<Decision>)
+                          }
+                        />
+                      </label>
+                    ))}
+                    <div className="field">
+                      <span className="field-label">True net / yr</span>
+                      <div className="sat-total u-tabular">{fmtMoney(netCost(d))}</div>
+                    </div>
+                  </div>
+                )}
+                {outcome === 'accepted' && editable && !d?.committed && (
+                  <button className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => commit(s)}>
+                    <Flag /> Commit to {s.name}
+                  </button>
+                )}
+                {outcome === 'accepted' && editable && d?.committed && (
+                  <div className="u-row" style={{ alignSelf: 'flex-start', alignItems: 'center', gap: 10 }}>
+                    <span className="u-sm" style={{ color: 'var(--brand)', fontWeight: 'var(--fw-semibold)' }}>
+                      Committed ✓
+                    </span>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setUncommitting(s)}>
+                      <RotateCcw /> Uncommit
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {accepted.length >= 2 && seeMoney && (
+        <>
+          <h2 className="section-title rule-head-h">Offers side by side</h2>
+          <div className="card" style={{ overflowX: 'auto' }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th />
+                  {accepted.map((s) => (
+                    <th key={s.id}>{s.name}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {(
+                  [
+                    ['Cost of attendance', (d: Decision | undefined) => fmtMoney(d?.coa)],
+                    ['Grants (free money)', (d: Decision | undefined) => fmtMoney(d?.aid_grants)],
+                    ['Work-study', (d: Decision | undefined) => fmtMoney(d?.aid_work_study)],
+                    ['Loans (borrowed)', (d: Decision | undefined) => fmtMoney(d?.aid_loans)],
+                    ['True net per year', (d: Decision | undefined) => <strong>{fmtMoney(netCost(d))}</strong>],
+                  ] as const
+                ).map(([label, get]) => (
+                  <tr key={label as string}>
+                    <td className="compare-label">{label}</td>
+                    {accepted.map((s) => (
+                      <td key={s.id} className="u-tabular">
+                        {get(decisions.get(s.id))}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="u-xs u-faint" style={{ marginTop: 8 }}>
+            Grants and work-study reduce what {isSupportingAdult ? `${ownerName ?? 'the student'} pays` : 'you pay'}; loans don't — they defer it.
+          </p>
+        </>
+      )}
+
+      {uncommitting && (
+        <ConfirmDialog
+          title={`Uncommit from ${uncommitting.name}?`}
+          message={`This clears your commitment and removes the enrollment tasks that were added for ${uncommitting.name}. Anything you've already checked off stays on the board — and you can commit again anytime.`}
+          confirmLabel="Uncommit"
+          onConfirm={() => uncommit(uncommitting)}
+          onClose={() => setUncommitting(null)}
+        />
+      )}
+    </div>
+  )
+}

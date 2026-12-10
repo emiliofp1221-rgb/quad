@@ -1,0 +1,468 @@
+import { useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { UserPlus, Users } from 'lucide-react'
+import { useWorkspace } from '../../lib/workspace-context'
+import { AddStudentDialog } from '../billing/AddStudentDialog'
+import {
+  triageFor,
+  sortCaseload,
+  filterCaseload,
+  totalsFor,
+  daysUntil,
+  daysSince,
+  overdueCount,
+  overdueDaysLate,
+  type CaseloadFilter,
+  type RiskLevel,
+  type SortKey,
+} from '../../lib/caseload'
+import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
+import { plural, todayKey } from '../../lib/brief-copy'
+import { cls, fmtDate } from '../../lib/utils'
+import { EmptyState, Spinner } from '../../components/ui'
+import { BriefIndex, Dateline, Prose, lastFlourishOn } from './BriefParts'
+import { EssayMeter, LateCell, QueueItem, StudentCell, useCaseload, useReviewQueue } from './parts'
+
+/* THE COUNSELOR'S LEDGER (v0.28.0)
+
+   An in-between, deliberately. v0.27.0 made every dashboard a Morning Brief:
+   a headline, a deck, and at most three items — one per lane. That cap is the
+   whole point for a student with one application to write, and it is the wrong
+   instrument for an adult carrying thirty: the lanes name ONE student, ONE
+   queue and ONE silence, and the other twenty-nine live below the fold or not
+   at all. Emilio's read: "with a smaller workload it could make a counselor
+   miss things."
+
+   So the register stays and the cap goes. Kept from the brief: the dateline,
+   the headline that PICKS someone to start with, the deck, and the three lanes
+   — compressed from three screens of prose into one three-column band. Brought
+   back from the pre-brief caseload page: figures, and a real table.
+
+   Two things earn their place beyond a straight revert:
+
+   1. The figures rail is not a KPI row, it is the roster's filter. The old
+      dashboard's comment claimed the KPIs were "a set of filters onto the
+      roster" and they never were — they were five numbers, two of which
+      restated the section below them. Here, clicking one narrows the table.
+
+   2. Triage no longer runs on requirements. `readinessPct()` and riskFor()'s
+      "open work" both derive from `reqs_done`/`reqs_total`, which was sound
+      while every school was auto-stamped with a checklist; requirements are
+      opt-in as of 2026-07-29, so that arithmetic now reports 0% for everyone
+      and "On track" for a student with nothing drafted and a deadline
+      tomorrow. This page reads essays, deadlines, silence and what is actually
+      past due — see triageFor()/essayProgress() in lib/caseload.ts. */
+
+interface Col {
+  label: string
+  /** Absent for a column with nothing sensible to order by. */
+  sort?: SortKey
+  /** What the sort actually does, for aria-sort and the header arrow. */
+  dir?: 'ascending' | 'descending'
+}
+
+const COLS: Col[] = [
+  { label: 'Student', sort: 'name', dir: 'ascending' },
+  { label: 'Status', sort: 'risk', dir: 'descending' },
+  { label: 'Essays done', sort: 'readiness', dir: 'ascending' },
+  { label: 'Schools in' },
+  { label: 'To read', sort: 'waiting', dir: 'descending' },
+  { label: 'Past due', sort: 'late', dir: 'descending' },
+  { label: 'Next deadline', sort: 'deadline', dir: 'ascending' },
+  { label: 'Last seen', sort: 'activity', dir: 'descending' },
+]
+
+/** "1 student" / "27 students" — digits. brief-copy's `plural()` SPELLS the
+    number ("twenty-seven students"), which is right for the brief's sentences
+    and wrong for a mono-caps column head on a data table. Its own comment says
+    so: spelling is for a sentence, not an instrument. */
+const count = (n: number, one: string, many = `${one}s`): string =>
+  `${n} ${n === 1 ? one : many}`
+
+/** Status as a word rather than a meter — a percentage buys a professional
+    nothing, and "needs you" is the sentence they were going to say anyway. */
+function statusOf(level: RiskLevel): [string, string] {
+  if (level === 'urgent') return ['needs you', 'st-need']
+  if (level === 'watch') return ['watch', 'st-watch']
+  return ['moving', 'st-move']
+}
+
+function LastSeen({ ts }: { ts: string | null }) {
+  const d = daysSince(ts)
+  if (d === null) return <span className="u-xs u-faint">never</span>
+  const text = d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d}d ago`
+  return <span className={cls('meta', d >= 14 && 'is-stale')}>{text}</span>
+}
+
+export default function CounselorDashboard() {
+  const { profile, session } = useWorkspace()
+  const { rows, loading, error } = useCaseload()
+  const { rows: queue } = useReviewQueue()
+  const nav = useNavigate()
+  const [sort, setSort] = useState<SortKey>('risk')
+  const [filter, setFilter] = useState<CaseloadFilter>('all')
+  const [showAdd, setShowAdd] = useState(false)
+
+  const totals = useMemo(() => totalsFor(rows), [rows])
+  const shown = useMemo(
+    () => sortCaseload(filterCaseload(rows, filter), sort),
+    [rows, filter, sort],
+  )
+  const uid = session?.user.id ?? 'anon'
+
+  const brief = useMemo(
+    () =>
+      composeCounselorBrief({
+        counselorFirstName: firstNameOf(profile?.name ?? 'there'),
+        rows,
+        queueLength: queue.length,
+        askedOfMe: totals.askedOfMe,
+        userId: uid,
+        lastFlourishOn: lastFlourishOn(uid),
+      }),
+    [profile?.name, rows, queue.length, totals.askedOfMe, uid],
+  )
+
+  // Everything due in the next fortnight — the horizon a counselor plans
+  // against. next_deadline is RPC-filtered to today or later, so this is
+  // strictly forward-looking; lateness is the band above, not here.
+  const horizon = useMemo(
+    () =>
+      rows
+        .map((r) => ({ row: r, d: daysUntil(r.next_deadline) }))
+        .filter((x) => x.d !== null && x.d >= 0 && x.d <= 14)
+        .sort((a, b) => (a.d ?? 0) - (b.d ?? 0)),
+    [rows],
+  )
+
+  // What is actually past due, oldest first. The one thing the brief could not
+  // say at all: it had no lane for it and no column to read it from.
+  const late = useMemo(
+    () =>
+      rows
+        .filter((r) => overdueCount(r) > 0)
+        .sort((a, b) => (overdueDaysLate(b) ?? 0) - (overdueDaysLate(a) ?? 0)),
+    [rows],
+  )
+
+  const figures: Array<{
+    key: CaseloadFilter
+    label: string
+    value: number
+    tone?: 'urgent' | 'warn' | 'good'
+  }> = [
+    { key: 'all', label: 'Students', value: totals.students },
+    {
+      key: 'attention',
+      label: 'Need you',
+      value: totals.attention,
+      tone: totals.attention ? 'urgent' : 'good',
+    },
+    {
+      key: 'waiting',
+      label: 'Essays to read',
+      value: queue.length,
+      tone: totals.askedOfMe ? 'urgent' : undefined,
+    },
+    {
+      key: 'late',
+      label: 'Past due',
+      value: totals.overdue,
+      tone: totals.overdue ? 'urgent' : 'good',
+    },
+    {
+      key: 'week',
+      label: 'Due this week',
+      value: totals.dueThisWeek,
+      tone: totals.dueThisWeek ? 'warn' : undefined,
+    },
+    {
+      key: 'quiet',
+      label: 'Gone quiet',
+      value: totals.quiet,
+      tone: totals.quiet ? 'warn' : 'good',
+    },
+  ]
+
+  const tasksOnMe = useMemo(
+    () => rows.reduce((n, r) => n + r.tasks_assigned_to_me, 0),
+    [rows],
+  )
+
+  // The brief allows itself exactly one clay action; it stays the page's, and
+  // the lane that owns it drops its own link rather than saying it twice.
+  const spotlight = brief.items.find((i) => i.action?.spotlight)?.action
+
+  if (loading) return <Spinner label="Loading your students…" />
+  if (error) return <p className="u-sm req-overdue" style={{ padding: 24 }}>{error}</p>
+
+  if (rows.length === 0) {
+    return (
+      <div className="psheet page rise-in">
+        <EmptyState
+          icon={<Users />}
+          title="No students yet"
+          action={
+            <div className="u-row" style={{ gap: 8 }}>
+              <button className="btn btn-accent" onClick={() => setShowAdd(true)}>
+                <UserPlus /> Invite a student
+              </button>
+              <Link to="/app/people" className="btn btn-secondary">See who's here</Link>
+            </div>
+          }
+        >
+          Invite a student with a link — they create their account and their
+          workspace joins your plan on <strong>Quad Plus</strong>. A student who
+          invites you to their own application shows up here too.
+        </EmptyState>
+        {showAdd && <AddStudentDialog onClose={() => setShowAdd(false)} />}
+      </div>
+    )
+  }
+
+  return (
+    <main className="cboard page rise-in">
+      <Dateline brief={brief} />
+      <h1 className="brief-headline page-title">{brief.headline}</h1>
+      <p className="brief-deck">{brief.deck}</p>
+
+      <div className="cboard-act">
+        {spotlight?.to && (
+          <Link className="btn btn-accent" to={spotlight.to}>{spotlight.label}</Link>
+        )}
+        <button className="btn btn-secondary" onClick={() => setShowAdd(true)}>
+          <UserPlus /> Invite a student
+        </button>
+        <Link className="golink" to="/app/students">Search and filter the roster</Link>
+      </div>
+
+      {/* The three lanes, still one per lane — a band, not three screens. */}
+      <div className="clanes">
+        {brief.items.map((item) => (
+          <section key={item.lane} className={cls('clane', item.done && 'is-done')}>
+            <div className="eyebrow">{item.eyebrow}</div>
+            <Prose body={item.body} />
+            {item.action?.to && !item.action.spotlight && (
+              <Link className="golink" to={item.action.to}>{item.action.label}</Link>
+            )}
+          </section>
+        ))}
+      </div>
+
+      {/* Figures that do something: each one narrows the table below. */}
+      <div className="cfigs" role="group" aria-label="Narrow the roster">
+        {figures.map((f) => (
+          <button
+            key={f.key}
+            className={cls('cfig', f.tone && `cfig-${f.tone}`)}
+            aria-pressed={filter === f.key}
+            onClick={() => setFilter(filter === f.key ? 'all' : f.key)}
+          >
+            <span className="n">{f.value}</span>
+            <span className="l">{f.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {late.length > 0 && (
+        <section className="sec tight">
+          <div className="rule-head">
+            <span>Past due — {count(totals.overdue, 'item')} across {count(late.length, 'student')}</span>
+          </div>
+          <div className="rows">
+            {late.slice(0, 8).map((r) => {
+              const n = overdueCount(r)
+              const age = overdueDaysLate(r)
+              return (
+                <Link
+                  key={r.workspace_id}
+                  to={`/app/students/${r.workspace_id}`}
+                  className="row hoverable"
+                  style={{ gridTemplateColumns: '180px minmax(0,1fr) 120px' }}
+                >
+                  <strong>{r.student_name}</strong>
+                  <span className="u-truncate">
+                    {r.overdue_title ?? count(n, 'item')} past its date
+                    {n > 1 && <span className="rsub">+{n - 1} more</span>}
+                  </span>
+                  <span className="meta req-overdue" style={{ textAlign: 'right' }}>
+                    {/* No age before migration 000048 — say "past due" rather
+                        than inventing a date we do not have. */}
+                    {age !== null ? `${age}d late` : 'past due'}
+                  </span>
+                </Link>
+              )
+            })}
+          </div>
+          {late.length > 8 && (
+            <p className="quiet" style={{ marginTop: 10 }}>
+              and {count(late.length - 8, 'more student')}
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* The roster. Every student, eight facts each, no truncation — the thing
+          the lane cap was hiding. */}
+      <section className="sec">
+        <div className="rule-head">
+          <span>
+            The roster
+            {filter === 'all'
+              ? ` — ${count(rows.length, 'student')}`
+              : ` — ${shown.length} of ${rows.length}`}
+          </span>
+          {filter !== 'all' && (
+            <button className="linkish" onClick={() => setFilter('all')}>Show everyone</button>
+          )}
+        </div>
+        <div className="table-scroll">
+          <table className="table ledger">
+            <thead>
+              <tr>
+                {COLS.map((c) => (
+                  <th
+                    key={c.label}
+                    aria-sort={c.sort && sort === c.sort ? c.dir : undefined}
+                    className={cls(c.dir && (c.dir === 'ascending' ? 'is-asc' : 'is-desc'))}
+                  >
+                    {c.sort ? (
+                      <button onClick={() => setSort(c.sort as SortKey)}>{c.label}</button>
+                    ) : (
+                      c.label
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => {
+                const triage = triageFor(r)
+                const [word, tone] = statusOf(triage.level)
+                const waiting = r.drafts_awaiting + r.my_pending_requests
+                const to = `/app/students/${r.workspace_id}`
+                return (
+                  <tr key={r.workspace_id} onClick={() => nav(to)}>
+                    <td><StudentCell row={r} /></td>
+                    <td>
+                      <span className="lstat">
+                        <strong className={cls('rstat', tone)}>{word}</strong>
+                        <span className="u-xs u-faint u-truncate">
+                          {triage.reasons[0] ?? 'nothing overdue'}
+                        </span>
+                      </span>
+                    </td>
+                    <td><EssayMeter row={r} /></td>
+                    <td className="u-tabular u-xs">
+                      {r.schools_total ? `${r.schools_submitted}/${r.schools_total}` : '—'}
+                    </td>
+                    <td>
+                      {waiting > 0 ? (
+                        <span className="chip chip-sky">{waiting}</span>
+                      ) : (
+                        <span className="u-xs u-faint">—</span>
+                      )}
+                    </td>
+                    <td><LateCell row={r} /></td>
+                    <td>
+                      {r.next_deadline ? (
+                        <span className="lnext">
+                          <span
+                            className={cls(
+                              'meta',
+                              (daysUntil(r.next_deadline) ?? 99) <= 7 && 'warn',
+                            )}
+                          >
+                            {fmtDate(r.next_deadline, false)}
+                          </span>
+                          <span className="u-xs u-faint u-truncate">{r.next_deadline_title}</span>
+                        </span>
+                      ) : (
+                        <span className="u-xs u-faint">no date set</span>
+                      )}
+                    </td>
+                    <td><LastSeen ts={r.last_activity_at} /></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        {shown.length === 0 && (
+          <p className="brief-empty">
+            No student matches that. <button className="linkish" onClick={() => setFilter('all')}>
+              Show everyone
+            </button>
+          </p>
+        )}
+      </section>
+
+      <div className="cduo">
+        <section>
+          <div className="rule-head">
+            <span>Waiting on you — {queue.length === 0 ? 'clear' : count(queue.length, 'essay')}</span>
+            {queue.length > 8 && <span className="quiet">first 8</span>}
+          </div>
+          {queue.length === 0 ? (
+            <p className="brief-empty">
+              Nothing to read right now. When a student asks you for feedback or moves a draft
+              to “awaiting feedback”, it lands here.
+            </p>
+          ) : (
+            <div className="queue-list">
+              {queue.slice(0, 8).map((q) => (
+                <QueueItem key={q.essay_id} row={q} />
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section>
+          <div className="rule-head">
+            <span>Next fourteen days</span>
+          </div>
+          {horizon.length === 0 ? (
+            <p className="brief-empty">No deadlines in the next two weeks.</p>
+          ) : (
+            <div className="rows plain">
+              {horizon.map(({ row, d }) => (
+                <Link
+                  key={row.workspace_id}
+                  to={`/app/students/${row.workspace_id}`}
+                  className="row hoverable"
+                  style={{ gridTemplateColumns: '56px minmax(0,1fr)' }}
+                >
+                  <span className="meta strong">{d === 0 ? 'today' : `${d}d`}</span>
+                  <span className="u-truncate">
+                    {row.next_deadline_title}
+                    <span className="rsub">{row.student_name}</span>
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <BriefIndex
+        title="The rest of the office"
+        rows={[
+          { mod: 'Students', fact: plural(rows.length, 'on the roster', 'on the roster'), to: '/app/students' },
+          { mod: 'Messages', fact: 'talk to a student or a parent', to: '/app/chat' },
+          {
+            mod: 'Planner',
+            // plural() suffixes the whole phrase, so a multi-word noun needs both forms.
+            fact: tasksOnMe ? plural(tasksOnMe, 'task on you', 'tasks on you') : 'nothing on you',
+            to: '/app/planner',
+          },
+        ]}
+      />
+
+      <p className="brief-foot">
+        QUAD v{__APP_VERSION__} · COUNSELOR’S EDITION · {todayKey().toUpperCase()}
+      </p>
+
+      {showAdd && <AddStudentDialog onClose={() => setShowAdd(false)} />}
+    </main>
+  )
+}

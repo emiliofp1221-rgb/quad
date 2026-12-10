@@ -1,0 +1,367 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { supabase } from '../../lib/supabase'
+import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
+import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
+import {
+  composeBrief, daysBetween, isOpenWriting, listBalance, onDeckToday, waves,
+} from '../../lib/brief'
+import { plural, spell, todayKey } from '../../lib/brief-copy'
+import { fmtAgo, fmtDate } from '../../lib/utils'
+import {
+  BriefBlock, BriefHead, BriefIndex, BriefItemBlock, lastFlourishOn, rememberFlourish,
+} from './BriefParts'
+import type { Comment, Essay, ListSchool, Requirement, Task } from '../../lib/types'
+
+/* The student's edition.
+
+   The old dashboard led with "Are we on track? 50%" — a grade, in the largest
+   type on the page, about how behind a seventeen-year-old was. This one leads
+   with a sentence about what today needs, caps itself at three items (one per
+   lane), and keeps every count in the index at the foot. Anxiety management is
+   a layout decision. */
+
+/** A first name, unless the name leads with a title — "Mr. Lee" must not
+    become "Mr.". */
+function shortPerson(name: string | null | undefined): string {
+  if (!name) return ''
+  const parts = name.trim().split(/\s+/)
+  if (parts.length > 1 && /^(mr|mrs|ms|mx|dr|prof)\.?$/i.test(parts[0])) {
+    return `${parts[0]} ${parts[1]}`
+  }
+  return parts[0]
+}
+
+interface AskRow {
+  essay_id: string
+  requested_of: string
+  requested_by: string
+  created_at: string
+}
+
+export default function Dashboard() {
+  const { wsId, workspace, profile, members, session, canView } = useWorkspace()
+  const version = useTableVersion(
+    'list_schools', 'requirements', 'tasks', 'events', 'essays', 'comments',
+    'essay_review_requests', 'school_suggestions',
+  )
+  const [schools, setSchools] = useState<ListSchool[]>([])
+  const [reqs, setReqs] = useState<Requirement[]>([])
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [essays, setEssays] = useState<Essay[]>([])
+  const [dated, setDated] = useState<DatedItem[]>([])
+  const [comments, setComments] = useState<Comment[]>([])
+  const [asks, setAsks] = useState<AskRow[]>([])
+  const [suggestions, setSuggestions] = useState(0)
+  const [loaded, setLoaded] = useState(false)
+
+  const uid = session?.user.id
+
+  const load = useCallback(async () => {
+    if (!wsId) return
+    const seeEssays = canView('essays')
+    const [ls, rq, tk, es, cm, rr, sg, dt] = await Promise.all([
+      supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
+      supabase.from('requirements').select('*').eq('workspace_id', wsId),
+      supabase.from('tasks').select('*').eq('workspace_id', wsId),
+      seeEssays
+        ? supabase.from('essays').select('*').eq('workspace_id', wsId)
+        : Promise.resolve({ data: [] }),
+      // Open feedback on this workspace's essays. The brief's People lane is
+      // the whole reason the redesign exists — the old dashboard never once
+      // said "your counselor answered you".
+      seeEssays
+        ? supabase
+            .from('comments')
+            .select('*')
+            .eq('workspace_id', wsId)
+            .eq('entity_type', 'essay')
+            .eq('status', 'open')
+            .order('created_at', { ascending: false })
+            .limit(40)
+        : Promise.resolve({ data: [] }),
+      supabase
+        .from('essay_review_requests')
+        .select('essay_id, requested_of, requested_by, created_at')
+        .eq('workspace_id', wsId)
+        .eq('status', 'pending'),
+      supabase
+        .from('school_suggestions')
+        .select('*', { count: 'exact', head: true })
+        .eq('workspace_id', wsId)
+        .eq('status', 'pending'),
+      fetchDatedItems(wsId, canView('finance'), canView('essays')),
+    ])
+    setSchools((ls.data as ListSchool[]) ?? [])
+    setReqs((rq.data as Requirement[]) ?? [])
+    setTasks((tk.data as Task[]) ?? [])
+    setEssays((es.data as Essay[]) ?? [])
+    setComments((cm.data as Comment[]) ?? [])
+    setAsks((rr.data as AskRow[]) ?? [])
+    setSuggestions(sg.count ?? 0)
+    setDated(dt)
+    setLoaded(true)
+  }, [wsId, canView])
+
+  useEffect(() => {
+    load()
+  }, [load, version])
+
+  const firstName = profile?.name.split(' ')[0] ?? 'there'
+  const nameOf = useCallback(
+    (id: string | null) => members.find((m) => m.user_id === id)?.profile?.name ?? 'Someone',
+    [members],
+  )
+
+  const essayById = useMemo(() => new Map(essays.map((e) => [e.id, e])), [essays])
+
+  /* Feedback written by somebody else — the student's own comments are not
+     news to the student. */
+  const incoming = useMemo(
+    () =>
+      comments
+        .filter((c) => c.author_id && c.author_id !== uid && essayById.has(c.entity_id))
+        .map((c) => ({
+          essayId: c.entity_id,
+          author: nameOf(c.author_id),
+          body: c.body,
+          at: c.created_at,
+        })),
+    [comments, uid, essayById, nameOf],
+  )
+
+  const outgoing = useMemo(
+    () =>
+      asks
+        .filter((a) => a.requested_by === uid)
+        .map((a) => ({
+          essayId: a.essay_id,
+          of: nameOf(a.requested_of),
+          days: Math.abs(daysBetween(new Date(), a.created_at.slice(0, 10))),
+        })),
+    [asks, uid, nameOf],
+  )
+
+  const incomingAsks = useMemo(
+    () => asks.filter((a) => a.requested_of === uid).length,
+    [asks, uid],
+  )
+
+  const brief = useMemo(
+    () =>
+      composeBrief({
+        firstName,
+        schools,
+        requirements: reqs,
+        tasks,
+        essays,
+        dated,
+        incomingComments: incoming,
+        outgoingAsks: outgoing,
+        incomingAsks,
+        userId: uid ?? 'anon',
+        lastFlourishOn: uid ? lastFlourishOn(uid) : null,
+      }),
+    [firstName, schools, reqs, tasks, essays, dated, incoming, outgoing, incomingAsks, uid],
+  )
+
+  // Record the day a flourish fired so the rare line never lands twice running.
+  useEffect(() => {
+    if (!uid) return
+    const today = todayKey()
+    if (brief.items.every((i) => i.done) && lastFlourishOn(uid) !== today) {
+      rememberFlourish(uid, today)
+    }
+  }, [brief, uid])
+
+  /* ---- the week, with same-date clusters collapsed to one line ---- */
+  const week = useMemo(() => {
+    const soon = dated
+      .filter((d) => !d.done && daysBetween(new Date(), d.date) >= 0)
+      .sort((a, b) => a.date.localeCompare(b.date))
+    const byDate = new Map<string, DatedItem[]>()
+    for (const d of soon) {
+      const list = byDate.get(d.date) ?? []
+      list.push(d)
+      byDate.set(d.date, list)
+    }
+    return [...byDate.entries()].slice(0, 4).map(([date, list]) => {
+      const rounds = list.filter((i) => i.kind === 'round')
+      // Nine schools sharing Nov 1 is one line, not nine.
+      if (rounds.length > 2) {
+        return {
+          date,
+          title: `${spell(rounds.length)} applications close`,
+          sub: `${rounds.slice(0, 2).map((r) => r.schoolName).filter(Boolean).join(', ')} and ${plural(rounds.length - 2, 'more', 'more')}`,
+          link: '/app/planner',
+          big: true,
+        }
+      }
+      const first = list[0]
+      return {
+        date,
+        title: first.title,
+        sub: list.length > 1 ? `and ${plural(list.length - 1, 'other')}` : (first.schoolName ?? ''),
+        link: first.link,
+        big: false,
+      }
+    })
+  }, [dated])
+
+  const letters = useMemo(() => incoming.slice(0, 3), [incoming])
+  const openWriting = essays.filter(isOpenWriting).length
+  const onDesk = onDeckToday(essays).length
+  const balance = listBalance(schools)
+  const nextWave = waves(schools, new Date())[0]
+  const done = reqs.filter((r) => r.status === 'done' || r.status === 'na').length
+
+  if (!loaded) {
+    return (
+      <div className="brief-sheet">
+        <div className="skel" style={{ height: 14, width: 260 }} />
+        <div className="skel" style={{ height: 40, width: '90%', marginTop: 32 }} />
+        <div className="skel" style={{ height: 40, width: '70%', marginTop: 10 }} />
+      </div>
+    )
+  }
+
+  return (
+    <main className="brief-sheet page rise-in">
+      <BriefHead brief={brief} />
+
+      <div className="brief-items">
+        {brief.items.map((item, i) => (
+          <BriefItemBlock key={item.lane} item={item} index={i} />
+        ))}
+      </div>
+
+      {suggestions > 0 && (
+        <BriefBlock title="Waiting for a yes or no">
+          <p className="brief-aside">
+            Someone suggested {plural(suggestions, 'school')} for your list. Nothing is added
+            until you accept.
+            <Link className="golink" to="/app/schools" style={{ marginLeft: 8 }}>
+              Have a look
+            </Link>
+          </p>
+        </BriefBlock>
+      )}
+
+      {week.length > 0 && (
+        <BriefBlock
+          title="Also this week"
+          action={<Link to="/app/planner">Open the planner</Link>}
+        >
+          <div className="rows plain">
+            {week.map((w) => (
+              <Link key={w.date} to={w.link} className="row hoverable" style={{ gridTemplateColumns: '78px minmax(0,1fr) auto' }}>
+                <span className="meta strong">{fmtDate(w.date, false)}</span>
+                <span>
+                  {w.big ? <strong>{w.title}</strong> : w.title}
+                  {w.sub && <span className="rsub">{w.sub}</span>}
+                </span>
+                {w.big && <span className="tag tag-clay" style={{ justifySelf: 'end' }}>the big one</span>}
+              </Link>
+            ))}
+          </div>
+        </BriefBlock>
+      )}
+
+      <BriefBlock
+        title="From your people"
+        action={<Link to="/app/chat">All conversation</Link>}
+      >
+        {letters.length === 0 ? (
+          <p className="brief-empty">
+            Nothing unanswered. When your people leave notes, their words land here first —
+            you'll never have to go hunting for feedback.
+          </p>
+        ) : (
+          <div>
+            {letters.map((l, i) => (
+              <article className="brief-letter" key={`${l.essayId}-${i}`}>
+                <div className="who">
+                  <strong>{l.author}</strong>
+                  <span className="what">on {essayById.get(l.essayId)?.title ?? 'your writing'}</span>
+                  <time>{fmtAgo(l.at)}</time>
+                </div>
+                <blockquote>“{l.body}”</blockquote>
+                <div className="act">
+                  <Link className="golink" to={`/app/essays/${l.essayId}`}>
+                    Answer
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+        {/* Only a real wait is worth mentioning. An ask sent this morning is
+            not news, and reporting it back reads as nagging the student about
+            something they already did. */}
+        {outgoing.some((o) => o.days >= 3) && (
+          <p className="brief-aside">
+            You asked <strong>{outgoing.find((o) => o.days >= 3)!.of}</strong> for a read{' '}
+            {plural(outgoing.find((o) => o.days >= 3)!.days, 'day')} ago — still waiting.
+            <Link className="golink" to="/app/chat" style={{ marginLeft: 8 }}>
+              Send a nudge
+            </Link>
+          </p>
+        )}
+      </BriefBlock>
+
+      <BriefIndex
+        rows={[
+          {
+            mod: 'Schools',
+            fact: schools.length
+              ? `${schools.length} listed${balance.unsorted ? ` · ${balance.unsorted} unsorted` : ' · all sorted'}`
+              : 'none yet',
+            to: '/app/schools',
+          },
+          {
+            mod: 'Essays',
+            // Counted `isOpenSupplement`, so a student whose only writing was
+            // the personal statement read "nothing open" against a live draft.
+            fact: essays.length
+              ? `${openWriting ? `${openWriting} open` : 'nothing open'}${onDesk ? ` · ${onDesk} on the desk` : ''}`
+              : 'none yet',
+            to: '/app/essays',
+          },
+          {
+            mod: 'Planner',
+            /* Guarded on `dated.length` and printed `reqs.length` — two
+               unrelated quantities in one line, which normally rendered
+               "0 of 0 requirements done". Requirements are opt-in; nobody
+               tracking one is not a score of zero. */
+            fact: reqs.length
+              ? `${done} of ${reqs.length} requirements done`
+              : dated.length
+                ? `${plural(dated.filter((d) => !d.done).length, 'thing')} with a date`
+                : 'nothing dated',
+            to: '/app/planner',
+          },
+          { mod: 'Materials', fact: 'recommenders and the vault', to: '/app/materials' },
+          { mod: 'Aid & costs', fact: canView('finance') ? 'costs and scholarships' : 'hidden for you', to: '/app/aid' },
+          { mod: 'Profile', fact: 'grades, scores, activities', to: '/app/profile' },
+          { mod: 'Notes', fact: 'your board', to: '/app/notes' },
+          {
+            mod: 'Decisions',
+            fact: nextWave ? 'quiet until answers arrive' : 'quiet until spring',
+            to: '/app/decisions',
+          },
+          {
+            mod: 'People',
+            fact: members.length
+              ? members.map((m) => shortPerson(m.profile?.name)).filter(Boolean).slice(0, 4).join(' · ')
+              : 'just you',
+            to: '/app/people',
+          },
+        ]}
+      />
+
+      <p className="brief-foot">
+        QUAD v{__APP_VERSION__} · {workspace?.name?.toUpperCase()} · PRINTED FRESH AT EVERY VISIT
+      </p>
+    </main>
+  )
+}

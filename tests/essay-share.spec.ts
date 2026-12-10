@@ -1,0 +1,126 @@
+/**
+ * Share-just-this-essay: student creates a link, a guest (no workspace)
+ * redeems it on the public surface, comments, the student sees it live,
+ * and revoking ends access. The guest signs in with a password identity —
+ * OTP email can't be read in CI; the magic-link path is manual QA.
+ */
+import { test, expect } from '@playwright/test'
+import { createClient } from '@supabase/supabase-js'
+import { config } from 'dotenv'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
+
+const admin = createClient(
+  process.env.VITE_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!,
+  { auth: { persistSession: false } },
+)
+
+const stamp = Date.now()
+const studentEmail = `share-student-${stamp}@quadtest.dev`
+const guestEmail = `share-guest-${stamp}@quadtest.dev`
+const PASSWORD = 'quadtest123'
+
+let essayId = ''
+const userIds: string[] = []
+
+test.beforeAll(async () => {
+  const a = await admin.auth.admin.createUser({
+    email: studentEmail,
+    password: PASSWORD,
+    email_confirm: true,
+    user_metadata: { name: 'Sana Share' },
+  })
+  const g = await admin.auth.admin.createUser({
+    email: guestEmail,
+    password: PASSWORD,
+    email_confirm: true,
+    user_metadata: { name: 'Gia Guest' },
+  })
+  userIds.push(a.data.user!.id, g.data.user!.id)
+
+  const { data: ws, error: wsErr } = await admin
+    .from('workspaces')
+    .insert({ name: 'Linked essays', owner_id: a.data.user!.id })
+    .select()
+    .single()
+  if (wsErr) throw new Error(wsErr.message)
+  const { error: memErr } = await admin
+    .from('workspace_members')
+    .insert([{ workspace_id: ws.id, user_id: a.data.user!.id, role: 'owner', perms: {} }])
+  if (memErr) throw new Error(memErr.message)
+  const { data: essay, error: esErr } = await admin
+    .from('essays')
+    .insert({
+      workspace_id: ws.id,
+      title: 'Shared statement',
+      kind: 'personal',
+      content: 'A draft worth sharing with the groupchat.',
+    })
+    .select()
+    .single()
+  if (esErr) throw new Error(esErr.message)
+  essayId = essay.id
+})
+
+test.afterAll(async () => {
+  for (const id of userIds) await admin.auth.admin.deleteUser(id).catch(() => {})
+})
+
+test('share link: guest joins, comments, student sees it, revoke ends access', async ({
+  page,
+  browser,
+}) => {
+  // Student creates a share link from the editor.
+  await page.goto('/login')
+  await page.getByPlaceholder('you@example.com').fill(studentEmail)
+  await page.getByPlaceholder('••••••••').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.waitForURL(/\/app/, { timeout: 15_000 })
+  await page.goto(`/app/essays/${essayId}`)
+  await expect(page.locator('.ProseMirror')).toContainText('groupchat', { timeout: 15_000 })
+
+  await page.locator('.editor-tools').getByRole('button', { name: /Share/ }).click()
+  await page.getByRole('button', { name: 'Create link' }).click()
+  const url = (await page.locator('.share-url').first().textContent())!.trim()
+  expect(url).toContain('/essay/')
+  await page.getByRole('button', { name: 'Done' }).click()
+
+  // Guest opens the link in a clean browser context.
+  const guestCtx = await browser.newContext()
+  const guest = await guestCtx.newPage()
+  await guest.goto(url)
+  await expect(guest.getByRole('heading', { name: /Sana shared/ })).toBeVisible({ timeout: 15_000 })
+
+  // Uses the existing-account path (OTP email is unreadable in CI).
+  await guest.getByText('Already have a Quad account?').click()
+  await guest.getByLabel('Account email').fill(guestEmail)
+  await guest.getByLabel('Password').fill(PASSWORD)
+  await guest.getByRole('button', { name: 'Sign in' }).click()
+
+  // Guest surface: minimal chrome, read-only text, full feedback rail.
+  await expect(guest.locator('.guest-bar')).toBeVisible({ timeout: 15_000 })
+  await expect(guest.locator('.ProseMirror')).toContainText('groupchat', { timeout: 15_000 })
+  await expect(guest.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
+  await expect(guest.locator('.guest-bar .chip')).toContainText('Can comment')
+
+  // Guest leaves a general comment.
+  await guest.getByPlaceholder(/Overall thoughts/).fill('This opening is strong — keep it!')
+  await guest.locator('.editor-rail').getByRole('button', { name: 'Send' }).click()
+  await expect(guest.locator('.note-card')).toContainText('This opening is strong', { timeout: 10_000 })
+
+  // Student sees the guest's comment arrive live and the guest in the dialog.
+  await expect(page.locator('.note-card')).toContainText('This opening is strong', { timeout: 15_000 })
+  await page.locator('.editor-tools').getByRole('button', { name: /Share/ }).click()
+  await expect(page.getByText('Joined (1)')).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('Gia Guest')).toBeVisible()
+
+  // Revoke — the guest loses access on their next load.
+  await page.getByRole('button', { name: 'Revoke' }).click()
+  await guest.reload()
+  await expect(guest.getByText(/turned off by the essay/)).toBeVisible({ timeout: 15_000 })
+
+  await guestCtx.close()
+})

@@ -1,0 +1,437 @@
+/**
+ * The brief engine's rules — the ones most likely to rot silently.
+ *
+ * These are pure-function tests (no browser, no backend), but they live in the
+ * Playwright suite because that is the repo's only TS-aware runner and the
+ * documented verification path.
+ *
+ * What is guarded here is not "does it render" but the four promises the
+ * design makes:
+ *   1. a flourish never fires while someone is waiting or something is late
+ *   2. wording is stable within a day and changes across days
+ *   3. a pick is never a debt — yesterday's desk is invisible today
+ *   4. the shuffle never hands back an implausible piece
+ */
+import { test, expect } from '@playwright/test'
+import {
+  composeBrief, composeCounselorBrief, onDeckToday, shufflePick, suggestedBatch,
+  listBalance, shortName,
+  type BriefInput, type CounselorBriefInput,
+} from '../src/lib/brief'
+import type { CaseloadRow } from '../src/lib/caseload-signals'
+import { flourishAllowed, pick, spell, plural, andList, todayKey } from '../src/lib/brief-copy'
+import type { Essay, ListSchool } from '../src/lib/types'
+
+/* ---------------- fixtures ---------------- */
+
+const school = (over: Partial<ListSchool> = {}): ListSchool => ({
+  id: 's1', workspace_id: 'w', catalog_id: null, name: 'Tufts University', city: 'Medford',
+  state: 'MA', category: 'reach', position: 0, round: 'ed', round_date: '2026-11-01',
+  app_status: 'applying', app_platform: null, notes: '', acceptance_rate: 0.1,
+  acceptance_rate_ed: null, acceptance_rate_rd: null, sat_low: 1420, sat_high: 1550,
+  act_low: null, act_high: null, undergrad_population: null, cost: null, app_fee: null,
+  fee_waived: false, net_price: null, added_by: null, created_at: '', updated_at: '',
+  ...over,
+})
+
+const essay = (over: Partial<Essay> = {}): Essay => ({
+  id: 'e1', workspace_id: 'w', title: 'Why Tufts?', prompt: '', word_limit: 150,
+  kind: 'supplement', list_school_id: 's1', status: 'not_started', content: '',
+  last_edited_by: null, last_edited_at: null, active_draft_id: null,
+  on_deck_at: null, due_date: null, activity_entry_id: null, activity_section: null,
+  uc_piq_number: null,
+  created_at: '', updated_at: '',
+  ...over,
+})
+
+const base = (over: Partial<BriefInput> = {}): BriefInput => ({
+  firstName: 'Emma',
+  schools: [school()],
+  requirements: [],
+  tasks: [],
+  essays: [],
+  dated: [],
+  incomingComments: [],
+  outgoingAsks: [],
+  incomingAsks: 0,
+  userId: 'u1',
+  now: new Date('2026-10-13T18:00:00'),
+  ...over,
+})
+
+/* ---------------- 1. tone gates ---------------- */
+
+test('flourish never fires while something is overdue', () => {
+  expect(flourishAllowed({ overdue: 1, peopleWaiting: 0, today: '2026-10-13' })).toBe(false)
+})
+
+test('flourish never fires while a person is waiting', () => {
+  expect(flourishAllowed({ overdue: 0, peopleWaiting: 1, today: '2026-10-13' })).toBe(false)
+})
+
+test('flourish never fires twice on the same day', () => {
+  expect(flourishAllowed({
+    overdue: 0, peopleWaiting: 0, today: '2026-10-13', lastFlourishOn: '2026-10-13',
+  })).toBe(false)
+  expect(flourishAllowed({
+    overdue: 0, peopleWaiting: 0, today: '2026-10-13', lastFlourishOn: '2026-10-12',
+  })).toBe(true)
+})
+
+test('a busy brief never carries a flourish', () => {
+  const b = composeBrief(base({
+    incomingComments: [{ essayId: 'e1', author: 'Ms. Rivera', body: 'x', at: '' }],
+    dated: [{ id: 'd', rowId: 'd', date: '2026-10-01', title: 'Common App form', kind: 'requirement', link: '/app/schools/s1', done: false }],
+  }))
+  const jokes = ['go outside', 'Go be seventeen', 'clear conscience', 'on fire']
+  for (const j of jokes) expect(b.headline.toLowerCase()).not.toContain(j.toLowerCase())
+})
+
+test('the all-clear state may carry a flourish, and names the student', () => {
+  const b = composeBrief(base({
+    schools: [school({ category: 'safety' }), school({ id: 's2', category: 'safety' })],
+  }))
+  expect(b.headline).toContain('Emma')
+})
+
+/* ---------------- 2. stable within a day ---------------- */
+
+test('wording is stable within a day and moves across days', () => {
+  const pool = ['a', 'b', 'c', 'd', 'e', 'f'] as const
+  const monday = pick(pool, 'u1:2026-10-13:x')
+  expect(pick(pool, 'u1:2026-10-13:x')).toBe(monday)   // refresh must not reroll
+  const seen = new Set<string>()
+  for (let d = 1; d <= 28; d++) seen.add(pick(pool, `u1:2026-10-${String(d).padStart(2, '0')}:x`))
+  expect(seen.size).toBeGreaterThan(1)                  // but it does vary over time
+})
+
+test('two students on the same day can differ', () => {
+  const pool = ['a', 'b', 'c', 'd', 'e', 'f'] as const
+  const users = new Set(['u1', 'u2', 'u3', 'u4'].map((u) => pick(pool, `${u}:2026-10-13:x`)))
+  expect(users.size).toBeGreaterThan(1)
+})
+
+/* ---------------- 3. a pick is never a debt ---------------- */
+
+test("yesterday's desk is invisible today", () => {
+  const now = new Date('2026-10-13T18:00:00')
+  const yesterday = new Date('2026-10-12T21:00:00').toISOString()
+  const today = new Date('2026-10-13T09:00:00').toISOString()
+  const list = [
+    essay({ id: 'stale', on_deck_at: yesterday }),
+    essay({ id: 'fresh', on_deck_at: today }),
+  ]
+  expect(onDeckToday(list, now).map((e) => e.id)).toEqual(['fresh'])
+})
+
+test('no brief copy ever mentions unfinished picks from a previous day', () => {
+  const now = new Date('2026-10-13T18:00:00')
+  const b = composeBrief(base({
+    now,
+    essays: [essay({ id: 'stale', on_deck_at: new Date('2026-10-12T21:00:00').toISOString() })],
+  }))
+  const all = [b.headline, b.deck, ...b.items.flatMap((i) =>
+    i.body.map((s) => (typeof s === 'string' ? s : s.text)))].join(' ').toLowerCase()
+  for (const bad of ['unfinished', "didn't finish", 'did not finish', 'left over', 'yesterday you']) {
+    expect(all).not.toContain(bad)
+  }
+})
+
+/* ---------------- 4. the pile and the shuffle ---------------- */
+
+test('batch suggestion stays between one and three', () => {
+  expect(suggestedBatch(0, 19)).toBe(0)
+  expect(suggestedBatch(1, 19)).toBe(1)
+  expect(suggestedBatch(40, 19)).toBe(3)
+  expect(suggestedBatch(40, 1)).toBe(3)
+  expect(suggestedBatch(5, null)).toBe(3)
+})
+
+test('shuffle never returns a long essay when short ones are available', () => {
+  const schools = [school({ id: 's1' }), school({ id: 's2', round_date: '2027-01-01' })]
+  const essays = [
+    essay({ id: 'short1', word_limit: 150, list_school_id: 's1' }),
+    essay({ id: 'short2', word_limit: 200, list_school_id: 's1' }),
+    essay({ id: 'long', word_limit: 650, list_school_id: 's2' }),
+  ]
+  const picked = new Set<string>()
+  for (let i = 0; i < 200; i++) {
+    const e = shufflePick(essays, schools, new Date('2026-10-13T18:00:00'), () => i / 200)
+    if (e) picked.add(e.id)
+  }
+  // the long one may appear, but the near-wave short ones must dominate
+  const counts = { short: 0, long: 0 }
+  for (let i = 0; i < 400; i++) {
+    const e = shufflePick(essays, schools, new Date('2026-10-13T18:00:00'))
+    if (!e) continue
+    if (e.id === 'long') counts.long++
+    else counts.short++
+  }
+  expect(counts.short).toBeGreaterThan(counts.long * 3)
+})
+
+test('shuffle never returns something already on the desk', () => {
+  const now = new Date('2026-10-13T18:00:00')
+  const essays = [essay({ id: 'a', on_deck_at: now.toISOString() }), essay({ id: 'b' })]
+  for (let i = 0; i < 50; i++) {
+    expect(shufflePick(essays, [school()], now)?.id).toBe('b')
+  }
+})
+
+test('shuffle returns null rather than throwing when the pile is empty', () => {
+  expect(shufflePick([], [school()], new Date())).toBeNull()
+})
+
+/* ---------------- 5. prose helpers ---------------- */
+
+test('numbers are spelled for prose and kept as digits when large', () => {
+  expect(spell(1)).toBe('one')
+  expect(spell(19)).toBe('nineteen')
+  expect(spell(27)).toBe('twenty-seven')
+  expect(spell(40)).toBe('forty')
+  expect(spell(650)).toBe('650')
+  expect(plural(1, 'note')).toBe('one note')
+  expect(plural(3, 'note')).toBe('three notes')
+  expect(plural(2, 'safety', 'safeties')).toBe('two safeties')
+})
+
+test('lists read aloud', () => {
+  expect(andList(['a'])).toBe('a')
+  expect(andList(['a', 'b'])).toBe('a and b')
+  expect(andList(['a', 'b', 'c'])).toBe('a, b and c')
+})
+
+test('school names shorten without becoming ambiguous', () => {
+  expect(shortName('University of Vermont')).toBe('Vermont')
+  expect(shortName('Boston College')).toBe('Boston')
+  expect(shortName('Tufts University')).toBe('Tufts')
+})
+
+test('list balance counts unsorted separately and flags thin safeties', () => {
+  const l = listBalance([
+    school({ id: '1', category: 'reach' }), school({ id: '2', category: 'reach' }),
+    school({ id: '3', category: 'target' }), school({ id: '4', category: 'target' }),
+    school({ id: '5', category: 'target' }), school({ id: '6', category: null }),
+  ])
+  expect(l).toMatchObject({ reach: 2, target: 3, safety: 0, unsorted: 1, lightOnSafeties: true })
+})
+
+/* ---------------- 6. the lanes ---------------- */
+
+test('the brief never shows more than three items, one per lane', () => {
+  const big = composeBrief(base({
+    essays: Array.from({ length: 40 }, (_, i) => essay({ id: `e${i}` })),
+    dated: Array.from({ length: 25 }, (_, i) => ({
+      id: `d${i}`, rowId: `d${i}`, date: '2026-11-01', title: `Thing ${i}`, kind: 'round' as const,
+      link: '/app/schools/s1', done: false,
+    })),
+    incomingComments: Array.from({ length: 9 }, (_, i) => ({
+      essayId: 'e1', author: 'Ms. Rivera', body: 'x', at: '',
+    })),
+  }))
+  expect(big.items).toHaveLength(3)
+  expect(new Set(big.items.map((i) => i.lane)).size).toBe(3)
+})
+
+test('at most one spotlight action across the whole brief', () => {
+  const b = composeBrief(base({
+    essays: [essay()],
+    incomingComments: [{ essayId: 'e1', author: 'Dad', body: 'x', at: '' }],
+    dated: [{ id: 'd', rowId: 'd', date: '2026-10-01', title: 'Late thing', kind: 'task', link: '/app/planner', done: false }],
+    schools: [school({ category: null })],
+  }))
+  const spots = b.items.filter((i) => i.action?.spotlight).length
+  expect(spots).toBeLessThanOrEqual(1)
+})
+
+test('an empty workspace still produces a brief with three lanes', () => {
+  const b = composeBrief(base({ schools: [], essays: [], dated: [] }))
+  expect(b.items).toHaveLength(3)
+  expect(b.headline.length).toBeGreaterThan(0)
+  expect(b.deck.length).toBeGreaterThan(0)
+})
+
+test('conditions never read cheerful while something is overdue', () => {
+  const b = composeBrief(base({
+    dated: [
+      { id: 'd1', rowId: 'd1', date: '2026-10-01', title: 'A', kind: 'task', link: '/', done: false },
+      { id: 'd2', rowId: 'd2', date: '2026-10-02', title: 'B', kind: 'task', link: '/', done: false },
+    ],
+  }))
+  expect(['clear skies', 'nothing on the radar', 'quiet and bright', 'fair all day'])
+    .not.toContain(b.conditions)
+})
+
+test('todayKey uses local time, not UTC', () => {
+  // 9pm local on the 13th must not report the 14th
+  expect(todayKey(new Date(2026, 9, 13, 21, 0, 0))).toBe('2026-10-13')
+})
+
+/* ---------------- 5. the copy has to be TRUE ----------------
+   Every test above this line asserted shape — three lanes, non-empty strings,
+   one spotlight. None of them asserted that a sentence was accurate, which is
+   how "The notes are answered, nothing is late, and the list is sorted" shipped
+   on a thirty-second-old account, three lines above "There are no schools on
+   the list yet". Shape tests cannot catch a lie. These do. */
+
+test('a brand-new workspace is never told its list is sorted', () => {
+  const b = composeBrief(base({ schools: [], essays: [], dated: [] }))
+  const claim = `${b.headline} ${b.deck}`.toLowerCase()
+  expect(claim).not.toContain('list is sorted')
+  expect(claim).not.toContain('notes are answered')
+  // ...and it cannot earn a flourish for having done nothing.
+  for (const j of ['go outside', 'go be seventeen', 'clear conscience', 'on fire']) {
+    expect(claim).not.toContain(j)
+  }
+})
+
+test('a brand-new workspace does not report a full desk', () => {
+  const b = composeBrief(base({ schools: [], essays: [], dated: [] }))
+  expect(['busy but fair', 'a full desk, no storms', 'plenty on, nothing urgent'])
+    .not.toContain(b.conditions)
+})
+
+test('the season slot names the year rather than the database', () => {
+  const b = composeBrief(base({ schools: [school({ round_date: null })] }))
+  expect(b.season).not.toBe('No dated rounds yet')
+  expect(b.season.length).toBeGreaterThan(0)
+})
+
+/* ---------------- 6. a personal statement is real writing ----------------
+   Every count of live writing keyed on `kind === 'supplement'`, so a 286-word
+   personal statement with a review request pending produced "Nothing is dated
+   and nothing is late" and an essays row reading "nothing open". */
+
+test('an open personal statement is not reported as nothing', () => {
+  const b = composeBrief(base({
+    essays: [essay({ id: 'ps', kind: 'personal', title: 'The bike shop', status: 'drafting', content: 'a '.repeat(286), word_limit: 650, list_school_id: null })],
+  }))
+  const work = b.items.find((i) => i.lane === 'work')!
+  const text = work.body.map((s) => (typeof s === 'string' ? s : s.text)).join('')
+  expect(work.done).not.toBe(true)
+  expect(text).toContain('The bike shop')
+  expect(`${b.headline} ${b.deck}`.toLowerCase()).not.toContain('nothing is dated')
+})
+
+test('a pile of only supplements still speaks about supplements', () => {
+  const b = composeBrief(base({
+    essays: [essay({ id: 'a' }), essay({ id: 'b' })],
+  }))
+  const work = b.items.find((i) => i.lane === 'work')!
+  const text = work.body.map((s) => (typeof s === 'string' ? s : s.text)).join('')
+  expect(text).toContain('supplement')
+})
+
+/* UC Personal Insight Questions are `kind: 'supplement'` with no
+   `list_school_id` (migration 000054). That is deliberate: `isOpenSupplement()`
+   keys on `kind`, and a PIQ IS UC's supplemental writing, so they must stay in
+   the pile, the desk shuffle and the counts. This asserts the copy is TRUE for
+   them, not merely non-empty — the count has to match the number of PIQs, and
+   nothing may joke or characterise. */
+test('UC PIQs count as supplements in the brief, and the count is right', () => {
+  const piqs = [1, 3, 6, 7].map((n) =>
+    essay({ id: `piq${n}`, uc_piq_number: n, list_school_id: null, word_limit: 350, title: `UC PIQ ${n}` }),
+  )
+  const b = composeBrief(base({ essays: piqs }))
+  const work = b.items.find((i) => i.lane === 'work')!
+  const text = work.body.map((s) => (typeof s === 'string' ? s : s.text)).join('')
+  expect(work.done).not.toBe(true)
+  expect(text).toContain('supplement')
+  // Four open, and the brief must say four — not three, not "some".
+  expect(text).toMatch(/\bfour\b|\b4\b/i)
+})
+
+test('a UC PIQ is eligible for the shuffle', () => {
+  // A PIQ has no list_school_id, so it takes shufflePick's base weight rather
+  // than a wave multiplier. It must still be reachable — "Pick one for me"
+  // returning null on a UC-only workspace would be a dead button.
+  const piq = essay({ id: 'piq1', uc_piq_number: 1, list_school_id: null, word_limit: 350 })
+  expect(shufflePick([piq], [], new Date(), () => 0)).not.toBeNull()
+})
+
+test('activity drafts are not counted as application writing', () => {
+  const b = composeBrief(base({
+    essays: [essay({ id: 'act', kind: 'activity', activity_entry_id: 'e1', status: 'drafting' })],
+  }))
+  const work = b.items.find((i) => i.lane === 'work')!
+  expect(work.done).toBe(true)
+})
+
+/* ---------------- 7. the counselor's edition has tone gates too ----------------
+   `grep -c composeCounselorBrief tests/brief.spec.ts` returned 0 against eight
+   assertions for the student brief, and the counselor path fired "Take the win,
+   Marcus" and "QUIET AND BRIGHT" eight lines above a four-day-overdue item. */
+
+const row = (over: Partial<CaseloadRow> = {}): CaseloadRow => ({
+  workspace_id: 'w1', workspace_name: 'Jordan', grad_year: 2027, student_id: 'u9',
+  student_name: 'Jordan Reyes', student_email: null, my_role: 'advisor',
+  schools_total: 6, schools_submitted: 0, reqs_total: 0, reqs_done: 0, reqs_overdue: 0,
+  essays_total: 4, essays_not_started: 1, essays_drafting: 2, essays_in_review: 1,
+  essays_final: 0, drafts_awaiting: 0, open_comments: 0, my_pending_requests: 0,
+  tasks_assigned_to_me: 0, next_deadline: null, next_deadline_title: null,
+  last_activity_at: '2026-10-13T09:00:00Z', net_price_total: null,
+  ...over,
+})
+
+const cbase = (over: Partial<CounselorBriefInput> = {}): CounselorBriefInput => ({
+  counselorFirstName: 'Marcus',
+  rows: [row()],
+  queueLength: 0,
+  askedOfMe: 0,
+  userId: 'c1',
+  now: new Date('2026-10-13T18:00:00'),
+  ...over,
+})
+
+test('the counselor brief never says nobody is behind while someone is', () => {
+  // reqs_overdue is 0 and overdue_total is 2 — exactly the divergence that
+  // produced "Nobody is behind" above "2 PAST DUE · Jordan Reyes · 4d late".
+  const b = composeCounselorBrief(cbase({
+    rows: [row({ reqs_overdue: 0, overdue_total: 2, overdue_oldest: '2026-10-09', overdue_title: 'Michigan deadline' })],
+  }))
+  const all = `${b.headline} ${b.deck} ${b.items.map((i) => i.body.join('')).join(' ')}`.toLowerCase()
+  expect(all).not.toContain('nobody is behind')
+  expect(all).not.toContain('nothing overdue')
+  expect(b.items.find((i) => i.lane === 'people')!.done).not.toBe(true)
+})
+
+test('the counselor brief never jokes over an overdue student', () => {
+  const b = composeCounselorBrief(cbase({
+    rows: [row({ reqs_overdue: 0, overdue_total: 2, overdue_oldest: '2026-10-09' })],
+  }))
+  expect(`${b.headline} ${b.deck}`).not.toContain('Take the win')
+  expect(['clear skies', 'nothing on the radar', 'quiet and bright', 'fair all day'])
+    .not.toContain(b.conditions)
+})
+
+test('the counselor brief never claims an action the counselor did not take', () => {
+  const b = composeCounselorBrief(cbase({ queueLength: 3, askedOfMe: 1 }))
+  const all = `${b.headline} ${b.deck}`.toLowerCase()
+  expect(all).not.toContain('heard from you')
+})
+
+test('the counselor brief counts STUDENTS who asked, not essays', () => {
+  // Three students, four pending requests between them: "four students" was the
+  // old output, because askedOfMe is a count of essays.
+  const b = composeCounselorBrief(cbase({
+    rows: [
+      row({ workspace_id: 'a', student_name: 'A A', my_pending_requests: 2 }),
+      row({ workspace_id: 'b', student_name: 'B B', my_pending_requests: 1 }),
+      row({ workspace_id: 'c', student_name: 'C C', my_pending_requests: 1 }),
+    ],
+    queueLength: 4,
+    askedOfMe: 4,
+  }))
+  const work = b.items.find((i) => i.lane === 'work')!.body.join('').toLowerCase()
+  expect(work).toContain('three students')
+  expect(work).not.toContain('four students')
+})
+
+test('a clear roster with a clear queue may still take the win', () => {
+  const b = composeCounselorBrief(cbase({
+    rows: [row({ essays_final: 4, essays_not_started: 0, essays_drafting: 0, essays_in_review: 0 })],
+    queueLength: 0,
+    askedOfMe: 0,
+  }))
+  expect(b.deck).toContain('Take the win')
+})

@@ -1,0 +1,396 @@
+/* The caseload's derived signals — pure, and deliberately free of `./supabase`.
+
+   These were part of caseload.ts until 2026-07-30. They moved because the
+   counselor's Morning Brief needs them and brief.ts must stay importable by the
+   Playwright specs, which run in node where `import.meta.env` does not exist —
+   one `import { supabase }` anywhere in the graph makes the whole module
+   unloadable there.
+
+   The split is not cosmetic. `composeCounselorBrief()` kept its own private
+   urgency score, computed from `reqs_overdue`; the roster on the same page
+   counts `overdue_total ?? reqs_overdue`. Requirements went opt-in, the two
+   fields diverged, and one page said "Nobody is behind" four inches above
+   "2 PAST DUE · Jordan Reyes · 4d late". Two definitions of "behind" is the
+   bug. There is one now, and it lives here.
+
+   caseload.ts re-exports everything below, so every existing import still
+   resolves — import from either. */
+
+import type { Role } from './types'
+
+export interface CaseloadRow {
+  workspace_id: string
+  workspace_name: string
+  grad_year: number | null
+  student_id: string
+  student_name: string
+  student_email: string | null
+  my_role: Role
+  schools_total: number
+  schools_submitted: number
+  reqs_total: number
+  reqs_done: number
+  reqs_overdue: number
+  essays_total: number
+  essays_not_started: number
+  essays_drafting: number
+  essays_in_review: number
+  essays_final: number
+  drafts_awaiting: number
+  open_comments: number
+  my_pending_requests: number
+  tasks_assigned_to_me: number
+  next_deadline: string | null
+  next_deadline_title: string | null
+  last_activity_at: string | null
+  /** Null unless the caller has finance access — money is the supporter's business. */
+  net_price_total: number | null
+  /* ---- migration 20260729000048, and OPTIONAL on purpose ----
+     `next_deadline` is filtered to `>= current_date`, so it can never be in the
+     past; before these columns existed `reqs_overdue` was the only lateness
+     signal, and requirements went opt-in. These count every open commitment
+     (schools/requirements/tasks/scholarships) whose date has passed.
+     Typed optional so the client degrades to `reqs_overdue` rather than NaN if
+     it ships ahead of the migration — see overdueCount(). */
+  overdue_total?: number
+  overdue_oldest?: string | null
+  overdue_title?: string | null
+  /* ---- migration 20260730000052, OPTIONAL for the same reason ----
+     What `next_deadline` actually is: 'round' | 'requirement' | 'scholarship'.
+     It can no longer be a task or a calendar event — a to-do written by a
+     counselor used to land in a cell labelled "Next deadline" and escalate the
+     student to "watch" through triageFor(). */
+  next_deadline_kind?: 'round' | 'requirement' | 'scholarship' | null
+}
+
+export interface ReviewQueueRow {
+  essay_id: string
+  workspace_id: string
+  workspace_name: string
+  student_name: string
+  title: string
+  prompt: string
+  kind: 'personal' | 'supplement' | 'scholarship' | 'other' | 'activity'
+  word_limit: number | null
+  word_count: number
+  school_name: string | null
+  draft_id: string | null
+  draft_number: number | null
+  draft_status: 'drafting' | 'awaiting_feedback' | 'feedback_in' | 'final' | null
+  /** True when someone asked ME specifically; false for an open call for feedback. */
+  requested: boolean
+  requested_at: string | null
+  requested_note: string | null
+  open_comments: number
+  last_edited_at: string | null
+  due_date: string | null
+}
+
+/* ---------- derived signals ---------- */
+
+export function readinessPct(r: CaseloadRow): number {
+  if (!r.reqs_total) return 0
+  return Math.round((r.reqs_done / r.reqs_total) * 100)
+}
+
+/** True when this student actually tracks a requirement checklist.
+    Requirements used to be auto-stamped onto every school, so `reqs_total` was
+    always non-zero and `readinessPct()` looked meaningful. They are opt-in now,
+    so an untracked student must read "not tracked" — never 0%, which is a
+    judgement, and never a top slot in a risk list. */
+export function tracksRequirements(r: CaseloadRow): boolean {
+  return r.reqs_total > 0
+}
+
+/** How far along, without depending on an opt-in checklist: finished essays over
+    essays that exist. Null when there is nothing to measure yet — missing data
+    stays missing rather than becoming a zero. */
+export function essayProgress(r: CaseloadRow): { done: number; total: number; pct: number | null } {
+  const done = r.essays_final
+  const total = r.essays_total
+  return { done, total, pct: total ? Math.round((done / total) * 100) : null }
+}
+
+/** Open commitments past their date. Prefers the RPC's requirement-independent
+    count and falls back to `reqs_overdue` when the client is running ahead of
+    migration 20260729000048. */
+export function overdueCount(r: Pick<CaseloadRow, 'reqs_overdue' | 'overdue_total'>): number {
+  return r.overdue_total ?? r.reqs_overdue
+}
+
+/** Days since the OLDEST overdue commitment — how stale the worst of it is. */
+export function overdueDaysLate(
+  r: Pick<CaseloadRow, 'overdue_oldest'>,
+  now = new Date(),
+): number | null {
+  const d = daysUntil(r.overdue_oldest ?? null, now)
+  return d === null ? null : Math.max(0, -d)
+}
+
+/** `now` is injectable so a brief composed for a fixed date does its date maths
+    against that date rather than the wall clock. Defaults to the wall clock, so
+    every existing call site is unchanged. */
+export function daysUntil(date: string | null, now = new Date()): number | null {
+  if (!date) return null
+  const ms =
+    new Date(`${date}T00:00:00`).getTime() - new Date(now).setHours(0, 0, 0, 0)
+  return Math.round(ms / 86_400_000)
+}
+
+export function daysSince(ts: string | null, now = new Date()): number | null {
+  if (!ts) return null
+  return Math.floor((now.getTime() - new Date(ts).getTime()) / 86_400_000)
+}
+
+export type RiskLevel = 'none' | 'watch' | 'urgent'
+
+export interface Risk {
+  level: RiskLevel
+  /** Short enough to sit in a table cell. */
+  label: string
+  reasons: string[]
+}
+
+/** Days of silence before a student is worth a nudge. Deliberately generous —
+    students work in bursts, and a roster that cries wolf gets ignored. */
+export const QUIET_DAYS = 14
+
+/* Triage for a roster row — the requirement-independent successor to riskFor().
+   Ordered so the most actionable reason wins the label: something already late
+   beats something merely approaching.
+
+   riskFor() derived "open work" from `reqs_total - reqs_done`. That was sound
+   while every school was auto-stamped with a six-item checklist, and it fails
+   silently now that requirements are opt-in: with no requirements, openWork is
+   always 0, so the deadline branches never fire and a student with nothing
+   drafted and a deadline tomorrow reads "On track". This counts unfinished
+   ESSAYS as open work too, and treats "nothing started at all" as open. */
+export function triageFor(r: CaseloadRow, now = new Date()): Risk {
+  const reasons: string[] = []
+  let level: RiskLevel = 'none'
+
+  const late = overdueCount(r)
+  if (late > 0) {
+    level = 'urgent'
+    const age = overdueDaysLate(r, now)
+    reasons.push(
+      age !== null && age > 0
+        ? `${late} past due, oldest by ${age}d`
+        : `${late} past due`,
+    )
+  }
+
+  // Unfinished essays are the work that exists whether or not anyone keeps a
+  // checklist. A student with no essays at all has everything still ahead.
+  const openEssays = Math.max(0, r.essays_total - r.essays_final)
+  const openReqs = Math.max(0, r.reqs_total - r.reqs_done)
+  const nothingStarted = r.essays_total === 0 && r.schools_total > 0
+  const openWork = openEssays + openReqs
+  const hasOpenWork = openWork > 0 || nothingStarted
+
+  const d = daysUntil(r.next_deadline, now)
+  if (d !== null && d <= 7 && hasOpenWork) {
+    level = 'urgent'
+    reasons.push(
+      nothingStarted
+        ? `deadline in ${d <= 0 ? 'under a day' : `${d}d`}, nothing started`
+        : `deadline in ${d <= 0 ? 'under a day' : `${d}d`} with ${openWork} open`,
+    )
+  } else if (d !== null && d <= 21 && hasOpenWork && level === 'none') {
+    level = 'watch'
+    reasons.push(`deadline in ${d}d`)
+  }
+
+  /* NO LIST AT ALL IS THE MOST ACTIONABLE STATE THERE IS, and it used to read
+     "On track". The check below only caught it when `last_activity_at` was also
+     null — so a student who signed in, poked at their profile and never added a
+     school looked identical to one who was finished. In August that is the
+     biggest bucket on a counselor's roster, and it sorted to the bottom. */
+  if (r.schools_total === 0) {
+    if (level === 'none') level = 'watch'
+    reasons.push(r.essays_total === 0 ? 'nothing started' : 'no schools on the list')
+  }
+
+  const quiet = daysSince(r.last_activity_at, now)
+  if (quiet !== null && quiet >= QUIET_DAYS) {
+    if (level === 'none') level = 'watch'
+    reasons.push(`quiet ${quiet}d`)
+  }
+
+  return { level, label: reasons[0] ?? 'On track', reasons }
+}
+
+/* SUPERSEDED by triageFor() — kept because nothing in Quad gets deleted, and
+   because it is the honest record of what the roster judged on before
+   requirements became opt-in. Do not wire new callers to it. */
+export function riskFor(r: CaseloadRow): Risk {
+  const reasons: string[] = []
+  let level: RiskLevel = 'none'
+
+  if (r.reqs_overdue > 0) {
+    level = 'urgent'
+    reasons.push(`${r.reqs_overdue} overdue item${r.reqs_overdue === 1 ? '' : 's'}`)
+  }
+
+  const d = daysUntil(r.next_deadline)
+  const openWork = r.reqs_total - r.reqs_done
+  if (d !== null && d <= 7 && openWork > 0) {
+    level = 'urgent'
+    reasons.push(`deadline in ${d <= 0 ? 'under a day' : `${d}d`} with ${openWork} open`)
+  } else if (d !== null && d <= 21 && openWork > 0 && level === 'none') {
+    level = 'watch'
+    reasons.push(`deadline in ${d}d`)
+  }
+
+  const quiet = daysSince(r.last_activity_at)
+  if (quiet !== null && quiet >= QUIET_DAYS) {
+    if (level === 'none') level = 'watch'
+    reasons.push(`quiet ${quiet}d`)
+  } else if (quiet === null && r.reqs_total === 0 && r.schools_total === 0) {
+    if (level === 'none') level = 'watch'
+    reasons.push('not started')
+  }
+
+  return { level, label: reasons[0] ?? 'On track', reasons }
+}
+
+/* ---------- roster sorting ---------- */
+
+export type SortKey =
+  | 'name'
+  | 'readiness'
+  | 'deadline'
+  | 'risk'
+  | 'activity'
+  | 'waiting'
+  | 'late'
+
+const RISK_RANK: Record<RiskLevel, number> = { urgent: 0, watch: 1, none: 2 }
+
+export function sortCaseload(rows: CaseloadRow[], key: SortKey): CaseloadRow[] {
+  const out = [...rows]
+  switch (key) {
+    case 'name':
+      return out.sort((a, b) => a.student_name.localeCompare(b.student_name))
+    case 'readiness':
+      // Least done first. Measured on essays, not on the opt-in requirement
+      // checklist — readinessPct() reports 0 for every untracked student, which
+      // would rank the whole roster as equally behind. Nothing to measure sinks.
+      return out.sort((a, b) => (essayProgress(a).pct ?? 101) - (essayProgress(b).pct ?? 101))
+    case 'late':
+      return out.sort((a, b) => {
+        const d = overdueCount(b) - overdueCount(a)
+        return d !== 0 ? d : (overdueDaysLate(b) ?? 0) - (overdueDaysLate(a) ?? 0)
+      })
+    case 'deadline':
+      // Students with no deadline set sink; they are not urgent, just idle.
+      return out.sort((a, b) => {
+        if (!a.next_deadline) return 1
+        if (!b.next_deadline) return -1
+        return a.next_deadline.localeCompare(b.next_deadline)
+      })
+    case 'risk':
+      return out.sort((a, b) => {
+        const d = RISK_RANK[triageFor(a).level] - RISK_RANK[triageFor(b).level]
+        if (d !== 0) return d
+        const late = overdueCount(b) - overdueCount(a)
+        return late !== 0 ? late : (essayProgress(a).pct ?? 101) - (essayProgress(b).pct ?? 101)
+      })
+    case 'activity':
+      return out.sort((a, b) => (daysSince(b.last_activity_at) ?? 1e9) - (daysSince(a.last_activity_at) ?? 1e9))
+    case 'waiting':
+      return out.sort(
+        (a, b) =>
+          b.drafts_awaiting + b.my_pending_requests - (a.drafts_awaiting + a.my_pending_requests),
+      )
+  }
+}
+
+export function matchesQuery(r: CaseloadRow, q: string): boolean {
+  const s = q.trim().toLowerCase()
+  if (!s) return true
+  return (
+    r.student_name.toLowerCase().includes(s) ||
+    r.workspace_name.toLowerCase().includes(s) ||
+    (r.student_email ?? '').toLowerCase().includes(s) ||
+    String(r.grad_year ?? '').includes(s)
+  )
+}
+
+/* ---------- caseload-wide totals for the KPI row ---------- */
+
+export interface CaseloadTotals {
+  students: number
+  awaitingFeedback: number
+  askedOfMe: number
+  /** Overdue ITEMS across the caseload, not students. */
+  overdue: number
+  /** Students carrying at least one overdue item. */
+  lateStudents: number
+  /** Students whose triage level is `urgent`. */
+  attention: number
+  quiet: number
+  dueThisWeek: number
+}
+
+export function totalsFor(rows: CaseloadRow[]): CaseloadTotals {
+  let awaitingFeedback = 0
+  let askedOfMe = 0
+  let overdue = 0
+  let lateStudents = 0
+  let attention = 0
+  let quiet = 0
+  let dueThisWeek = 0
+  for (const r of rows) {
+    awaitingFeedback += r.drafts_awaiting
+    askedOfMe += r.my_pending_requests
+    const late = overdueCount(r)
+    overdue += late
+    if (late > 0) lateStudents++
+    if (triageFor(r).level === 'urgent') attention++
+    const q = daysSince(r.last_activity_at)
+    if (q !== null && q >= QUIET_DAYS) quiet++
+    const d = daysUntil(r.next_deadline)
+    if (d !== null && d >= 0 && d <= 7) dueThisWeek++
+  }
+  return {
+    students: rows.length,
+    awaitingFeedback,
+    askedOfMe,
+    overdue,
+    lateStudents,
+    attention,
+    quiet,
+    dueThisWeek,
+  }
+}
+
+/* ---------- roster filters ---------- */
+
+/** The filter vocabulary shared by the counselor dashboard's figures rail and
+    /app/students' filter chips. One definition so a figure that reads 3 and a
+    filtered list that shows 4 can never happen. */
+export type CaseloadFilter = 'all' | 'attention' | 'waiting' | 'late' | 'week' | 'quiet'
+
+export function filterCaseload(rows: CaseloadRow[], key: CaseloadFilter): CaseloadRow[] {
+  switch (key) {
+    case 'all':
+      return rows
+    case 'attention':
+      return rows.filter((r) => triageFor(r).level === 'urgent')
+    case 'waiting':
+      return rows.filter((r) => r.drafts_awaiting + r.my_pending_requests > 0)
+    case 'late':
+      return rows.filter((r) => overdueCount(r) > 0)
+    case 'week':
+      return rows.filter((r) => {
+        const d = daysUntil(r.next_deadline)
+        return d !== null && d >= 0 && d <= 7
+      })
+    case 'quiet':
+      return rows.filter((r) => {
+        const q = daysSince(r.last_activity_at)
+        return q !== null && q >= QUIET_DAYS
+      })
+  }
+}

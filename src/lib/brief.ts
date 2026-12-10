@@ -1,0 +1,784 @@
+/**
+ * The Morning Brief — a computed sentence instead of a percentage.
+ *
+ * This is a pure function of state. Given what the dashboard already fetches,
+ * it returns a headline, a deck, and AT MOST THREE ITEMS — one per lane:
+ *
+ *   People  someone is waiting on you, or you on them
+ *   Work    the one thing you can actually do today
+ *   Shape   the structural thing (list balance, an unsorted school)
+ *
+ * The lanes are the structural guarantee against overwhelm. A forty-supplement
+ * pile can only ever occupy ONE of three slots, no matter how large it gets —
+ * so the page cannot flood the way a ranked to-do list would.
+ *
+ * Deliberately modelled on `riskFor()` in ./caseload.ts: collect reasons,
+ * escalate a level, return something a human can read. It is that function's
+ * sibling, not a new invention.
+ *
+ * NOTHING HERE CALLS A MODEL. Every sentence is a template in ./brief-copy.ts
+ * selected by arithmetic. See that file for the voice rules.
+ */
+import {
+  andList, cap, conditions, decayed, FLOURISH, flourishAllowed, pick, plural,
+  spell, todayKey, TURNS,
+} from './brief-copy'
+/* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
+   which cannot load in the node process that runs tests/brief.spec.ts. The
+   split exists so the counselor's brief and the counselor's roster can share
+   ONE definition of "behind"; see A3 in that file's header. */
+import { overdueCount, triageFor, type CaseloadRow } from './caseload-signals'
+import type { Essay, ListSchool, Requirement, Task } from './types'
+import type { DatedItem } from './deadlines'
+
+/* ------------------------------------------------------------------ *
+ * Shapes
+ * ------------------------------------------------------------------ */
+
+/** A run of prose that may contain in-line links. */
+export type Segment = string | { text: string; to: string }
+
+export interface BriefAction {
+  label: string
+  /** Route to navigate to. */
+  to?: string
+  /** Or a named action the page handles itself (e.g. 'markdone'). */
+  act?: string
+  /** The one high-energy CTA on the page. At most one item may set this. */
+  spotlight?: boolean
+}
+
+export interface BriefItem {
+  lane: 'people' | 'work' | 'shape'
+  eyebrow: string
+  body: Segment[]
+  action?: BriefAction
+  alt?: BriefAction
+  /** Settled today — rendered quietly rather than hidden, so the page shows
+      what you already did instead of pretending it never mattered. */
+  done?: boolean
+}
+
+export interface Brief {
+  dateline: string
+  conditions: string
+  season: string
+  headline: string
+  deck: string
+  items: BriefItem[]
+}
+
+export interface BriefInput {
+  firstName: string
+  schools: ListSchool[]
+  requirements: Requirement[]
+  tasks: Task[]
+  essays: Essay[]
+  dated: DatedItem[]
+  /** Open comments on the student's essays, written by somebody else. */
+  incomingComments: Array<{ essayId: string; author: string; body: string; at: string }>
+  /** Review requests this student sent that are still pending. */
+  outgoingAsks: Array<{ essayId: string; of: string; days: number }>
+  /** Review requests waiting on THIS user (adults; students rarely have any). */
+  incomingAsks: number
+  userId: string
+  now?: Date
+  /** Last date a flourish was shown, so it never fires twice running. */
+  lastFlourishOn?: string | null
+}
+
+/* ------------------------------------------------------------------ *
+ * Waves — deadlines belong to schools, not to work.
+ *
+ * A student has ~10 real dates (list_schools.round_date), clustered on Nov 1
+ * and Jan 1. Grouping them into named waves lets the brief speak about forty
+ * supplements in one sentence instead of listing them.
+ * ------------------------------------------------------------------ */
+
+export interface Wave {
+  key: string
+  label: string
+  date: string
+  schools: ListSchool[]
+  daysAway: number
+}
+
+const dayMs = 86_400_000
+export const daysBetween = (from: Date, iso: string): number =>
+  Math.round((new Date(`${iso}T12:00:00`).getTime() - new Date(
+    `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}T12:00:00`,
+  ).getTime()) / dayMs)
+
+export function waves(schools: ListSchool[], now: Date): Wave[] {
+  const byDate = new Map<string, ListSchool[]>()
+  for (const s of schools) {
+    if (!s.round_date) continue
+    const list = byDate.get(s.round_date) ?? []
+    list.push(s)
+    byDate.set(s.round_date, list)
+  }
+  return [...byDate.entries()]
+    .map(([date, list]) => ({
+      key: date,
+      label: new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }),
+      date,
+      schools: list,
+      daysAway: daysBetween(now, date),
+    }))
+    .filter((w) => w.daysAway >= 0)
+    .sort((a, b) => a.daysAway - b.daysAway)
+}
+
+/* ------------------------------------------------------------------ *
+ * The pile — Emilio's design.
+ *
+ * Name the pile out loud, suggest a batch sized by the time left, and hand the
+ * choice back. A pick is NEVER a debt: `onDeckToday` ignores anything stamped
+ * before today, and nothing anywhere reports unfinished picks.
+ * ------------------------------------------------------------------ */
+
+export const isOpenSupplement = (e: Essay): boolean =>
+  e.kind === 'supplement' && e.status !== 'final' && !e.activity_entry_id
+
+/**
+ * Any unfinished piece of APPLICATION writing — the personal statement and the
+ * scholarship essay included, not just supplements.
+ *
+ * `isOpenSupplement()` is the pile's own predicate and stays exactly as it is:
+ * the batching arithmetic, the shuffle, and "pick two for tonight" are all
+ * about a pile of short school-specific pieces. But every *count* of live
+ * writing keyed on it too, and a personal statement is not a supplement — so a
+ * 286-word draft with a review request pending produced "Nothing is dated and
+ * nothing is late" and an essays row reading "nothing open".
+ *
+ * That is worst precisely now: supplement prompts publish with the 1 August
+ * Common App rollover, so through the summer the personal statement is the only
+ * application writing that exists. Activity/honor drafts stay excluded — they
+ * are the essay surface reused for a 150-character field, not application
+ * essays (the same reason caseload_summary() excludes them).
+ */
+export const isOpenWriting = (e: Essay): boolean =>
+  e.status !== 'final' && !e.activity_entry_id
+
+export function onDeckToday(essays: Essay[], now = new Date()): Essay[] {
+  const today = todayKey(now)
+  return essays.filter((e) => e.on_deck_at && todayKey(new Date(e.on_deck_at)) === today)
+}
+
+/**
+ * How many to suggest tonight. Honest arithmetic on known quantities — open
+ * pieces over days remaining — clamped to something a person can actually do
+ * after school. Never presented as a quota.
+ */
+export function suggestedBatch(openCount: number, daysToWave: number | null): number {
+  if (openCount === 0) return 0
+  const perDay = daysToWave && daysToWave > 0 ? openCount / daysToWave : openCount
+  return Math.max(1, Math.min(3, Math.ceil(perDay)))
+}
+
+/**
+ * "Pick one for me" — constrained shuffle.
+ *
+ * Uniform random can hand a student a 650-word essay for an undecided school
+ * on a twenty-minute night, which is the opposite of helpful. Weight toward
+ * the nearest wave and shorter unstarted pieces so the answer is always
+ * plausibly doable tonight.
+ */
+export function shufflePick(
+  essays: Essay[],
+  schools: ListSchool[],
+  now = new Date(),
+  rand: () => number = Math.random,
+): Essay | null {
+  const deck = new Set(onDeckToday(essays, now).map((e) => e.id))
+  const pool = essays.filter((e) => isOpenSupplement(e) && !deck.has(e.id))
+  if (pool.length === 0) return null
+
+  const wave = waves(schools, now)[0]
+  const inWave = new Set(wave ? wave.schools.map((s) => s.id) : [])
+
+  const weighted = pool.map((e) => {
+    const near = e.list_school_id && inWave.has(e.list_school_id) ? 3 : 1
+    const limit = e.word_limit ?? 500
+    const short = limit <= 200 ? 2.5 : limit <= 300 ? 1.4 : 1
+    return { essay: e, weight: near * short }
+  })
+  let r = rand() * weighted.reduce((n, w) => n + w.weight, 0)
+  for (const w of weighted) {
+    r -= w.weight
+    if (r <= 0) return w.essay
+  }
+  return weighted[weighted.length - 1].essay
+}
+
+/* ------------------------------------------------------------------ *
+ * The composer
+ * ------------------------------------------------------------------ */
+
+export function composeBrief(input: BriefInput): Brief {
+  const now = input.now ?? new Date()
+  const today = todayKey(now)
+  const seedBase = `${input.userId}:${today}`
+
+  const dated = input.dated.filter((d) => !d.done)
+  const overdue = dated.filter((d) => daysBetween(now, d.date) < 0)
+  const nextUp = dated
+    .filter((d) => daysBetween(now, d.date) >= 0)
+    .sort((a, b) => a.date.localeCompare(b.date))[0]
+
+  const openSupps = input.essays.filter(isOpenSupplement)
+  // Everything still in flight, personal statement included. The pile copy
+  // below still speaks about supplements when that is all there is.
+  const openWriting = input.essays.filter(isOpenWriting)
+  const onDesk = onDeckToday(input.essays, now)
+  const ws = waves(input.schools, now)
+  const wave = ws[0]
+  const batch = suggestedBatch(openWriting.length, wave?.daysAway ?? null)
+  const unsorted = input.schools.filter((s) => !s.category)
+
+  const items: BriefItem[] = []
+  let spotlightUsed = false
+  const spotlight = (): boolean => {
+    if (spotlightUsed) return false
+    spotlightUsed = true
+    return true
+  }
+
+  /* ---------------- lane 1: People ---------------- */
+  const comments = input.incomingComments
+  const byPerson = new Map<string, number>()
+  comments.forEach((c) => byPerson.set(c.author, (byPerson.get(c.author) ?? 0) + 1))
+  const topPerson = [...byPerson.entries()].sort((a, b) => b[1] - a[1])[0]
+  const staleAsk = input.outgoingAsks.filter((a) => a.days >= 5).sort((a, b) => b.days - a.days)[0]
+
+  if (comments.length > 0 && topPerson) {
+    const [name, n] = topPerson
+    const others = comments.length - n
+    items.push({
+      lane: 'people',
+      eyebrow: 'Your people',
+      body: [
+        `${name} left ${plural(n, 'note')} on your writing`,
+        others > 0 ? `, and ${plural(others, 'other')} ${others === 1 ? 'is' : 'are'} waiting too` : '',
+        `. ${cap(pick(TURNS.yourCall, `${seedBase}:people`))} — reading them is not agreeing with them.`,
+      ],
+      action: { label: 'Read the notes', to: `/app/essays/${comments[0].essayId}`, spotlight: spotlight() },
+    })
+  } else if (input.incomingAsks > 0) {
+    items.push({
+      lane: 'people',
+      eyebrow: 'Your people',
+      body: [`${plural(input.incomingAsks, 'person')} asked you to read something.`],
+      action: { label: 'Open the queue', to: '/app/essays', spotlight: spotlight() },
+    })
+  } else if (staleAsk) {
+    items.push({
+      lane: 'people',
+      eyebrow: 'Your people',
+      body: [
+        `You asked ${staleAsk.of} for a read ${spell(staleAsk.days)} days ago and haven't heard back. `,
+        'A nudge is a normal thing to send.',
+      ],
+      action: { label: 'Send a message', to: '/app/chat' },
+    })
+  } else {
+    items.push({
+      lane: 'people',
+      eyebrow: 'Your people',
+      done: true,
+      body: ['Nothing is waiting on you, and nobody is waiting on a reply.'],
+      action: { label: 'Open messages', to: '/app/chat' },
+    })
+  }
+
+  /* ---------------- lane 2: Work ---------------- */
+  if (overdue.length > 0) {
+    const o = overdue[0]
+    const late = Math.abs(daysBetween(now, o.date))
+    items.push({
+      lane: 'work',
+      eyebrow: 'One late thing',
+      body: [
+        `${o.title} was due ${late === 1 ? 'yesterday' : `${spell(late)} days ago`}`,
+        o.schoolName ? ` on ` : '',
+        o.schoolName ? { text: `${o.schoolName}'s checklist`, to: o.link } : '',
+        `. ${cap(pick(TURNS.shortJob, `${seedBase}:late`))}, and tonight is a fine night for it.`,
+      ],
+      action: { label: 'Open the checklist', to: o.link, spotlight: spotlight() },
+    })
+  } else if (onDesk.length > 0) {
+    items.push({
+      lane: 'work',
+      eyebrow: 'On the desk',
+      body: [
+        `You put ${plural(onDesk.length, 'piece')} on tonight's desk`,
+        onDesk[0].word_limit ? ` — ${onDesk[0].title} is ${onDesk[0].word_limit} words` : '',
+        '. Pick up whichever one you have the appetite for.',
+      ],
+      action: { label: 'Start writing', to: `/app/essays/${onDesk[0].id}`, spotlight: spotlight() },
+      alt: { label: 'See the pile', to: '/app/essays' },
+    })
+  } else if (openWriting.length > 0) {
+    const shorties = openSupps.filter((e) => (e.word_limit ?? 500) <= 200).length
+    // A personal statement is not a supplement, and it is the whole of the
+    // application writing that exists before 1 August. Name it rather than
+    // letting the pile copy speak for a pile that isn't there.
+    const others = openWriting.filter((e) => !isOpenSupplement(e))
+    const headliner = others.find((e) => e.kind === 'personal') ?? others[0] ?? null
+
+    if (!headliner) {
+      items.push({
+        lane: 'work',
+        eyebrow: 'The pile',
+        body: [
+          `${cap(plural(openSupps.length, 'supplement'))} ${openSupps.length === 1 ? 'is' : 'are'} open`,
+          wave ? ` before ${wave.label}` : '',
+          '. ',
+          shorties > 0
+            ? `${cap(plural(shorties, 'of them is', 'of them are'))} 200 words or fewer — ${pick(TURNS.eveningJob, `${seedBase}:pile`)}. `
+            : '',
+          `Pick ${batch === 1 ? 'one' : `${spell(batch)} or so`} for tonight.`,
+        ],
+        action: { label: 'Pick tonight’s work', to: '/app/essays', spotlight: spotlight() },
+      })
+    } else {
+      const words = wordCount(headliner.content)
+      items.push({
+        lane: 'work',
+        eyebrow: headliner.kind === 'personal' ? 'The personal statement' : 'Open writing',
+        body: [
+          { text: headliner.title, to: `/app/essays/${headliner.id}` },
+          words > 0
+            ? ` is at ${words} word${words === 1 ? '' : 's'}${headliner.word_limit ? ` of ${headliner.word_limit}` : ''}`
+            : ' is open and still blank',
+          '. ',
+          openSupps.length > 0
+            ? `${cap(plural(openSupps.length, 'supplement'))} ${openSupps.length === 1 ? 'sits' : 'sit'} behind it${wave ? `, before ${wave.label}` : ''}. `
+            : '',
+          shorties > 0
+            ? `${cap(plural(shorties, 'of those is', 'of those are'))} 200 words or fewer — ${pick(TURNS.eveningJob, `${seedBase}:pile`)}. `
+            : '',
+          openWriting.length > 1
+            ? `Pick ${batch === 1 ? 'one' : `${spell(batch)} or so`} for tonight.`
+            : `${cap(pick(TURNS.noHurry, `${seedBase}:writing`))}.`,
+        ],
+        action: { label: 'Open the draft', to: `/app/essays/${headliner.id}`, spotlight: spotlight() },
+        alt: openSupps.length > 0 ? { label: 'See the pile', to: '/app/essays' } : undefined,
+      })
+    }
+  } else if (nextUp) {
+    items.push({
+      lane: 'work',
+      eyebrow: 'Next up',
+      done: true,
+      body: [
+        `Nothing is late. The next thing is ${nextUp.title}`,
+        `, ${relDay(daysBetween(now, nextUp.date))}.`,
+      ],
+      action: { label: 'Open the planner', to: '/app/planner' },
+    })
+  } else {
+    items.push({
+      lane: 'work',
+      eyebrow: 'Next up',
+      done: true,
+      body: ['Nothing is dated and nothing is late.'],
+      action: { label: 'Open the planner', to: '/app/planner' },
+    })
+  }
+
+  /* ---------------- lane 3: Shape ---------------- */
+  const balance = listBalance(input.schools)
+  if (input.schools.length === 0) {
+    items.push({
+      lane: 'shape',
+      eyebrow: 'The list',
+      body: ['There are no schools on the list yet — everything else hangs off this one.'],
+      action: { label: 'Add the first school', to: '/app/schools', spotlight: spotlight() },
+    })
+  } else if (unsorted.length > 0) {
+    const names = unsorted.slice(0, 2).map((s) => shortName(s.name))
+    items.push({
+      lane: 'shape',
+      eyebrow: 'The list',
+      body: [
+        `${andList(names)}${unsorted.length > 2 ? ` and ${plural(unsorted.length - 2, 'other')}` : ''} `,
+        `${unsorted.length === 1 ? 'is' : 'are'} still unsorted. Placing ${unsorted.length === 1 ? 'it' : 'them'} `,
+        'tells you whether the list leans safe enough to gamble anywhere.',
+      ],
+      action: { label: 'Sort the list', to: '/app/schools' },
+    })
+  } else {
+    items.push({
+      lane: 'shape',
+      eyebrow: 'The list',
+      done: true,
+      body: [
+        `All ${spell(input.schools.length)} schools are sorted — `,
+        `${andList([
+          plural(balance.reach, 'reach', 'reaches'),
+          plural(balance.target, 'target'),
+          plural(balance.safety, 'safety', 'safeties'),
+        ])}. `,
+        balance.lightOnSafeties
+          ? 'Still light on safeties, which is a real choice rather than an oversight.'
+          : 'That is a shape you could defend to anyone.',
+      ],
+      action: { label: 'Look at the list', to: '/app/schools' },
+    })
+  }
+
+  /* ---------------- headline + deck ---------------- */
+  const liveItems = items.filter((i) => !i.done).length
+  const peopleWaiting = comments.length + input.incomingAsks
+  let headline: string
+  let deck: string
+
+  if (comments.length > 0 && topPerson) {
+    const total = comments.length
+    headline = `${topPerson[0]} read your writing. ${cap(plural(total, 'note'))} waiting.`
+    deck = liveItems > 1
+      ? `Answer them tonight and the draft can move. ${cap(spell(liveItems - 1))} other ${liveItems - 1 === 1 ? 'thing is' : 'things are'} worth a look; the rest can wait.`
+      : 'Nothing else needs you today.'
+  } else if (overdue.length > 0) {
+    const o = overdue[0]
+    headline = `${o.title} is the only thing standing between you and a finished file.`
+    deck = `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
+  } else if (onDesk.length > 0 || openWriting.length > 0) {
+    const n = onDesk.length || openWriting.length
+    headline = onDesk.length > 0
+      ? `You left ${plural(onDesk.length, 'thing')} on the desk for tonight.`
+      : openSupps.length === openWriting.length
+        ? `${cap(plural(openSupps.length, 'supplement'))} open${wave ? `, ${relDay(wave.daysAway)} from ${wave.label}` : ''}.`
+        : `${cap(plural(openWriting.length, 'piece'))} of writing still open${wave ? `, ${relDay(wave.daysAway)} from ${wave.label}` : ''}.`
+    deck = `Nothing is late and nobody is waiting. ${n > 0 ? 'Tonight is a writing night, if you want it to be.' : ''}`
+  } else if (input.schools.length === 0) {
+    /* THE ALL-CLEAR MUST NOT FIRE ON AN EMPTY WORKSPACE.
+       The `else` below is reached both when everything is genuinely settled and
+       when nothing exists to settle — so a thirty-second-old account was told
+       "the notes are answered, nothing is late, and the list is sorted" three
+       lines above an item reading "There are no schools on the list yet", and
+       could earn a flourish for it. A first day is its own state. */
+    headline = `Day one, ${input.firstName}. Nothing is late because nothing is on the list yet.`
+    deck = 'Add one school and the rest of Quad has something to hang off — its deadlines, its essays, its checklist. One is enough to start.'
+  } else if (unsorted.length > 0) {
+    headline = 'Nothing is late, and nobody is waiting on you.'
+    deck = `A good evening to argue with your own list — ${plural(unsorted.length, 'school')} still ${unsorted.length === 1 ? 'needs' : 'need'} sorting.`
+  } else {
+    headline = `Everything that needed you today is done, ${input.firstName}.`
+    deck = 'The notes are answered, nothing is late, and the list is sorted.'
+    // The one place a flourish may fire — a rare state, behind the tone gate.
+    if (flourishAllowed({ overdue: overdue.length, peopleWaiting, lastFlourishOn: input.lastFlourishOn, today })) {
+      headline = `${headline} ${pick(FLOURISH.allClear, `${seedBase}:flourish`)}`
+    }
+  }
+
+  const fresh = input.schools.length === 0 && input.essays.length === 0 && dated.length === 0
+
+  return {
+    dateline: now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+    conditions: conditions({ liveItems, overdue: overdue.length, seed: `${seedBase}:cond`, fresh }),
+    // A student with no dated rounds used to be told "No dated rounds yet",
+    // which is a fact about the database rather than about the year. The
+    // season slot is the one place the brief already reserves for calendar
+    // context, so it names the year's shape instead.
+    season: wave
+      ? `${wave.label} in ${plural(wave.daysAway, 'day')}`
+      : seasonMarker(now),
+    headline,
+    deck,
+    items,
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Small helpers
+ * ------------------------------------------------------------------ */
+
+function relDay(days: number): string {
+  if (days === 0) return 'today'
+  if (days === 1) return 'tomorrow'
+  if (days < 0) return `${spell(Math.abs(days))} days ago`
+  if (days <= 21) return `in ${plural(days, 'day')}`
+  return `in ${plural(Math.round(days / 7), 'week')}`
+}
+
+const wordCount = (text: string): number => {
+  const t = text.trim()
+  return t ? t.split(/\s+/).length : 0
+}
+
+/* ------------------------------------------------------------------ *
+ * The shape of the year.
+ *
+ * A student with no `round_date` on any school saw "No dated rounds yet" — a
+ * statement about Quad's tables, not about August. These are the application
+ * calendar's fixed landmarks, and they are CONTEXT, NEVER A DUE DATE: nothing
+ * derives from them, nothing is written from them, and the wording says "most"
+ * because that is what is true. They stay a hand-written constant for the same
+ * reason every other sentence in this file does.
+ *
+ * NOT included: the FAFSA opening. Its statutory date is 1 October and the last
+ * two cycles both slipped by weeks, so Quad would be asserting something it
+ * cannot stand behind. See the audit follow-ups.
+ * ------------------------------------------------------------------ */
+
+const SEASON_MARKERS: ReadonlyArray<{ month: number; day: number; label: string }> = [
+  { month: 8, day: 1, label: 'Common App opens' },
+  { month: 11, day: 1, label: 'Most early deadlines' },
+  { month: 1, day: 1, label: 'Most regular deadlines' },
+]
+
+export function seasonMarker(now: Date): string {
+  const y = now.getFullYear()
+  const next = SEASON_MARKERS
+    .flatMap((m) =>
+      [y, y + 1].map((year) => ({
+        label: m.label,
+        days: daysBetween(
+          now,
+          `${year}-${String(m.month).padStart(2, '0')}-${String(m.day).padStart(2, '0')}`,
+        ),
+      })),
+    )
+    .filter((c) => c.days >= 0)
+    .sort((a, b) => a.days - b.days)[0]
+  return next ? `${next.label} ${relDay(next.days)}` : ''
+}
+
+/** "University of Vermont" → "Vermont"; keeps prose from reading like a form. */
+export function shortName(name: string): string {
+  return name
+    .replace(/^The\s+/i, '')
+    .replace(/\s+(University|College|Institute of Technology|State University)$/i, '')
+    .replace(/^University of\s+/i, '')
+    .trim() || name
+}
+
+export function listBalance(schools: ListSchool[]): {
+  reach: number; target: number; safety: number; unsorted: number; lightOnSafeties: boolean
+} {
+  const c = { reach: 0, target: 0, safety: 0 }
+  let unsorted = 0
+  for (const s of schools) {
+    if (s.category === 'reach') c.reach++
+    else if (s.category === 'target') c.target++
+    else if (s.category === 'safety') c.safety++
+    else unsorted++
+  }
+  return { ...c, unsorted, lightOnSafeties: schools.length >= 6 && c.safety < 2 }
+}
+
+export { decayed }
+
+/* ------------------------------------------------------------------ *
+ * The counselor's edition.
+ *
+ * Same bones as the student's — dateline, one headline, three items, ruled
+ * sections — but the body is a working ledger. The register shift lives in the
+ * prose and in the density below the fold, not in new chrome.
+ *
+ * The old caseload dashboard showed the same five at-risk students twice
+ * (roster + "Needs attention") and never once said which to open first. This
+ * one picks, and the roster underneath is ranked by the same logic so the
+ * answer has receipts.
+ * ------------------------------------------------------------------ */
+
+/* Was a hand-written structural subset carrying `reqs_overdue` as its only
+   lateness signal. That is exactly how this brief came to say "Nobody is
+   behind" four inches above the same page's "2 PAST DUE · Jordan Reyes · 4d
+   late": requirements went opt-in, the roster moved to `overdue_total`, and
+   this did not. It is the roster's own row type now, and the lane is driven by
+   triageFor() — one definition of "behind" per page. */
+export type CaseloadLike = CaseloadRow
+
+export interface CounselorBriefInput {
+  counselorFirstName: string
+  rows: CaseloadLike[]
+  queueLength: number
+  /** Review requests addressed to this counselor — ESSAYS, not students. */
+  askedOfMe: number
+  userId: string
+  now?: Date
+  lastFlourishOn?: string | null
+}
+
+const daysSinceISO = (iso: string | null, now: Date): number | null =>
+  iso == null ? null : Math.floor((now.getTime() - new Date(iso).getTime()) / dayMs)
+
+export function composeCounselorBrief(input: CounselorBriefInput): Brief {
+  const now = input.now ?? new Date()
+  const today = todayKey(now)
+  const seed = `${input.userId}:${today}`
+
+  const scored = input.rows.map((r) => {
+    const due = r.next_deadline ? daysBetween(now, r.next_deadline) : null
+    const quiet = daysSinceISO(r.last_activity_at, now)
+    const late = overdueCount(r)
+    const triage = triageFor(r, now)
+    // Rank inside the urgent band: how late, then how soon, then how silent.
+    const rank =
+      (triage.level === 'urgent' ? 100 : triage.level === 'watch' ? 50 : 0) +
+      Math.min(late, 9) * 4 +
+      (due !== null && due <= 7 ? 6 : due !== null && due <= 21 ? 2 : 0) +
+      (quiet !== null && quiet >= 14 ? 3 : quiet !== null && quiet >= 7 ? 1 : 0)
+    return { row: r, triage, rank, due, quiet, late }
+  })
+  const needy = scored
+    .filter((s) => s.triage.level === 'urgent')
+    .sort((a, b) => b.rank - a.rank)
+  const watching = scored.filter((s) => s.triage.level === 'watch')
+  const quietOnes = scored.filter((s) => (s.quiet ?? 0) >= 14)
+  const lateItems = scored.reduce((n, s) => n + s.late, 0)
+  const studentsAsking = input.rows.filter((r) => r.my_pending_requests > 0).length
+  const lead = needy[0]
+  const items: BriefItem[] = []
+  let spotUsed = false
+
+  if (lead) {
+    const bits: string[] = []
+    // Both forms: plural() suffixes the WHOLE phrase, so a multi-word noun
+    // without an explicit plural yields "four thing past dues".
+    if (lead.late > 0) bits.push(plural(lead.late, 'thing past due', 'things past due'))
+    if (lead.quiet !== null && lead.quiet >= 7) bits.push(`${plural(Math.round(lead.quiet / 7), 'week')} quiet`)
+    if (lead.due !== null) {
+      bits.push(lead.due <= 0 ? 'a deadline already past' : `a deadline ${lead.due <= 7 ? 'this week' : `in ${plural(lead.due, 'day')}`}`)
+    }
+    // triageFor() can escalate on "nothing started" alone, which none of the
+    // three clauses above would report.
+    if (bits.length === 0) bits.push(lead.triage.label)
+    items.push({
+      lane: 'people',
+      eyebrow: firstNameOf(lead.row.student_name),
+      body: [`${cap(andList(bits))}. Whatever happened, the file will show it.`],
+      action: {
+        label: `Open ${firstNameOf(lead.row.student_name)}'s file`,
+        to: `/app/students/${lead.row.workspace_id}`,
+        spotlight: !spotUsed && (spotUsed = true),
+      },
+    })
+  } else {
+    items.push({
+      lane: 'people',
+      eyebrow: 'The roster',
+      done: true,
+      body: [
+        watching.length > 0
+          ? `Nothing is past due. ${cap(plural(watching.length, 'student'))} ${watching.length === 1 ? 'is' : 'are'} worth a look before ${watching.length === 1 ? 'their' : 'those'} dates arrive.`
+          : 'Nothing is past due across the roster.',
+      ],
+      action: { label: 'Open the roster', to: '/app/students' },
+    })
+  }
+
+  if (input.queueLength > 0) {
+    items.push({
+      lane: 'work',
+      eyebrow: 'The queue',
+      body: [
+        // Was `plural(askedOfMe, 'student')` over a count of ESSAYS — three
+        // students with four requests between them read "four students".
+        studentsAsking > 0
+          ? `${cap(plural(studentsAsking, 'student'))} asked you directly`
+          : 'They are all open calls',
+        `. ${input.queueLength <= 2 ? 'Ten minutes' : 'Twenty focused minutes'} clears the stack.`,
+      ],
+      action: {
+        label: 'Read in order',
+        to: '/app/students',
+        spotlight: !spotUsed && (spotUsed = true),
+      },
+    })
+  } else {
+    items.push({
+      lane: 'work',
+      eyebrow: 'The queue',
+      done: true,
+      body: ['The queue is empty. Every essay waiting on you has been read — rarer than it should be.'],
+      action: { label: 'Open the roster', to: '/app/students' },
+    })
+  }
+
+  if (quietOnes.length > 0) {
+    const names = quietOnes.slice(0, 2).map((q) => firstNameOf(q.row.student_name))
+    items.push({
+      lane: 'shape',
+      eyebrow: 'The quiet',
+      body: [
+        `${andList(names)}${quietOnes.length > 2 ? ` and ${plural(quietOnes.length - 2, 'other')}` : ''} `,
+        `${quietOnes.length === 1 ? 'has' : 'have'} gone quiet for a fortnight or more.`,
+      ],
+      action: { label: 'See the roster', to: '/app/students' },
+    })
+  } else {
+    items.push({
+      lane: 'shape',
+      eyebrow: 'The quiet',
+      done: true,
+      body: ['Nobody has gone dark. Everyone has touched their application in the last fortnight.'],
+      action: { label: 'See the roster', to: '/app/students' },
+    })
+  }
+
+  const calm = input.rows.length - needy.length
+  let headline: string
+  let deck: string
+  if (lead) {
+    const when = lead.due === null ? null : lead.due <= 0 ? 'already past' : lead.due === 1 ? 'due tomorrow' : `due in ${plural(lead.due, 'day')}`
+    headline = lead.row.next_deadline_title && when
+      ? `Start with ${lead.row.student_name} — ${lead.row.next_deadline_title.toLowerCase()} is ${when}.`
+      : `Start with ${lead.row.student_name}.`
+    const others = Math.max(0, needy.length - 1)
+    deck = `${others ? `${cap(spell(others))} more ${others === 1 ? 'needs' : 'need'} a nudge today.` : 'Nobody else is behind.'} ${
+      input.queueLength
+        ? `${cap(plural(input.queueLength, 'essay'))} ${input.queueLength === 1 ? 'sits' : 'sit'} in your queue, and`
+        : 'Your queue is clear, and'
+    } the other ${plural(Math.max(0, calm), 'student')} ${calm === 1 ? 'is' : 'are'} moving without you.`
+  } else if (input.queueLength > 0) {
+    // Was "Everyone who was behind has heard from you" — an assertion about an
+    // action Quad never observed. Nobody being behind is a fact; the counselor
+    // having done something about it is not.
+    headline = `Nobody is past due today. What's left is reading.`
+    deck = `${cap(plural(input.queueLength, 'essay'))} still ${input.queueLength === 1 ? 'waits' : 'wait'} on your eyes.`
+  } else {
+    headline = `${cap(plural(input.rows.length, 'student'))}, nothing past due on your desk.`
+    deck = 'The queue is empty and nothing on the roster has slipped its date.'
+    /* THE TONE GATE, ACTUALLY WIRED. It used to be handed literal zeroes, so
+       "Take the win" could fire eight lines above a four-day-overdue item —
+       the gate CLAUDE.md calls "enforced by tests, not by taste" was enforcing
+       nothing at all here. It gets the real numbers now, and tests/brief.spec.ts
+       asserts it on the counselor path too. */
+    if (
+      flourishAllowed({
+        overdue: lateItems,
+        peopleWaiting: input.queueLength + input.askedOfMe,
+        lastFlourishOn: input.lastFlourishOn,
+        today,
+      })
+    ) {
+      deck = `${deck} Take the win, ${input.counselorFirstName}.`
+    }
+  }
+
+  return {
+    dateline: now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+    // `overdueCount()`, not `reqs_overdue` — the roster's own count, so the
+    // weather cannot read "quiet and bright" over a student four days late.
+    conditions: conditions({
+      liveItems: items.filter((i) => !i.done).length,
+      overdue: lateItems,
+      seed: `${seed}:cond`,
+    }),
+    season: `${plural(input.rows.length, 'student')}`,
+    headline,
+    deck,
+    items,
+  }
+}
+
+/** "Ms. Rivera" keeps its title; "Ben Whitfield" becomes "Ben". */
+export function firstNameOf(name: string): string {
+  const parts = name.trim().split(/\s+/)
+  if (parts.length > 1 && /^(mr|mrs|ms|mx|dr|prof)\.?$/i.test(parts[0])) return `${parts[0]} ${parts[1]}`
+  return parts[0] || name
+}
