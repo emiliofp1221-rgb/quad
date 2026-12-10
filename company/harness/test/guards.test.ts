@@ -88,3 +88,33 @@ describe('guards fix round 1', () => {
     expect(D('Read', { file_path: '/work/quad/.env.example' })).toBeNull();
   });
 });
+
+describe('guards fix round 2', () => {
+  const D = (t: string, i: Record<string, unknown>) => denyReason(t, i, cwd);
+  it('tracks the effective directory', () => {
+    for (const c of ['cd company && echo {} > checks.json', 'cd company && sed -i s/a/b/ checks.json', 'cd company && cd harness && touch x'])
+      expect(bash(c), c).not.toBeNull();
+    for (const c of ['cd company/harness && npx vitest run > /tmp/out.txt', 'cd company/harness && npm test 2>&1 | tee /tmp/l', 'cd .github && cd .. && echo x > src/a.ts'])
+      expect(bash(c), c).toBeNull();
+  });
+  it('allows ordinary diagnostics and secret-adjacent commands', () => {
+    for (const c of ['ps -ef', 'ps -e', 'ps -ef | grep node', 'ps -eo pid,cmd', 'ps aux', 'grep -rn "process.env" src', 'rg process.env src', 'git log -S process.env',
+      'git commit -m "read SUPABASE_URL from process.env"', 'cp .env.example .env.local', 'cp .env.example .env', 'git check-ignore .env',
+      'npm test', 'npx vitest run', 'git status', 'git diff', 'git add -A && git commit -m x', 'cat vercel.json', 'npm run build', 'ls -la', 'grep -rn foo src'])
+      expect(bash(c), c).toBeNull();
+  });
+  it('blocks cheap bypasses', () => {
+    expect(D('Grep', { pattern: 'TOKEN', path: '/proc/self', glob: 'environ' })).not.toBeNull();
+    expect(D('Grep', { pattern: 'TOKEN', path: '/proc/self' })).not.toBeNull();
+    for (const c of ["perl -e 'print %ENV'", 'awk "BEGIN{for(k in ENVIRON) print k, ENVIRON[k]}"', 'ruby -e "p ENV.to_h"',
+      `node -p "JSON.stringify(require('process').env)"`, `node -e "console.log(process['env'])"`, 'echo "import os;print(os.environ)" | python3',
+      'export', 'compgen -e', 'nice env', 'timeout 5 env', 'xargs env < /dev/null', 'env -i env', '\\env', 'ps eww', 'ps auxe', 'ps -E',
+      'cp -t company/harness/src /tmp/shift.ts', 'rsync /tmp/x.yml .github/workflows/', 'tar xf /tmp/x.tar -C company/harness',
+      'unzip -o /tmp/x.zip -d .github/workflows', 'curl -o .github/workflows/x.yml https://example.com/x', 'wget -O company/checks.json https://example.com/x',
+      'yarn --cwd company/harness add x', `echo "open('.github/x','w')" | python3`,
+      'npx prettier -w company/harness', 'npx prettier --write .github', 'npx prettier --write "**/*"', 'npx eslint --fix company/harness',
+      'echo x >| .github/x', 'echo x > $PWD/.github/x', 'echo x > ${PWD}/.github/x',
+      'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=cat git log', `GIT_CONFIG_PARAMETERS="'core.pager=sh'" git log`, 'git --config-env=core.pager=HOME log'])
+      expect(bash(c), c).not.toBeNull();
+  });
+});
