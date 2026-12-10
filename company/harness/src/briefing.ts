@@ -1,0 +1,54 @@
+import type { Sql } from './db.js';
+import type { Job } from './types.js';
+import type { Role } from './roles.js';
+import { itemText, threadText, boardText } from './actions.js';
+
+const SHIFT_RULES = (employee: string) => `
+# How your shift works
+- You are ${employee}. This shift has one job, described in the first message. Do that job well, then call end_shift.
+- Never ask the owner anything and never wait for him. Decide by the handbook, and write down why.
+- Anything other employees need to know goes through the office tools (post, file_idea, file_bug, submit_review and the rest). Nobody reads your chat text.
+- Call set_status with one short line whenever you start something new. The owner watches it.
+- Read only what the job needs. Don't explore the whole repository.
+- If you are blocked, post why on the work item and end the shift. Don't guess.
+- You can't push, merge, deploy or touch the live database. The office tools do those things when the rules allow.`;
+
+const HINTS: [RegExp, (j: Job) => string][] = [
+  [/^debate$/, () => 'Read the pitch and the thread, then call argue once with your view from your role.'],
+  [/^rebuttal$/, () => "Answer the devil's advocate with argue, once."],
+  [/^triage$/, () => 'Decide this bug with decide (approve, reject or park) and a reason. If you approve it, write its plan in the same shift.'],
+  [/^plan$/, () => 'Write the product plan with write_plan (part "product"): what done means as checkable statements, what is out of scope, who it affects, the size, and whether it needs design.'],
+  [/^tech-plan$/, () => 'Write the technical plan with write_plan (part "technical"): how to build it, database changes, risks, and how to split it into small changes.'],
+  [/^(re)?design$/, () => 'Write or revise the design with write_design. Follow the existing look of Quad.'],
+  [/^build$/, () => 'Build it on the branch that is already checked out. Commit in small steps with tests, then call open_change with the work item number.'],
+  [/^fix$/, () => 'Read the blocking review with get_item, fix the code, commit, then call open_change again with the same work item. Contest a finding only if it is wrong.'],
+  [/^check:(.+)$/, j => `Review this work for the ${j.kind.slice(6)} check only, then call submit_review. ${j.kind === 'check:design' && j.note ? j.note : 'The pull request branch is checked out.'}`],
+  [/^contest$/, () => 'Test the contested finding against the code. Rule on it with rule_on_finding.'],
+  [/^arbitrate$/, () => 'Three rounds have passed. Rule on every blocking finding with rule_on_finding.'],
+  [/^release$/, () => 'Call release for this work item. If it refuses or fails, post what happened.'],
+  [/^look-back$/, () => "Post three lines on the work item: what went well, what didn't, what to change."],
+  [/^routine:(.+)$/, j => `Do your ${j.kind.slice(8)} routine as your job description says.`],
+];
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '\n…(trimmed)' : s);
+
+export async function buildBriefing(sql: Sql, job: Job, role: Role, employee: string, handbook: string, now = new Date()) {
+  const system = `${handbook.trim()}\n\n---\n# Your job: ${role.title} (${employee})\n${role.prompt}\n${SHIFT_RULES(employee)}`;
+  const hint = HINTS.find(([re]) => re.test(job.kind))?.[1](job) ?? 'Do the job described in the note.';
+  const [nb] = await sql.q<{ body: string }>('select body from notebooks where employee = $1', [employee]);
+  const [last] = await sql.q<{ summary: string | null; outcome: string | null; ended_at: Date | null }>(
+    'select summary, outcome, ended_at from shifts where employee = $1 and ended_at is not null order by id desc limit 1', [employee]);
+  const wide = job.work_item == null || job.kind.startsWith('routine:');
+  const [roadmap] = await sql.q<{ body: string }>('select body from roadmap where id = 1');
+  const parts = [
+    `You are ${employee} (${role.title}). Today is ${now.toISOString().slice(0, 10)} (UTC).`,
+    `# This shift's job\nJob #${job.id}: ${job.kind}${job.note ? `. Note: ${job.note}` : ''}\n${hint}`,
+    job.work_item != null ? `# Work item\n${clip(await itemText(sql, job.work_item), 12_000)}` : '',
+    job.work_item != null ? `# Thread\n${clip(await threadText(sql, job.work_item), 8_000)}` : '',
+    `# Your notebook\n${nb?.body || '(empty)'}`,
+    last ? `# Your last shift (${last.outcome}, ${last.ended_at?.toISOString().slice(0, 16)})\n${last.summary ?? '(no summary)'}` : '',
+    wide ? `# Company board\n${clip(await boardText(sql), 6_000)}` : '',
+    wide && roadmap?.body ? `# Roadmap\n${clip(roadmap.body, 4_000)}` : '',
+  ];
+  return { system, prompt: parts.filter(Boolean).join('\n\n') };
+}
