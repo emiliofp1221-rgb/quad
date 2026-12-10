@@ -1,3 +1,5 @@
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { OfficeTool } from '../src/office.js';
 import { pgliteSql, type Sql } from '../src/db.js';
 import type { GitHubPort } from '../src/github.js';
 import type { Role } from '../src/roles.js';
@@ -41,3 +43,18 @@ export const ALL_ROLES = new Map<string, Role>([
   role('claims-checker', { owns_checks: ['claims'] }), role('release-manager'), role('site-watcher', { model: 'sonnet' }),
   role('hr-lead', { billing: 'credits' }), role('hello', { model: 'sonnet' }),
 ].map(r => [r.id, r]));
+
+
+export const msg = {
+  say: (text: string, tokens = 100, error?: string): SDKMessage => ({ type: 'assistant', parent_tool_use_id: null, uuid: 'u', session_id: 's', ...(error ? { error } : {}),
+    message: { content: [{ type: 'text', text }], usage: { input_tokens: tokens, output_tokens: 0, cache_creation_input_tokens: 0 } } }) as never,
+  tool: (name: string, input: unknown): SDKMessage => ({ type: 'assistant', parent_tool_use_id: null, uuid: 'u', session_id: 's',
+    message: { content: [{ type: 'tool_use', id: 't', name, input }], usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0 } } }) as never,
+  result: (subtype = 'success'): SDKMessage => ({ type: 'result', subtype, num_turns: 3, total_cost_usd: 0.01, result: 'Finished.',
+    modelUsage: { sonnet: { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 500, cacheCreationInputTokens: 30 } } }) as never,
+  limit: (status: string, utilization: number, resetsAt: number): SDKMessage => ({ type: 'rate_limit_event', uuid: 'u', session_id: 's',
+    rate_limit_info: { status, rateLimitType: 'five_hour', utilization, resetsAt } }) as never,
+};
+
+/** A fake employee: call office tools by name, yield messages, honour aborts. */
+export const callTool = (tools: OfficeTool[], name: string, args: unknown) => tools.find(t => t.name === name)!.handler(args as never, {});
