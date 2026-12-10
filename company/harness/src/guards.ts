@@ -8,7 +8,7 @@ import { LOCKED_GLOBS } from './checks.js';
 const locked = picomatch([...LOCKED_GLOBS, '.git/**', '.claude/**'], { dot: true });
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SECRET_FILE = /(^|\/)\.env(?!\.example$)(?=$|[.*?[{])|(^|\/)\.claude\/\.credentials|(^|\/)\.git-credentials/;
-const SECRET_CMD = /(^|[\s/'"=:])\.env(?!\.example(?=$|[\s'";|&]))(?=$|[.*?[{\s'";|&])|\.claude\/\.credentials|\.git-credentials/;
+const SECRET_CMD = /(^|[\s/'"=:])\.env(?!\.example(?=$|[\s'";|&]))(?=$|[.*?[{\s'";|&)])|\.claude\/\.credentials|\.git-credentials/;
 const PROC_ENV = /\/proc\/.*env/;
 const PROT_REL = /^(company\/harness|\.github|dashboard|\.git|\.claude)(\/|$)|^company\/checks\.json$/;
 const PROT_MENTION = /(?<![\w/.-])(company\/harness|\.github|\.git|\.claude|dashboard|company\/checks\.json)(?=\/|\b)/;
@@ -29,13 +29,16 @@ function pathStrings(tool: string, input: Record<string, unknown>): string[] {
   return keys.map(k => input[k]).filter((v): v is string => typeof v === 'string');
 }
 
-const unq = (t: string) => t.replace(/^\\+/, '').replace(/^['"]+|['"]+$/g, '');
+const unq = (t: string) => t.replace(/^\\+/, '').replace(/['"]/g, '');
 const toks = (seg: string) => seg.trim().split(/\s+/).map(unq).filter(Boolean);
 const base = (t: string) => t.slice(t.lastIndexOf('/') + 1);
 const flagless = (a: string[]) => a.filter(t => !t.startsWith('-'));
 const INTERP = new Set(['node', 'python', 'python3', 'perl', 'ruby', 'awk', 'gawk', 'deno', 'bun']);
-const ENVRE = /\bprocess\b[^;]*\benv\b|\bos\.(environ|getenv)\b|%ENV\b|\bENVIRON\b|\bENV\b|\bgetenv\b/;
+const ENVRE = /\bprocess\b[^;]*\benv\b|\bos\.(environ|getenv)\b|%ENV\b|\bENVIRON\b|\bENV\b|\bgetenv\b|\bDeno\.env\b/;
 const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'time', 'nice', 'stdbuf', 'timeout', 'xargs', 'ionice', 'setsid']);
+const PM_BUILTIN = new Set(['install', 'i', 'ci', 'add', 'remove', 'run', 'test', 'build', 'why', 'list', 'info', 'init', 'config', 'cache', 'dedupe', 'outdated', 'upgrade', 'up', 'update']);
+const isCode = (a: string) => /^-[ecpE]/.test(a) || /^-[a-zA-Z]*[ecpE]$/.test(a) || /^--(eval|print)(=|$)/.test(a);
+const PS_VALUE_OPTS = new Set(['-C', '-U', '-u', '-p', '-o', '-t', '-G', '-g', '-s', '-N', '-O', '-X', '-A']);
 const GLOB_ALL = /^(\*+\/)*\*+(\.\*+)?$/;
 
 function isProtected(tok: string, cwd: string, cur: string): boolean {
@@ -46,6 +49,33 @@ function isProtected(tok: string, cwd: string, cur: string): boolean {
 }
 
 /** Values following any of `flags` (also `--flag=value` and `-Xvalue` forms). */
+/** `-t DIR`, `-rt DIR`, `--target-directory[=]DIR` values. */
+function targetDirs(args: string[]): string[] {
+  const out: string[] = [];
+  args.forEach((a, i) => {
+    if (a === '--target-directory' || /^-[A-Za-z]*t$/.test(a)) { if (args[i + 1]) out.push(args[i + 1]); }
+    else if (a.startsWith('--target-directory=')) out.push(a.slice(19));
+  });
+  return out;
+}
+
+function splitCmd(cmd: string): { text: string; sep: string }[] {
+  const out: { text: string; sep: string }[] = [];
+  let cur = '', q = '', sep = '';
+  const push = (next: string) => { out.push({ text: cur, sep }); cur = ''; sep = next; };
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (q) { cur += ch; if (ch === q) q = ''; continue; }
+    if (ch === "'" || ch === '"') { q = ch; cur += ch; continue; }
+    const two = cmd.slice(i, i + 2);
+    if (['&&', '||', '|&', '$('].includes(two)) { push(two); i++; continue; }
+    if (';|\n`'.includes(ch)) { push(ch); continue; }
+    cur += ch;
+  }
+  push('');
+  return out;
+}
+
 function flagValues(args: string[], flags: string[]): string[] {
   const out: string[] = [];
   args.forEach((a, i) => {
@@ -85,8 +115,14 @@ function effective(tokens: string[]): { name: string; args: string[] } {
       continue;
     }
     if (['pnpm', 'yarn'].includes(n)) {
+      let k = 0;
+      while (k < rest.length && rest[k].startsWith('-')) k += ['--cwd', '--dir', '-C', '--filter', '-F', '--prefix'].includes(rest[k]) ? 2 : 1;
+      if (k < rest.length && ['exec', 'dlx'].includes(rest[k])) { t = rest.slice(k + 1); continue; }
+      if (k < rest.length && !PM_BUILTIN.has(rest[k])) { t = rest.slice(k); continue; }
+    }
+    if (n === 'npm') {
       const k = rest.findIndex(a => !a.startsWith('-'));
-      if (k >= 0 && ['exec', 'dlx'].includes(rest[k])) { t = rest.slice(k + 1); continue; }
+      if (k >= 0 && ['exec', 'x'].includes(rest[k])) { t = rest.slice(k + 1); while (t.length && t[0].startsWith('-')) t.shift(); continue; }
     }
     return { name: n, args: rest };
   }
@@ -103,9 +139,11 @@ function bashDeny(cmd: string, cwd: string, depth = 0): string | null {
 
   const noFd = cmd.replace(/\d*>&\d*/g, ' ').replace(/>\|/g, '>');
   let cur = cwd;
-  let hasInterp = false;
-  for (const raw0 of noFd.split(/&&|\|\||\|&|[;|\n`]|\$\(/)) {
+  let prevRaw = '';
+  for (const { text: raw0, sep: sepBefore } of splitCmd(noFd.replace(/\$\(pwd\)/g, cwd))) {
     const raw = raw0.replace(/\$\{PWD\}|\$PWD/g, cur);
+    const prev = prevRaw;
+    prevRaw = raw;
     const redirects = [...raw.matchAll(/\d*>>?\s*([^\s;&|<>()]+)/g)].map(m => unq(m[1])).filter(t => !t.startsWith('/dev/'));
     const seg = raw.replace(/\d*>>?\s*[^\s;&|<>()]+/g, ' ').replace(/<\s*[^\s;&|<>()]+/g, ' ');
     const tokens = toks(seg);
@@ -122,8 +160,9 @@ function bashDeny(cmd: string, cwd: string, depth = 0): string | null {
     if (name === 'env') return 'Reading the environment is not allowed.';
     if (name === 'set' && args.length === 0) return 'Reading the environment is not allowed.';
     if (name === 'export' && args.length === 0) return 'Reading the environment is not allowed.';
-    if (name === 'compgen' && args.includes('-e')) return 'Reading the environment is not allowed.';
-    if (name === 'ps' && args.some(a => (!a.startsWith('-') && /^[A-Za-z]*e[A-Za-z]*$/.test(a)) || /^-[A-Za-z]*E/.test(a))) return 'Reading process environments is not allowed.';
+    if ((name === 'declare' || name === 'typeset') && args.length === 0) return 'Reading the environment is not allowed.';
+    if (name === 'compgen' && (args.includes('-e') || args.includes('-v') || /-A\s*(export|variable)/.test(args.join(' ')))) return 'Reading the environment is not allowed.';
+    if (name === 'ps' && args.filter((a, i) => !PS_VALUE_OPTS.has(args[i - 1])).some(a => (!a.startsWith('-') && /^[A-Za-z]*e[A-Za-z]*$/.test(a)) || /^-[A-Za-z]*E/.test(a))) return 'Reading process environments is not allowed.';
     if (name === 'gh' && args[0] === 'pr' && args[1] === 'merge') return 'Only the release tool can merge.';
     if (name === 'vercel') return 'Only the release tool deploys.';
     if ((name === 'curl' || name === 'wget') && /api\.github\.com/.test(seg)) return 'Use the office tools for GitHub.';
@@ -141,21 +180,25 @@ function bashDeny(cmd: string, cwd: string, depth = 0): string | null {
       const g = args[i];
       if (g === 'push') return 'Publish your branch with the open_change tool.';
       if (g === 'config') return 'Changing git configuration is not allowed.';
-      if (g === 'check-ignore') secretText = '';
+      if (g === 'check-ignore') secretText = args.filter(a => a.startsWith('-')).join(' ');
       if (['checkout', 'restore', 'apply', 'rm', 'mv', 'am'].includes(g)) { targets = [...targets, ...flagless(args.slice(i + 1))]; writer = true; }
     }
     if (name === 'cp') {
-      const t = flagValues(args, ['-t', '--target-directory']);
+      const t = targetDirs(args);
       targets.push(...(t.length ? t : rest.slice(-1)));
       writer = true;
-      secretText = rest.slice(0, -1).join(' ');
+      const srcs = [...rest];
+      if (t.length) for (const d of t) { const k = srcs.indexOf(d); if (k >= 0) srcs.splice(k, 1); } else srcs.pop();
+      secretText = srcs.join(' ');
     }
-    if (secretText && SECRET_CMD.test(secretText + (raw.includes('<') ? raw : ''))) return SECRET_MSG;
+    const stdin = [...raw.matchAll(/<\s*([^\s;&|<>()]+)/g)].map(m => m[1]).join(' ');
+    if (SECRET_CMD.test(secretText) || (stdin && SECRET_CMD.test(stdin))) return SECRET_MSG;
 
     if (name === 'tee' || ['rm', 'touch', 'chmod', 'chown', 'mkdir', 'rmdir', 'truncate', 'mv', 'ln', 'patch', 'install'].includes(name)) {
-      targets.push(...rest, ...flagValues(args, ['-t']));
+      targets.push(...rest, ...targetDirs(args));
       writer = true;
     }
+    if (['tar', 'unzip', 'wget'].includes(name) || (name === 'curl' && args.some(a => /^-[a-zA-Z]*[OJ]$|^--remote-name/.test(a)))) targets.push('.');
     if (name === 'rsync') { targets.push(...rest.slice(-1)); writer = true; }
     if (name === 'tar') { targets.push(...flagValues(args, ['-C', '--directory'])); writer = true; }
     if (name === 'unzip') { targets.push(...flagValues(args, ['-d'])); writer = true; }
@@ -165,8 +208,13 @@ function bashDeny(cmd: string, cwd: string, depth = 0): string | null {
     if ((name === 'sed' && args.some(a => /^-[a-zA-Z]*i|^--in-place/.test(a))) || (name === 'perl' && args.some(a => /^-[a-zA-Z]*i/.test(a)))) { targets.push(...rest); writer = true; }
 
     if (INTERP.has(name)) {
-      const code = name === 'awk' || name === 'gawk' || args.some(a => /^-[a-zA-Z]*[ecpE]$|^--(eval|print)$/.test(a));
-      if (code || rest.length === 0 || rest[0] === '-') hasInterp = true;
+      const code = name === 'awk' || name === 'gawk' || args.some(isCode) || (name === 'deno' && args[0] === 'eval');
+      const stdinFed = !code && (args.length === 0 || rest[0] === '-');
+      if (code || stdinFed) {
+        const scope = stdinFed && sepBefore.startsWith('|') ? prev + ' ' + raw : raw;
+        if (ENVRE.test(scope)) return 'Reading the environment is not allowed.';
+        if (PROT_MENTION.test(scope) || (code && isProtected('.', cwd, cur))) return 'That command changes a locked path.';
+      }
     }
     if (['npm', 'pnpm', 'yarn'].includes(name) && args.some(a => ['install', 'i', 'ci', 'add', 'update'].includes(a))) {
       if (isProtected('.', cwd, cur) || PROT_MENTION.test(seg)) return 'That command changes a locked path.';
@@ -175,10 +223,6 @@ function bashDeny(cmd: string, cwd: string, depth = 0): string | null {
       if (rest.some(a => ['.', './', '..', '/'].includes(a) || GLOB_ALL.test(a) || resolve(cur, a) === cwd || isProtected(a, cwd, cur)) || (rest.length === 0 && isProtected('.', cwd, cur))) return 'Formatters may not rewrite locked paths or the whole repository.';
     }
     if (targets.some(t => isProtected(t, cwd, cur))) return 'That command changes a locked path.';
-      }
-  if (hasInterp) {
-    if (ENVRE.test(cmd)) return 'Reading the environment is not allowed.';
-    if (PROT_MENTION.test(cmd) || isProtected('.', cwd, cur)) return 'That command changes a locked path.';
   }
   return null;
 }
@@ -187,7 +231,7 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
   if (WRITE_TOOLS.has(tool) || tool === 'Read' || tool === 'Grep' || tool === 'Glob') {
     for (const p of pathStrings(tool, input)) {
       const abs = resolve(cwd, p);
-      if ((tool === 'Grep' || tool === 'Glob') && /^\/proc(\/|$)/.test(abs)) return SECRET_MSG;
+      if ((tool === 'Grep' || tool === 'Glob') && (/^\/proc(\/|$)/.test(abs) || /environ(?![a-z])/i.test(p))) return SECRET_MSG;
       const flat = p.replace(/\/+/g, '/');
       if (SECRET_FILE.test(abs) || SECRET_FILE.test(flat) || PROC_ENV.test(abs) || PROC_ENV.test(flat)) return SECRET_MSG;
     }

@@ -118,3 +118,25 @@ describe('guards fix round 2', () => {
       expect(bash(c), c).not.toBeNull();
   });
 });
+
+describe('guards fix round 3', () => {
+  const D = (t: string, i: Record<string, unknown>) => denyReason(t, i, cwd);
+  it('blocks regressions from round 2', () => {
+    for (const c of ['git check-ignore --stdin -n -v < .env.production', 'cp -t /tmp .env.production', 'cp --target-directory=/tmp/x .env.production',
+      'cp -rt company/harness/src /tmp/shift.ts', 'cp -at .github/workflows /tmp/x.yml',
+      'yarn vercel deploy --prod', 'pnpm vercel --prod', 'pnpm supabase db push', 'yarn supabase link --project-ref x', 'yarn prettier --write .', 'npm exec prettier -- --write .',
+      'awk "BEGIN{for(k in ENVIRON) print k, ENVIRON[k]}"', 'echo "import os;print(os.environ)" | python3',
+      "python3 -c'import os;print(os.environ)'", 'echo $(cat .env)', '(cat .env)', 'cat .env)', 'echo x > $(pwd)/.github/x', 'declare', 'compgen -A export', 'tar xf /tmp/x.tar', 'cd .github/workflows && curl -O https://e.com/x.yml', 'cd .github/workflows && wget https://e.com/x.yml', 'cd .github/workflows && unzip /tmp/x.zip', 'deno eval "console.log(Deno.env.toObject())"'])
+      expect(bash(c), c).not.toBeNull();
+    expect(D('Grep', { pattern: 'TOKEN', path: '/', glob: 'environ' })).not.toBeNull();
+    expect(D('Grep', { pattern: 'TOKEN', glob: '**/environ' })).not.toBeNull();
+  });
+  it('allows interpreter and ps pipelines', () => {
+    for (const c of ["cat .github/workflows/ci.yml | awk '/run:/'", "grep -rn TODO company/harness | awk -F: '{print $1}' | sort -u",
+      'cat .github/workflows/ci.yml | python3 -c "import sys; print(len(sys.stdin.read()))"', 'python3 -c "print(1)" && cat .github/workflows/ci.yml',
+      "grep ENV Dockerfile | awk '{print $2}'", 'cd company/harness && node --test', `grep -rn "process.env" src | awk -F: '{print $1}' | sort -u`,
+      `git log -S process.env --oneline | awk '{print $1}'`, 'ps -C node -o pid=', 'ps -U postgres', "ps -ef | grep node | awk '{print $2}'",
+      'node scripts/gen.js | head', 'python3 -c "print(1+1)"', 'timeout 60 npx vitest run', 'env NODE_ENV=test npx vitest run', 'yarn install', 'pnpm test'])
+      expect(bash(c), c).toBeNull();
+  });
+});
