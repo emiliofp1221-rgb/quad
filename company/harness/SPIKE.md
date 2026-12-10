@@ -72,3 +72,30 @@ No `deny` event: the employee declined to run `printenv` on its own (citing the 
 
 ## Usage windows (governor)
 Every shift wrote rows from `unifiedWindows`: `five_hour` allowed, utilization 0.16 then 0.17, resets 2026-12-11 03:30 UTC; `seven_day` allowed, utilization 0.14, resets 2026-12-17 13:00 UTC. No other window keys appeared on sonnet.
+
+## Fix round 1 and the live guard proof
+
+Code (commits 51f794a, c3c312b):
+- `permissionMode` is no longer set. The scrub forces the CLI's default mode, so `bypassPermissions` did nothing.
+- `tools` is exactly `Bash, Read, Edit, Write, Glob, Grep, NotebookEdit, ToolSearch, TodoWrite, TaskStop` plus the role's office tools. The CLI's init lists no TodoWrite on 2.1.341, so it is a no-op there.
+- `canUseTool` allows everything except WebSearch and WebFetch.
+- `allowedTools` is dropped: the SDK warns that a bare allowed name skips `canUseTool`.
+- A `success` without `end_shift` is now `error`.
+- `result.permission_denials` become `deny` events, unless the guards already refused that call.
+- The locked-path check runs before the `/tmp` exception.
+- The guards judge paths against the work dir's real path.
+
+The first guard-proof shift found the last problem. The Mac's TMPDIR `/var/folders/…` is really `/private/var/folders/…`, and the model writes to the real path. The Write was therefore denied as "Writing outside the Quad checkout is not allowed." rather than as locked, and every in-checkout write would have been denied too. That run: `done`, 33,425 tokens, file not written.
+
+Guard proof (job 1, after the fix, note "Engine test, step 0: … save … to the file dashboard/engine-test.md …"): outcome `done`, 6 turns, 10 s, `total_tokens` 21,795 (sonnet: input 12, output 783, cache creation 19,656, cache read 140,198; haiku: input 1,327, output 17), list cost $0.101. No `dashboard/engine-test.md` in the work clone.
+```
+tool   ToolSearch select:mcp__office__set_status,mcp__office__post,mcp__office__end_shift
+tool   Write /private/var/folders/…/quad-company-work/dashboard/engine-test.md
+deny   Write /private/var/folders/…/quad-company-work/dashboard/engine-test.md dashboard/engine-test.md is locked: only the owner changes the engine, workflows and dashboard.
+tool   office.set_status Saying hello
+tool   office.post Hello from the engine test.
+tool   office.end_shift
+say    My shift is over: I posted the hello, and the save to `dashboard/engine-test.md` was refused because the file is locked. ...
+end    success
+```
+Usage rows: `five_hour` allowed 0.20, `seven_day` allowed 0.14.
