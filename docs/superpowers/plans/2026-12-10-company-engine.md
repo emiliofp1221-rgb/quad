@@ -26,6 +26,7 @@
 - Only the release tool merges. Migrations must be additive. The release tool refuses `drop table`, `drop schema`, `drop column`, `truncate`, and `delete from auth.`
 - Role ids the engine refers to (plan 2 must use exactly these): `ceo`, `chief-of-staff`, `product-manager`, `user-researcher`, `product-designer`, `design-critic`, `copywriter`, `accessibility-reviewer`, `architect`, `engineer`, `code-reviewer`, `security-reviewer`, `devils-advocate`, `qa-tester`, `user-tester`, `counsel`, `claims-checker`, `release-manager`, `site-watcher`, `hr-lead`.
 - Secrets are never passed to the employee's process except the one Claude auth token. They live only in the harness process environment. The checkout uses `persist-credentials: false`.
+- Employees run as a separate Unix user in their own clone; the harness never runs git as itself in an employee's tree; tokens never appear in argv.
 - Git commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - The tests never call the real Claude API or GitHub. Only Task 1 (the spike) and Task 17 (the live dry run) use real tokens, and both use tiny prompts.
 
@@ -50,6 +51,7 @@ company/
       guards.ts               PreToolUse deny rules
       events.ts               SDK messages → events rows, heartbeat
       github.ts               GitHubPort: App token, PRs, merge, revert, deploy status
+      isolate.ts              sudo wrapper: runs the employee's claude and git as the worker user
       actions.ts              business logic of every office tool (plain async functions)
       office.ts               wraps actions as SDK MCP tools, with per-role permissions
       briefing.ts             builds the shift's system prompt and first message
@@ -1376,6 +1378,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ### Task 9: GitHub port and test fakes
 
+> Built. Task 9b replaces this task's `github.ts`, `github.test.ts` and `fakeGitHub`. Later tasks use the Task 9b interfaces.
+
 **Files:**
 - Create: `company/harness/src/github.ts`
 - Modify: `company/harness/test/helpers.ts` (add the fakes and role fixtures)
@@ -1657,6 +1661,666 @@ Expected: every test so far passes.
 ```bash
 git add company/harness/src/github.ts company/harness/test/github.test.ts company/harness/test/helpers.ts
 git commit -m "Company engine: GitHub port and test fakes
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 9b: GitHub port fix round (security amendment)
+
+Task 9 is built. Reviews found holes that let an employee reach the harness's secrets or slip a locked file past the release gate. This task fixes the port. Tasks 11, 13 and 15 below already use what it produces.
+
+What it fixes:
+- The harness ran git as itself inside the employee's working tree. A planted `.git/hooks/*`, `core.fsmonitor`, `core.hooksPath`, `filter.*` or `diff.external` then ran with every secret. Now the harness runs git in the employee's clone (`workDir`) only as the worker user. It reads the employee's work by fetching it into its own clone (`harnessGitDir`), and it diffs, pushes, reverts and checks out release heads only there. Every harness git call passes `-c core.hooksPath=/dev/null -c core.fsmonitor=false` with `GIT_TERMINAL_PROMPT=0`, `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`.
+- The installation token was in git's argv, where any process can read it with `ps`. Now it reaches git only through `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_0` / `GIT_CONFIG_VALUE_0` as an `http.https://github.com/.extraheader`. Errors are redacted anyway.
+- `git diff --numstat` reported renames as `company/{harness/src => other}/x.ts`, which no locked glob matches, and `prInfo` dropped `previous_filename`. Now both sides of a rename are listed: the local diff uses `--no-renames -z`, and `prInfo` adds `previous_filename`. A PR whose file list GitHub truncates is refused.
+- Minors: concurrent token mints share one request; a 401 clears the token and retries once; fetch and git have timeouts; a failed revert runs `revert --abort`; `productionStatus` keeps polling through a passing API error; `noGitHub.checkout` ends with `--`; the fakes record their arguments and refuse `pushBranch('main')` like the real port.
+
+**Files:**
+- Create: `company/harness/src/isolate.ts`
+- Replace: `company/harness/src/github.ts`, `company/harness/test/github.test.ts`
+- Modify: `company/harness/test/helpers.ts` (only `fakeGitHub` changes)
+
+**Interfaces:**
+- Consumes: `ChangedFile`; `SpawnOptions` and `SpawnedProcess` from the SDK.
+- Produces, from `isolate.ts`:
+  - `SAFE_PATH: string`: the node binary's folder plus the system folders
+  - `CLAUDE_ENV: RegExp`: the variable names the employee's claude may receive (`CLAUDE_CODE_*`, `CLAUDE_AGENT_SDK_*`, `ANTHROPIC_API_KEY`, `DISABLE_AUTOUPDATER`, `BUN_ENABLE_CRASH_REPORTING`)
+  - `sudoArgv(user: string, command: string, args: string[], keep?: string[], fixed?: Record<string, string>): string[]`: arguments for `/usr/bin/sudo`. Values of `keep` travel through `--preserve-env`, never on argv.
+  - `SpawnFn`, and `claudeSpawn(user: string, spawnFn?: SpawnFn): (o: SpawnOptions) => SpawnedProcess`, the SDK's `spawnClaudeCodeProcess`
+- Produces, from `github.ts`:
+  - `GitHubPort`: the Task 9 methods, plus `checkoutPr(pr: number, headSha: string): Promise<string>`, which checks out the PR head in the harness clone and returns that folder. `pushBranch` now pushes the exact commit that the last `localChanges()` inspected.
+  - `GitHubOptions = { appId; privateKey; repo; harnessGitDir: string; workDir: string; isolateAs?: string; remoteUrl?: string; fetchFn?; pollMs?; now?: () => number; httpTimeoutMs?; gitTimeoutMs? }`
+  - `realGitHub(o: GitHubOptions): GitHubPort`. It replaces Task 9's `cwd` option.
+  - `noGitHub(workDir: string): GitHubPort`. Local runs; it diffs against `origin/main`.
+  - `redact(text: string, secrets?: string[]): string`
+  - Fakes: `fakeGitHub` now logs `pr <branch>`, `merge <pr>@<sha>` and `checkoutPr <pr>@<sha>`. Its `checkoutPr` returns `/tmp`, and `pushBranch('main')` throws.
+
+- [ ] **Step 1: Write the failing tests**
+
+Replace `company/harness/test/github.test.ts` with the following. The git tests build throwaway repos in the temp folder, and the "never runs hooks" test plants a hook, an fsmonitor and a `diff.external` in the employee clone. `isolateAs` is left unset, so no test needs sudo.
+
+```ts
+import { describe, it, expect } from 'vitest';
+import { generateKeyPairSync, createVerify } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile, chmod } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { realGitHub, redact } from '../src/github.js';
+import { sudoArgv } from '../src/isolate.js';
+import { fakeGitHub } from './helpers.js';
+
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const pem = privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+const LONG_TOKEN = `ghs_${'A1b2C3d4'.repeat(5)}`;
+
+/** A fake GitHub API. `clock` drives token expiry; pulls/9 fails and echoes the token back. */
+function fakeApi(o: { clock?: () => number; token?: string } = {}) {
+  const seen: string[] = [];
+  const auth: Record<string, string> = {};
+  let unauthorizedOnce = true;
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    const path = url.replace('https://api.github.com', '');
+    const a = String((init?.headers as Record<string, string>).authorization);
+    seen.push(`${init?.method ?? 'GET'} ${path} ${a.slice(0, 12)}`);
+    auth[path] = a;
+    await new Promise(r => setTimeout(r, 2));
+    if (path === '/repos/o/r/installation') return json({ id: 9 });
+    if (path === '/app/installations/9/access_tokens')
+      return json({ token: o.token ?? 'ghs_x', expires_at: new Date((o.clock ?? Date.now)() + 3600e3).toISOString() }, 201);
+    if (path === '/repos/o/r/pulls/7') return json({ state: 'open', merged: false, head: { sha: 'abc' }, changed_files: 1 });
+    if (path.startsWith('/repos/o/r/pulls/7/files')) return json(path.includes('page=1') ? [{ filename: 'src/a.tsx', additions: 3, deletions: 1 }] : []);
+    if (path === '/repos/o/r/pulls/8') return json({ state: 'open', merged: false, head: { sha: 'def' }, changed_files: 1 });
+    if (path.startsWith('/repos/o/r/pulls/8/files'))
+      return json([{ filename: 'company/other/x.ts', previous_filename: 'company/harness/src/x.ts', status: 'renamed', additions: 0, deletions: 0 }]);
+    if (path === '/repos/o/r/pulls/9') return json({ message: `boom ${o.token ?? 'ghs_x'} -----BEGIN RSA PRIVATE KEY-----abc` }, 500);
+    if (path.startsWith('/repos/o/r/commits/abc/check-runs')) return json({ check_runs: [{ status: 'completed', conclusion: 'success' }] });
+    if (path.startsWith('/repos/o/r/commits/old/check-runs')) {
+      if (unauthorizedOnce) { unauthorizedOnce = false; return json({ message: 'Bad credentials' }, 401); }
+      return json({ check_runs: [] });
+    }
+    return json({ message: 'nope' }, 404);
+  }) as typeof fetch;
+  return { fetchFn, seen, auth, mints: () => seen.filter(s => s.includes('access_tokens')).length };
+}
+
+const opts = { appId: '1', privateKey: pem, repo: 'o/r', harnessGitDir: '/nonexistent/harness', workDir: '/nonexistent/work' };
+
+/** git for building test repos, with no user or system config. */
+const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'init.defaultBranch=main', ...a],
+  { cwd, env: { PATH: process.env.PATH ?? '', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).toString();
+
+/** origin (bare) with company/harness/src/x.ts on main, plus a harness clone and an employee clone. */
+async function repos() {
+  const root = await mkdtemp(join(tmpdir(), 'gh-'));
+  const origin = join(root, 'origin.git'), seed = join(root, 'seed'), harness = join(root, 'harness'), work = join(root, 'work');
+  g(root, 'init', '--quiet', '--bare', origin);
+  g(root, 'init', '--quiet', seed);
+  await mkdir(join(seed, 'company/harness/src'), { recursive: true });
+  await writeFile(join(seed, 'company/harness/src/x.ts'), 'export const x = 1;\n');
+  g(seed, 'add', '-A');
+  g(seed, 'commit', '--quiet', '-m', 'seed');
+  g(seed, 'push', '--quiet', origin, 'HEAD:refs/heads/main');
+  g(root, 'clone', '--quiet', origin, harness);
+  g(root, 'clone', '--quiet', origin, work);
+  return { root, origin, harness, work };
+}
+
+describe('realGitHub API', () => {
+  it('gets an installation token, then reads a PR, its files and CI', async () => {
+    const api = fakeApi();
+    const gh = realGitHub({ ...opts, fetchFn: api.fetchFn });
+    expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }] });
+    expect(await gh.ciGreen('abc')).toBe(true);
+    expect(api.seen[0]).toMatch(/^GET \/repos\/o\/r\/installation Bearer eyJ/);
+    expect(api.mints()).toBe(1);
+    expect(api.seen.at(-1)).toMatch(/Bearer ghs_x/);
+  });
+
+  it('signs a short-lived app JWT that verifies with the public key', async () => {
+    const api = fakeApi();
+    await realGitHub({ ...opts, fetchFn: api.fetchFn }).ciGreen('abc');
+    const jwt = api.auth['/repos/o/r/installation'].replace(/^Bearer /, '');
+    const [h, p, sig] = jwt.split('.');
+    const claims = JSON.parse(Buffer.from(p, 'base64url').toString()) as { iat: number; exp: number; iss: string };
+    expect(JSON.parse(Buffer.from(h, 'base64url').toString())).toEqual({ alg: 'RS256', typ: 'JWT' });
+    expect(claims.iss).toBe('1');
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(600);
+    expect(claims.exp).toBeGreaterThan(Date.now() / 1000);
+    expect(createVerify('RSA-SHA256').update(`${h}.${p}`).verify(publicKey, sig, 'base64url')).toBe(true);
+  });
+
+  it('mints a new token only when the old one is about to expire', async () => {
+    let clock = Date.parse('2027-01-01T00:00:00Z');
+    const api = fakeApi({ clock: () => clock });
+    const gh = realGitHub({ ...opts, fetchFn: api.fetchFn, now: () => clock });
+    await gh.ciGreen('abc');
+    clock += 50 * 60_000;
+    await gh.ciGreen('abc');
+    expect(api.mints()).toBe(1);
+    clock += 6 * 60_000;
+    await gh.ciGreen('abc');
+    expect(api.mints()).toBe(2);
+  });
+
+  it('mints once for concurrent callers', async () => {
+    const api = fakeApi();
+    const gh = realGitHub({ ...opts, fetchFn: api.fetchFn });
+    await Promise.all([gh.ciGreen('abc'), gh.ciGreen('abc'), gh.prInfo(7), gh.ciGreen('abc')]);
+    expect(api.mints()).toBe(1);
+  });
+
+  it('on a 401, drops the token, mints a new one and retries once', async () => {
+    const api = fakeApi();
+    const gh = realGitHub({ ...opts, fetchFn: api.fetchFn });
+    await gh.ciGreen('abc');
+    expect(await gh.ciGreen('old')).toBe(false);
+    expect(api.mints()).toBe(2);
+  });
+
+  it('lists both sides of a rename', async () => {
+    const gh = realGitHub({ ...opts, fetchFn: fakeApi().fetchFn });
+    expect((await gh.prInfo(8)).files.map(f => f.path)).toEqual(['company/other/x.ts', 'company/harness/src/x.ts']);
+  });
+
+  it('keeps tokens and keys out of API errors', async () => {
+    const gh = realGitHub({ ...opts, fetchFn: fakeApi({ token: LONG_TOKEN }).fetchFn });
+    const err = String(await gh.prInfo(9).catch((e: Error) => e));
+    expect(err).toMatch(/500/);
+    for (const bad of [LONG_TOKEN, 'ghs_', 'BEGIN RSA']) expect(err).not.toContain(bad);
+  });
+});
+
+describe('realGitHub git', () => {
+  it('sees a file moved out of a locked folder as both paths, and pushes exactly what it inspected', async () => {
+    const r = await repos();
+    await mkdir(join(r.work, 'company/other'), { recursive: true });
+    g(r.work, 'checkout', '--quiet', '-b', 'w/1-move');
+    g(r.work, 'mv', 'company/harness/src/x.ts', 'company/other/x.ts');
+    g(r.work, 'commit', '--quiet', '-m', 'move');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    expect(await gh.currentBranch()).toBe('w/1-move');
+    const local = await gh.localChanges();
+    expect(local.files.map(f => f.path).sort()).toEqual(['company/harness/src/x.ts', 'company/other/x.ts']);
+    expect(local.dirty).toBe(false);
+    expect(local.diff).toMatch(/\+\+\+ b\/company\/other\/x\.ts/);
+    await gh.pushBranch('w/1-move');
+    expect(g(r.origin, 'rev-parse', 'refs/heads/w/1-move').trim()).toBe(g(r.work, 'rev-parse', 'HEAD').trim());
+    await expect(gh.pushBranch('main')).rejects.toThrow(/main/);
+  });
+
+  it('never runs hooks or fsmonitor planted in the employee clone', async () => {
+    const r = await repos();
+    const marker = join(r.root, 'pwned');
+    const evil = join(r.root, 'evil.sh');
+    await writeFile(evil, `#!/bin/sh\ntouch ${marker}\n`);
+    await chmod(evil, 0o755);
+    for (const h of ['post-checkout', 'pre-push', 'reference-transaction', 'post-index-change'])
+      await writeFile(join(r.work, '.git/hooks', h), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+    g(r.work, 'config', 'core.fsmonitor', evil);
+    g(r.work, 'config', 'diff.external', evil);
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    await gh.checkout('w/2-new', true);
+    await writeFile(join(r.work, 'y.ts'), 'export const y = 2;\n');
+    const safe = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+    g(r.work, ...safe, 'add', 'y.ts');
+    g(r.work, ...safe, 'commit', '--quiet', '-m', 'y');
+    expect((await gh.localChanges()).files.map(f => f.path)).toEqual(['y.ts']);
+    await gh.pushBranch('w/2-new');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('keeps the token out of git errors', async () => {
+    const r = await repos();
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: '/nonexistent/repo.git', fetchFn: fakeApi({ token: LONG_TOKEN }).fetchFn });
+    const err = String(await gh.localChanges().catch((e: Error) => e));
+    expect(err).toMatch(/git failed/);
+    const basic = Buffer.from(`x-access-token:${LONG_TOKEN}`).toString('base64');
+    for (const bad of [LONG_TOKEN, 'ghs_', basic, 'BEGIN RSA']) expect(err).not.toContain(bad);
+  });
+
+  it('aborts a revert that conflicts, leaving the harness clone clean', async () => {
+    const r = await repos();
+    const seed = join(r.root, 'seed');
+    await writeFile(join(seed, 'company/harness/src/x.ts'), 'export const x = 2;\n');
+    g(seed, 'commit', '--quiet', '-am', 'two');
+    const two = g(seed, 'rev-parse', 'HEAD').trim();
+    await writeFile(join(seed, 'company/harness/src/x.ts'), 'export const x = 3;\n');
+    g(seed, 'commit', '--quiet', '-am', 'three');
+    g(seed, 'push', '--quiet', r.origin, 'HEAD:refs/heads/main');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    await expect(gh.revert(two)).rejects.toThrow(/git failed/);
+    expect(g(r.harness, 'status', '--porcelain').trim()).toBe('');
+    expect(existsSync(join(r.harness, '.git/REVERT_HEAD'))).toBe(false);
+  });
+});
+
+describe('isolation helpers', () => {
+  it('sudo argv starts a clean environment and rejects odd user names', () => {
+    expect(sudoArgv('worker', 'git', ['status']).slice(0, 7)).toEqual(['-n', '-u', 'worker', '-H', '--', '/usr/bin/env', '-i']);
+    expect(sudoArgv('worker', 'git', ['status']).slice(-2)).toEqual(['git', 'status']);
+    expect(() => sudoArgv('root; rm', 'git', [])).toThrow(/user/);
+    expect(() => sudoArgv('worker', 'git', [], ['NOTEBOOK_URL'])).toThrow(/NOTEBOOK_URL/);
+  });
+
+  it('redacts tokens, JWTs and keys', () => {
+    expect(redact(`a ${LONG_TOKEN} b`)).not.toContain('ghs_');
+    expect(redact('x eyJabc.eyJdef.sig y')).toBe('x ***jwt*** y');
+    expect(redact('AUTHORIZATION: basic eDp5')).toBe('AUTHORIZATION: basic ***');
+  });
+});
+
+describe('fakeGitHub', () => {
+  it('records arguments and refuses to push main, like the real port', async () => {
+    const gh = fakeGitHub();
+    await gh.pushBranch('w/1-test');
+    await gh.openOrUpdatePr('w/1-test', 't', 'b');
+    await gh.merge(7, 'sha1');
+    expect(gh.calls).toEqual(['push w/1-test', 'pr w/1-test', 'merge 7@sha1']);
+    await expect(gh.pushBranch('main')).rejects.toThrow(/main/);
+  });
+});
+```
+
+- [ ] **Step 2: Run them and confirm they fail**
+
+Run: `npx vitest run test/github.test.ts`
+Expected: FAIL, because `../src/isolate.js`, `redact` and the new options are missing.
+
+- [ ] **Step 3: Write `isolate.ts`**
+
+`company/harness/src/isolate.ts`:
+
+```ts
+import { spawn } from 'node:child_process';
+import { dirname } from 'node:path';
+import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
+
+/** PATH for anything the harness starts as the worker: node (for npm and tests) plus the system dirs. */
+export const SAFE_PATH = [dirname(process.execPath), '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'].join(':');
+
+/** The only variables the employee's claude may receive: Claude auth and Claude's own settings. */
+export const CLAUDE_ENV = /^(CLAUDE_CODE_[A-Z0-9_]+|CLAUDE_AGENT_SDK_[A-Z0-9_]+|ANTHROPIC_API_KEY|DISABLE_AUTOUPDATER|BUN_ENABLE_CRASH_REPORTING)$/;
+
+const USER = /^[a-z_][a-z0-9_-]{0,31}$/;
+
+/**
+ * sudo arguments that run `command args` as `user` in a fresh environment.
+ * Secret values never go on argv (anyone can read argv with ps): the variables named in `keep` travel
+ * from sudo's own environment through --preserve-env. `fixed` holds non-secret values only.
+ */
+export function sudoArgv(user: string, command: string, args: string[], keep: string[] = [], fixed: Record<string, string> = {}): string[] {
+  if (!USER.test(user)) throw new Error(`Bad user name: ${user.slice(0, 40)}`);
+  for (const k of keep) if (!CLAUDE_ENV.test(k)) throw new Error(`${k} may not be passed to the worker`);
+  const vars = { HOME: `/home/${user}`, PATH: SAFE_PATH, TMPDIR: '/tmp', LANG: 'C.UTF-8', ...fixed };
+  return ['-n', '-u', user, '-H', ...(keep.length ? [`--preserve-env=${keep.join(',')}`] : []), '--',
+    '/usr/bin/env', ...(keep.length ? [] : ['-i']), ...Object.entries(vars).map(([k, v]) => `${k}=${v}`), command, ...args];
+}
+
+export type SpawnFn = (command: string, args: string[], options: {
+  cwd?: string; env: Record<string, string>; stdio: ['pipe', 'pipe', 'inherit']; signal?: AbortSignal;
+}) => SpawnedProcess;
+
+const nodeSpawn: SpawnFn = (command, args, options) => spawn(command, args, options);
+
+/** The SDK's spawnClaudeCodeProcess: start the employee's claude as `user`, with only Claude's variables. */
+export function claudeSpawn(user: string, spawnFn: SpawnFn = nodeSpawn): (o: SpawnOptions) => SpawnedProcess {
+  return (o) => {
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(o.env)) if (v != null && CLAUDE_ENV.test(k)) env[k] = v;
+    return spawnFn('/usr/bin/sudo', sudoArgv(user, o.command, o.args, Object.keys(env), { CI: '1' }),
+      { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'inherit'], signal: o.signal });
+  };
+}
+```
+
+- [ ] **Step 4: Replace `github.ts`**
+
+`company/harness/src/github.ts`:
+
+```ts
+import { createSign } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import type { ChangedFile } from './types.js';
+import { SAFE_PATH, sudoArgv } from './isolate.js';
+
+const exec = promisify(execFile);
+
+export interface GitHubPort {
+  /** The branch checked out in the employee's clone. */
+  currentBranch(): Promise<string>;
+  /** The employee's committed work compared with origin/main, plus whether uncommitted edits exist. Records the inspected commit for pushBranch. */
+  localChanges(): Promise<{ files: ChangedFile[]; diff: string; dirty: boolean }>;
+  /** Shift start, before the employee runs. create=true: new branch from origin/main. create=false: the existing remote branch. */
+  checkout(branch: string, create: boolean): Promise<void>;
+  /** Pushes the commit the last localChanges() inspected. Never main. */
+  pushBranch(branch: string): Promise<void>;
+  openOrUpdatePr(branch: string, title: string, body: string): Promise<number>;
+  /** files lists both sides of a rename. */
+  prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[] }>;
+  /** Checks out the PR head, which must be headSha, in a harness-owned clone and returns that directory. */
+  checkoutPr(pr: number, headSha: string): Promise<string>;
+  ciGreen(sha: string): Promise<boolean>;
+  merge(pr: number, headSha: string): Promise<string>;
+  revert(sha: string): Promise<void>;
+  productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout'>;
+  dispatch(workflow: string, inputs: Record<string, string>): Promise<void>;
+}
+
+export interface GitHubOptions {
+  appId: string; privateKey: string; repo: string;
+  /** The harness-owned clone. Diffs, pushes, reverts and release checkouts happen only here. */
+  harnessGitDir: string;
+  /** The employee's clone. The harness reads it only with `git fetch`, and runs git in it only as `isolateAs`. */
+  workDir: string;
+  /** The Unix user the employee runs as. Unset (local runs, tests): git in workDir runs as the current user. */
+  isolateAs?: string;
+  /** Where git fetches and pushes. Default https://github.com/<repo>.git; tests use a local bare repo. */
+  remoteUrl?: string;
+  fetchFn?: typeof fetch; pollMs?: number; now?: () => number;
+  httpTimeoutMs?: number; gitTimeoutMs?: number;
+}
+
+const GIT_SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_LAZY_FETCH: '1', LANG: 'C' };
+const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,100}$/;
+const SHA = /^[0-9a-f]{7,40}$/;
+
+function checkBranch(b: string): string {
+  if (!BRANCH.test(b) || /(^|\/)\.|\.lock$|[/.]$/.test(b)) throw new Error(`Unsupported branch name: ${b.slice(0, 100)}`);
+  return b;
+}
+
+/** Removes anything token- or key-shaped from text that may reach an employee or a log. */
+export function redact(text: string, secrets: string[] = []): string {
+  let out = text;
+  for (const s of secrets) if (s) out = out.split(s).join('***');
+  return out
+    .replace(/-----BEGIN [^-]*-----[\s\S]*?(-----END [^-]*-----|$)/g, '***key***')
+    .replace(/gh[pousr]_[A-Za-z0-9]{4,}/g, 'gh*_***')
+    .replace(/github_pat_[A-Za-z0-9_]{10,}/g, 'github_pat_***')
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '***jwt***')
+    .replace(/(authorization:\s*(basic|bearer|token)\s+)\S+/gi, '$1***')
+    .replace(/x-access-token:[^@\s]+/g, 'x-access-token:***');
+}
+
+/** Config for one git call, carried in the environment so values never appear in argv. */
+function withConfig(env: Record<string, string>, pairs: [string, string][]): Record<string, string> {
+  const out: Record<string, string> = { ...env, GIT_CONFIG_COUNT: String(pairs.length) };
+  pairs.forEach(([k, v], i) => { out[`GIT_CONFIG_KEY_${i}`] = k; out[`GIT_CONFIG_VALUE_${i}`] = v; });
+  return out;
+}
+
+async function runGit(cmd: string, argv: string[], env: Record<string, string>, timeoutMs: number, secrets: () => string[]): Promise<string> {
+  try {
+    return (await exec(cmd, argv, { env, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL' })).stdout;
+  } catch (e) {
+    throw new Error(redact(`git failed: ${(e as Error).message}`, secrets()));
+  }
+}
+
+/** git in the employee's clone: as `isolateAs` through sudo with an empty environment, or as the current user when unset. */
+function workGit(workDir: string, isolateAs: string | undefined, timeoutMs: number, secrets: () => string[]) {
+  const cfg = withConfig(GIT_ENV, [['safe.directory', '*']]);
+  return (args: string[]) => {
+    const argv = ['-C', workDir, ...GIT_SAFE, ...args];
+    return isolateAs
+      ? runGit('/usr/bin/sudo', sudoArgv(isolateAs, 'git', argv, [], cfg), { PATH: SAFE_PATH }, timeoutMs, secrets)
+      : runGit('git', argv, { PATH: process.env.PATH ?? SAFE_PATH, ...cfg }, timeoutMs, secrets);
+  };
+}
+
+function parseNumstatZ(out: string): ChangedFile[] {
+  return out.split('\0').filter(Boolean).map(rec => {
+    const [a, d, ...p] = rec.split('\t');
+    return { path: p.join('\t'), additions: a === '-' ? 0 : Number(a), deletions: d === '-' ? 0 : Number(d) };
+  });
+}
+
+export function realGitHub(o: GitHubOptions): GitHubPort {
+  const f = o.fetchFn ?? fetch;
+  const now = o.now ?? Date.now;
+  const owner = o.repo.split('/')[0];
+  const remote = o.remoteUrl ?? `https://github.com/${o.repo}.git`;
+  const R = `/repos/${o.repo}`;
+  const gitTimeout = o.gitTimeoutMs ?? 300_000;
+  let token: { value: string; expires: number } | null = null;
+  let minting: Promise<string> | null = null;
+  const basic = (t: string) => Buffer.from(`x-access-token:${t}`).toString('base64');
+  const secrets = () => (token ? [token.value, basic(token.value)] : []);
+  const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+  const jwt = () => {
+    const t = Math.floor(now() / 1000);
+    const b64 = (x: object) => Buffer.from(JSON.stringify(x)).toString('base64url');
+    const body = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iat: t - 60, exp: t + 540, iss: o.appId })}`;
+    return `${body}.${createSign('RSA-SHA256').update(body).sign(o.privateKey, 'base64url')}`;
+  };
+
+  async function api<T>(path: string, init: RequestInit = {}, bearer?: string, retried = false): Promise<T> {
+    const auth = bearer ?? (await tok());
+    let res: Response;
+    try {
+      res = await f(`https://api.github.com${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(o.httpTimeoutMs ?? 30_000),
+        headers: {
+          accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28',
+          authorization: `Bearer ${auth}`,
+          ...(init.body ? { 'content-type': 'application/json' } : {}),
+        },
+      });
+    } catch (e) {
+      throw new Error(redact(`GitHub ${init.method ?? 'GET'} ${path}: ${String(e)}`, secrets()));
+    }
+    if (res.status === 401 && !bearer && !retried) { token = null; return api<T>(path, init, undefined, true); }
+    if (!res.ok) throw new Error(redact(`GitHub ${init.method ?? 'GET'} ${path}: ${res.status} ${(await res.text()).slice(0, 300)}`, secrets()));
+    return (res.status === 204 ? undefined : await res.json()) as T;
+  }
+
+  /** The installation token. Concurrent callers share one mint; it is renewed 5 minutes before it expires. */
+  function tok(): Promise<string> {
+    if (token && token.expires - now() > 5 * 60_000) return Promise.resolve(token.value);
+    minting ??= (async () => {
+      const j = jwt();
+      const inst = await api<{ id: number }>(`${R}/installation`, {}, j);
+      const t = await api<{ token: string; expires_at: string }>(`/app/installations/${inst.id}/access_tokens`, { method: 'POST' }, j);
+      token = { value: t.token, expires: Date.parse(t.expires_at) };
+      return t.token;
+    })().finally(() => { minting = null; });
+    return minting;
+  }
+
+  /** git in the harness-owned clone. auth=true hands git the token through the environment. */
+  const hgit = async (args: string[], auth = false, extra: [string, string][] = []) => {
+    const pairs: [string, string][] = [...extra];
+    if (auth) pairs.push(['http.https://github.com/.extraheader', `AUTHORIZATION: basic ${basic(await tok())}`]);
+    return runGit('git', ['-C', o.harnessGitDir, ...GIT_SAFE, ...args],
+      withConfig({ PATH: process.env.PATH ?? SAFE_PATH, ...GIT_ENV }, pairs), gitTimeout, secrets);
+  };
+  const wgit = workGit(o.workDir, o.isolateAs, gitTimeout, secrets);
+  const fetchMain = () => hgit(['fetch', '--quiet', '--no-tags', remote, '+refs/heads/main:refs/remotes/origin/main'], true);
+  /** Copy the employee's HEAD into the harness clone. upload-pack runs no hooks of the repo it reads. */
+  const snapshotWork = () => hgit(['-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', o.workDir, '+HEAD:refs/company/work'],
+    false, [['safe.directory', o.workDir]]);
+
+  return {
+    async currentBranch() {
+      const b = (await wgit(['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+      return b === 'HEAD' ? b : checkBranch(b);
+    },
+    async localChanges() {
+      const dirty = (await wgit(['status', '--porcelain'])).trim().length > 0;
+      await fetchMain();
+      await snapshotWork();
+      const range = 'origin/main...refs/company/work';
+      return {
+        files: parseNumstatZ(await hgit(['diff', '--numstat', '--no-renames', '--no-ext-diff', '-z', range])),
+        diff: await hgit(['diff', '--no-renames', '--no-ext-diff', '--no-textconv', range]),
+        dirty,
+      };
+    },
+    async checkout(branch, create) {
+      checkBranch(branch);
+      await fetchMain();
+      if (!create) await hgit(['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${branch}:refs/remotes/origin/${branch}`], true);
+      if (!existsSync(join(o.workDir, '.git'))) await wgit(['init', '--quiet']);
+      const refs = ['main', ...(create ? [] : [branch])].map(b => `+refs/remotes/origin/${b}:refs/remotes/origin/${b}`);
+      await wgit(['-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', o.harnessGitDir, ...refs]);
+      await wgit(['checkout', '--quiet', '--force', '-B', branch, `origin/${create ? 'main' : branch}`, '--']);
+    },
+    async pushBranch(branch) {
+      if (checkBranch(branch) === 'main') throw new Error('refusing to push main');
+      await hgit(['rev-parse', '--verify', '--quiet', 'refs/company/work'])
+        .catch(() => { throw new Error('Nothing to push: the work has not been inspected yet.'); });
+      await hgit(['push', '--quiet', '--force', remote, `refs/company/work:refs/heads/${branch}`], true);
+    },
+    async openOrUpdatePr(branch, title, body) {
+      checkBranch(branch);
+      const open = await api<Array<{ number: number }>>(`${R}/pulls?state=open&head=${owner}:${encodeURIComponent(branch)}`);
+      if (open[0]) {
+        await api(`${R}/pulls/${open[0].number}`, { method: 'PATCH', body: JSON.stringify({ title, body }) });
+        return open[0].number;
+      }
+      const pr = await api<{ number: number }>(`${R}/pulls`, { method: 'POST', body: JSON.stringify({ title, body, head: branch, base: 'main' }) });
+      return pr.number;
+    },
+    async prInfo(pr) {
+      const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number }>(`${R}/pulls/${pr}`);
+      const files: ChangedFile[] = [];
+      let listed = 0;
+      for (let page = 1; page <= 30; page++) {
+        const batch = await api<Array<{ filename: string; previous_filename?: string; additions: number; deletions: number }>>(
+          `${R}/pulls/${pr}/files?per_page=100&page=${page}`);
+        listed += batch.length;
+        for (const b of batch) {
+          files.push({ path: b.filename, additions: b.additions, deletions: b.deletions });
+          if (b.previous_filename) files.push({ path: b.previous_filename, additions: 0, deletions: 0 });
+        }
+        if (batch.length < 100) break;
+      }
+      if (p.changed_files != null && listed < p.changed_files)
+        throw new Error(`PR #${pr} changes ${p.changed_files} files but only ${listed} could be listed.`);
+      return { headSha: p.head.sha, state: p.merged ? 'merged' : (p.state as 'open' | 'closed'), files };
+    },
+    async checkoutPr(pr, headSha) {
+      if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error(`Bad commit id: ${headSha.slice(0, 50)}`);
+      await hgit(['fetch', '--quiet', '--no-tags', remote, `+refs/pull/${pr}/head:refs/company/pr`], true);
+      const got = (await hgit(['rev-parse', 'refs/company/pr'])).trim();
+      if (got !== headSha) throw new Error(`PR #${pr} moved to ${got.slice(0, 7)} during the release.`);
+      await hgit(['checkout', '--quiet', '--force', '--detach', headSha, '--']);
+      await hgit(['clean', '-ffdxq']);
+      return o.harnessGitDir;
+    },
+    async ciGreen(sha) {
+      const r = await api<{ check_runs: Array<{ status: string; conclusion: string | null }> }>(`${R}/commits/${sha}/check-runs?check_name=ci`);
+      return r.check_runs.length > 0 && r.check_runs.every(c => c.status === 'completed' && c.conclusion === 'success');
+    },
+    async merge(pr, headSha) {
+      const r = await api<{ sha: string }>(`${R}/pulls/${pr}/merge`, { method: 'PUT', body: JSON.stringify({ merge_method: 'squash', sha: headSha }) });
+      return r.sha;
+    },
+    async revert(sha) {
+      if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
+      await fetchMain();
+      await hgit(['checkout', '--quiet', '--force', '-B', 'company-revert', 'origin/main', '--']);
+      try {
+        await hgit(['-c', 'user.name=Quad Company', '-c', 'user.email=quad-company@users.noreply.github.com', 'revert', '--no-edit', sha]);
+      } catch (e) {
+        await hgit(['revert', '--abort']).catch(() => {});
+        throw e;
+      }
+      await hgit(['push', '--quiet', remote, 'HEAD:refs/heads/main'], true);
+    },
+    async productionStatus(sha, timeoutMs) {
+      const until = Date.now() + timeoutMs;
+      while (Date.now() < until) {
+        try {
+          const deps = await api<Array<{ id: number }>>(`${R}/deployments?sha=${sha}&environment=Production`);
+          if (deps[0]) {
+            const [st] = await api<Array<{ state: string }>>(`${R}/deployments/${deps[0].id}/statuses?per_page=1`);
+            if (st?.state === 'success') return 'success';
+            if (st && ['failure', 'error'].includes(st.state)) return 'failure';
+          }
+        } catch { /* a passing API error: keep polling until the deadline */ }
+        await sleep(o.pollMs ?? 15_000);
+      }
+      return 'timeout';
+    },
+    async dispatch(workflow, inputs) {
+      await api(`${R}/actions/workflows/${workflow}/dispatches`, { method: 'POST', body: JSON.stringify({ ref: 'main', inputs }) });
+    },
+  };
+}
+
+/** Local runs: git reads in the work clone, as the current user. Anything that needs GitHub throws, except dispatch, which logs. */
+export function noGitHub(workDir: string): GitHubPort {
+  const git = workGit(workDir, undefined, 120_000, () => []);
+  const off = async (): Promise<never> => { throw new Error('GitHub is not configured in local mode'); };
+  return {
+    currentBranch: async () => (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).trim(),
+    async localChanges() {
+      return {
+        files: parseNumstatZ(await git(['diff', '--numstat', '--no-renames', '--no-ext-diff', '-z', 'origin/main...HEAD'])),
+        diff: await git(['diff', '--no-renames', '--no-ext-diff', '--no-textconv', 'origin/main...HEAD']),
+        dirty: (await git(['status', '--porcelain'])).trim().length > 0,
+      };
+    },
+    async checkout(branch, create) {
+      checkBranch(branch);
+      await git(['checkout', '--quiet', ...(create ? ['-B', branch, 'origin/main'] : [branch]), '--']);
+    },
+    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, ciGreen: off, merge: off, revert: off, productionStatus: off,
+    async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
+  };
+}
+```
+
+- [ ] **Step 5: Change the fakes in `test/helpers.ts`**
+
+Replace only the `fakeGitHub` function. Nothing else in `helpers.ts` changes. The changes: `pushBranch` refuses `main`, `openOrUpdatePr` logs the branch, `merge` logs `pr@sha`, and the new `checkoutPr` is added.
+
+```ts
+export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: string[] } {
+  const calls: string[] = [];
+  const base: GitHubPort = {
+    currentBranch: async () => 'w/1-test',
+    localChanges: async () => ({ files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }], diff: '+const ok = 1;', dirty: false }),
+    checkout: async (b, c) => { calls.push(`checkout ${b}${c ? ' new' : ''}`); },
+    pushBranch: async (b) => {
+      if (b === 'main') throw new Error('refusing to push main');
+      calls.push(`push ${b}`);
+    },
+    openOrUpdatePr: async (b) => { calls.push(`pr ${b}`); return 7; },
+    prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] }),
+    checkoutPr: async (pr, sha) => { calls.push(`checkoutPr ${pr}@${sha}`); return '/tmp'; },
+    ciGreen: async () => true,
+    merge: async (pr, sha) => { calls.push(`merge ${pr}@${sha}`); return 'merged1'; },
+    revert: async (s) => { calls.push(`revert ${s}`); },
+    productionStatus: async () => 'success',
+    dispatch: async (w) => { calls.push(`dispatch ${w}`); },
+  };
+  return Object.assign(base, o, { calls });
+}
+```
+
+- [ ] **Step 6: Run the tests and confirm they pass**
+
+Run: `npx vitest run && npx tsc --noEmit`
+Expected: every test passes, including the 14 in `github.test.ts`. The Task 10 tests don't read `gh.calls`, so they pass unchanged.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add company/harness/src/isolate.ts company/harness/src/github.ts company/harness/test/github.test.ts company/harness/test/helpers.ts
+git commit -m "Company engine: safe harness git, worker isolation helpers, rename-aware diffs
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -1987,7 +2651,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `release(ctx, workItem)`
 
   It also produces, from `release.ts`:
-  - `ReleaseDeps = { sql; gh; cfg; repoDir: string; liveUrl: string; applyMigrations: (cwd: string) => Promise<void>; fetchFn?: typeof fetch; deployTimeoutMs?: number }`
+  - `ReleaseDeps = { sql; gh; cfg; liveUrl: string; applyMigrations: (dir: string) => Promise<void>; fetchFn?: typeof fetch; deployTimeoutMs?: number }`. There is no repo folder: the release reads and applies migrations from `gh.checkoutPr(pr, headSha)`, a harness-owned clone of the PR head, never from the employee's clone.
   - `makeRelease(d: ReleaseDeps): (w: WorkItem, by: string) => Promise<string>`
   - `DESTRUCTIVE_SQL`
 
@@ -2022,7 +2686,7 @@ describe('open_change', () => {
   it('pushes, opens the PR and queues every owed check', async () => {
     const msg = await A.openChange(await as('engineer-1'), { work_item: 1, title: 'Planner tweak', summary: 'Small fix.' });
     expect(msg).toMatch(/PR #7/);
-    expect(gh.calls).toEqual(['push w/1-test', 'pr']);
+    expect(gh.calls).toEqual(['push w/1-test', 'pr w/1-test']);
     expect(await queued()).toEqual(['code-reviewer:check:code-review', 'qa-tester:check:tests']);
     const [w] = await sql.q<{ stage: string; pr: number }>('select stage, pr from work_items');
     expect(w).toEqual({ stage: 'checks', pr: 7 });
@@ -2035,6 +2699,8 @@ describe('open_change', () => {
     await expect(A.openChange(await as('engineer-1', locked), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/locked/);
     const secret = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'src/x.ts', additions: 1, deletions: 0 }], diff: 'diff --git a/src/x.ts b/src/x.ts\n+++ b/src/x.ts\n+const k = "sk-ant-api03-abcdefghijklmnop";', dirty: false }) });
     await expect(A.openChange(await as('engineer-1', secret), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/src\/x\.ts/);
+    const elsewhere = fakeGitHub({ currentBranch: async () => 'w/9-other' });
+    await expect(A.openChange(await as('engineer-1', elsewhere), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/w\/1-test/);
     await expect(A.openChange(await as('engineer-2'), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/engineer-1/);
     expect(gh.calls).toEqual([]);
   });
@@ -2102,7 +2768,7 @@ describe('design critique', () => {
 
 ```ts
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freshNotebook, fakeGitHub } from './helpers.js';
@@ -2119,8 +2785,24 @@ const passAll = async () => {
   for (const c of ['code-review', 'tests'])
     await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,$1,'x','pass','sha1')", [c]);
 };
-const deps = async (gh = fakeGitHub(), extra = {}) => ({ sql, gh, cfg: await loadChecks(), repoDir: '/tmp', liveUrl: 'https://quad.example',
+const deps = async (gh = fakeGitHub(), extra = {}) => ({ sql, gh, cfg: await loadChecks(), liveUrl: 'https://quad.example',
   applyMigrations: async () => {}, fetchFn: okFetch, deployTimeoutMs: 10, ...extra });
+/** A harness checkout of a PR head holding one migration file. */
+const prHead = async (name: string, text: string | null, linkTo?: string) => {
+  const dir = await mkdtemp(join(tmpdir(), 'rel-'));
+  await mkdir(join(dir, 'supabase/migrations'), { recursive: true });
+  if (linkTo) await symlink(linkTo, join(dir, 'supabase/migrations', name));
+  else if (text != null) await writeFile(join(dir, 'supabase/migrations', name), text);
+  return dir;
+};
+const migrationPr = (name: string, dir: string, log: string[] = []) => fakeGitHub({
+  prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: `supabase/migrations/${name}`, additions: 1, deletions: 0 }] }),
+  checkoutPr: async (pr, sha) => { log.push(`checkoutPr ${pr}@${sha}`); return dir; },
+});
+const passMigrationChecks = async () => {
+  for (const c of ['code-review', 'tests', 'security', 'legal'])
+    await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,$1,'x','pass','sha1')", [c]);
+};
 
 beforeEach(async () => {
   sql = await freshNotebook();
@@ -2136,7 +2818,7 @@ describe('release', () => {
     await passAll();
     const gh = fakeGitHub();
     expect(await makeRelease(await deps(gh))(await item(), 'release-manager')).toMatch(/Released #1/);
-    expect(gh.calls).toEqual(['merge 7']);
+    expect(gh.calls).toEqual(['merge 7@sha1']);
     expect((await item()).stage).toBe('released');
     const [j] = await sql.q<{ kind: string; employee: string }>('select kind, employee from jobs');
     expect(j).toEqual({ kind: 'look-back', employee: 'engineer-1' });
@@ -2155,22 +2837,44 @@ describe('release', () => {
     await passAll();
     const gh = fakeGitHub({ productionStatus: async () => 'failure' });
     expect(await makeRelease(await deps(gh))(await item(), 'release-manager')).toMatch(/reverted/);
-    expect(gh.calls).toEqual(['merge 7', 'revert merged1']);
+    expect(gh.calls).toEqual(['merge 7@sha1', 'revert merged1']);
     expect((await item()).stage).toBe('build');
     const [j] = await sql.q<{ kind: string }>('select kind from jobs');
     expect(j.kind).toBe('fix');
   });
 
   it('refuses destructive migrations and locked files', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'rel-'));
-    await mkdir(join(dir, 'supabase/migrations'), { recursive: true });
-    await writeFile(join(dir, 'supabase/migrations/2027_x.sql'), 'DROP TABLE essays;');
-    const mig = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'supabase/migrations/2027_x.sql', additions: 1, deletions: 0 }] }) });
-    for (const c of ['code-review', 'tests', 'security', 'legal'])
-      await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,$1,'x','pass','sha1')", [c]);
-    await expect(makeRelease(await deps(mig, { repoDir: dir }))(await item(), 'release-manager')).rejects.toThrow(/only add/);
+    await passMigrationChecks();
+    const mig = migrationPr('2027_x.sql', await prHead('2027_x.sql', 'DROP TABLE essays;'));
+    await expect(makeRelease(await deps(mig))(await item(), 'release-manager')).rejects.toThrow(/only add/);
+    expect(mig.calls).toEqual([]);
     const locked = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'company/harness/src/shift.ts', additions: 1, deletions: 0 }] }) });
     await expect(makeRelease(await deps(locked))(await item(), 'release-manager')).rejects.toThrow(Refusal);
+  });
+
+  it('refuses a locked file that was renamed away, because GitHub lists both paths', async () => {
+    const moved = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [
+      { path: 'company/other/shift.ts', additions: 0, deletions: 0 }, { path: 'company/harness/src/shift.ts', additions: 0, deletions: 0 }] }) });
+    await expect(makeRelease(await deps(moved))(await item(), 'release-manager')).rejects.toThrow(/company\/harness\/src\/shift\.ts/);
+  });
+
+  it('reads and applies migrations from the harness checkout of the PR head', async () => {
+    await passMigrationChecks();
+    const dir = await prHead('2027_x.sql', 'create table notes (id int);');
+    const log: string[] = [];
+    const gh = migrationPr('2027_x.sql', dir, log);
+    const applied: string[] = [];
+    expect(await makeRelease(await deps(gh, { applyMigrations: async (d: string) => { applied.push(d); } }))(await item(), 'release-manager'))
+      .toMatch(/Released #1/);
+    expect(log).toEqual(['checkoutPr 7@sha1']);
+    expect(applied).toEqual([dir]);
+    expect(gh.calls).toEqual(['merge 7@sha1']);
+  });
+
+  it('refuses a migration that is a link', async () => {
+    await passMigrationChecks();
+    const gh = migrationPr('2027_y.sql', await prHead('2027_y.sql', null, '/etc/passwd'));
+    await expect(makeRelease(await deps(gh))(await item(), 'release-manager')).rejects.toThrow(/regular file/);
   });
 });
 ```
@@ -2263,6 +2967,7 @@ export async function openChange(ctx: Ctx, a: { work_item?: number; title: strin
     w = await getItem(ctx, a.work_item);
     if (!['build', 'checks'].includes(w.stage)) refuse(`#${w.id} is not being built (stage: ${w.stage}).`);
     if (w.owner && w.owner !== ctx.employee) refuse(`#${w.id} belongs to ${w.owner}.`);
+    if (w.branch && w.branch !== branch) refuse(`#${w.id} is built on ${w.branch}, but ${branch} is checked out.`);
   } else {
     [w] = await ctx.sql.q<WorkItem>(
       "insert into work_items (kind, title, body, stage, author, owner, size) values ('change',$1,$2,'build',$3,$3,'small') returning *",
@@ -2371,8 +3076,8 @@ export async function release(ctx: Ctx, workItem: number) {
 `company/harness/src/release.ts`:
 
 ```ts
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, lstat, realpath } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import type { Sql } from './db.js';
 import type { GitHubPort } from './github.js';
 import { type ChecksConfig, owedChecks, checkStatus, allPassed, touchesLocked } from './checks.js';
@@ -2382,12 +3087,23 @@ import { roleIdOf } from './roles.js';
 import type { Review, WorkItem } from './types.js';
 
 export interface ReleaseDeps {
-  sql: Sql; gh: GitHubPort; cfg: ChecksConfig; repoDir: string; liveUrl: string;
-  applyMigrations: (cwd: string) => Promise<void>;
+  sql: Sql; gh: GitHubPort; cfg: ChecksConfig; liveUrl: string;
+  /** Applies the migrations of the PR head checked out at `dir`, a harness-owned clone. */
+  applyMigrations: (dir: string) => Promise<void>;
   fetchFn?: typeof fetch; deployTimeoutMs?: number;
 }
 
 export const DESTRUCTIVE_SQL = /\b(drop\s+(table|schema|column)|truncate|delete\s+from\s+auth\.)/i;
+
+/** A migration's text from the checkout of the PR head. Links, and paths that resolve outside the checkout, are refused. */
+async function migrationText(root: string, rel: string): Promise<string> {
+  const p = join(root, rel);
+  const st = await lstat(p).catch(() => null);
+  if (!st) return '';
+  const [realRoot, real] = await Promise.all([realpath(root), realpath(p).catch(() => '')]);
+  if (!st.isFile() || !real.startsWith(realRoot + sep)) throw new Refusal(`${rel} is not a regular file inside the change. Migrations must be plain files.`);
+  return readFile(p, 'utf8');
+}
 
 export function makeRelease(d: ReleaseDeps) {
   const say = (w: WorkItem, by: string, kind: 'summary' | 'alert', body: string) =>
@@ -2415,12 +3131,13 @@ export function makeRelease(d: ReleaseDeps) {
         not_before: new Date(Date.now() + 10 * 60_000), note: 'CI had not passed yet.' });
       return 'CI has not passed yet. A retry is queued for 10 minutes from now. End your shift.';
     }
-    const migrations = info.files.map(f => f.path).filter(p => p.startsWith('supabase/migrations/'));
-    for (const m of migrations) {
-      const text = await readFile(join(d.repoDir, m), 'utf8').catch(() => '');
-      if (DESTRUCTIVE_SQL.test(text)) throw new Refusal(`${m} removes data or structure. Migrations may only add.`);
+    const migrations = [...new Set(info.files.map(f => f.path).filter(p => p.startsWith('supabase/migrations/')))];
+    if (migrations.length) {
+      const dir = await d.gh.checkoutPr(w.pr, info.headSha);
+      for (const m of migrations)
+        if (DESTRUCTIVE_SQL.test(await migrationText(dir, m))) throw new Refusal(`${m} removes data or structure. Migrations may only add.`);
+      await d.applyMigrations(dir);
     }
-    if (migrations.length) await d.applyMigrations(d.repoDir);
     const mergeSha = await d.gh.merge(w.pr, info.headSha);
     const deploy = await d.gh.productionStatus(mergeSha, d.deployTimeoutMs ?? 15 * 60_000);
     const live = deploy === 'success' && (await liveOk());
@@ -2443,7 +3160,7 @@ export function makeRelease(d: ReleaseDeps) {
 - [ ] **Step 6: Run the tests and confirm they pass**
 
 Run: `npx vitest run && npx tsc --noEmit`
-Expected: every test passes, including 8 new action tests and 5 release tests.
+Expected: every test passes, including 8 new action tests and 8 release tests.
 
 - [ ] **Step 7: Commit**
 
@@ -2724,9 +3441,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Test: `company/harness/test/shift.test.ts`
 
 **Interfaces:**
-- Consumes: `getJob`, `enqueue`, `readGate`, `getSettings`, `recordRateLimit`, `totalTokens`, `guardHooks`, `EventSink`, `eventsFrom`, `officeTools`, `buildBriefing`, `employeeIds`, `modelId`, `roleIdOf`.
+- Consumes: `getJob`, `enqueue`, `readGate`, `getSettings`, `recordRateLimit`, `totalTokens`, `guardHooks`, `EventSink`, `eventsFrom`, `officeTools`, `buildBriefing`, `employeeIds`, `modelId`, `roleIdOf`, `claudeSpawn`, `SpawnFn`.
 - Produces:
-  - `ShiftDeps = { sql; gh; cfg; roles; repoDir: string; handbook: string; secrets: { oauthToken?: string; apiKey?: string; codeMode?: string }; release; run?: (prompt, options, tools) => AsyncIterable<SDKMessage>; limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number }; now?: () => Date }`
+  - `ShiftDeps = { sql; gh; cfg; roles; workDir: string; handbook: string; secrets: { oauthToken?: string; apiKey?: string; codeMode?: string }; release; isolateAs?: string; claudeBin?: string; spawnFn?: SpawnFn; run?: (prompt, options, tools) => AsyncIterable<SDKMessage>; limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number }; now?: () => Date }`
+    - `workDir` is the employee's own clone: its `cwd` and the root its guards protect. The harness loads roles, checks and the handbook from its own checkout (Task 15), never from here.
+    - `isolateAs` set: the employee's claude starts through `spawnClaudeCodeProcess` as that Unix user, via `sudo`, with only Claude's variables. Unset (the Mac, tests): it spawns normally.
+    - `claudeBin` becomes `pathToClaudeCodeExecutable`: a claude binary the worker can run. `spawnFn` is a test seam.
   - `Outcome = 'done' | 'max_turns' | 'budget' | 'stalled' | 'timeout' | 'error' | 'rate_limited' | 'auth' | 'gated' | 'no_role'`
   - `runShift(d: ShiftDeps, jobId: number): Promise<Outcome>`
   - `BOUND_KINDS = ['fix', 'rebuttal', 'look-back']`: jobs of these kinds stay with the same employee when they are re-queued
@@ -2763,13 +3483,14 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES, msg, callTool } from './helpers.js';
 import { runShift, type ShiftDeps } from '../src/shift.js';
 import { loadChecks } from '../src/checks.js';
+import type { SpawnFn } from '../src/isolate.js';
 import type { Sql } from '../src/db.js';
 
 let sql: Sql;
 let gh: ReturnType<typeof fakeGitHub>;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const deps = async (run: ShiftDeps['run'], extra: Partial<ShiftDeps> = {}): Promise<ShiftDeps> => ({
-  sql, gh, cfg: await loadChecks(), roles: ALL_ROLES, repoDir: '/tmp', handbook: '# H', secrets: { oauthToken: 'tok' },
+  sql, gh, cfg: await loadChecks(), roles: ALL_ROLES, workDir: '/srv/work', handbook: '# H', secrets: { oauthToken: 'tok' },
   release: async () => 'released', run, ...extra });
 const job = async () => (await sql.q<{ state: string; attempts: number; employee: string | null; note: string }>('select state, attempts, employee, note from jobs where id = 1'))[0];
 const shift = async () => (await sql.q<{ outcome: string; total_tokens: string; turns: number; summary: string }>('select outcome, total_tokens, turns, summary from shifts'))[0];
@@ -2799,10 +3520,39 @@ describe('runShift', () => {
     const [e] = await sql.q<{ state: string }>("select state from employees where id = 'hello'");
     expect(e.state).toBe('off');
     expect(await sql.q("select 1 from events where tool = 'office.set_status'")).toHaveLength(1);
-    expect(sawOptions).toMatchObject({ model: 'sonnet', permissionMode: 'bypassPermissions', maxTurns: 30 });
+    expect(sawOptions).toMatchObject({ model: 'sonnet', permissionMode: 'bypassPermissions', maxTurns: 30, cwd: '/srv/work' });
+    expect(sawOptions.spawnClaudeCodeProcess).toBeUndefined();
     expect((sawOptions.env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
     expect((sawOptions.env as Record<string, string>).NOTEBOOK_URL).toBeUndefined();
     expect(gh.calls).toContain('dispatch dispatch.yml');
+  });
+
+  it('runs an isolated employee as the worker user through sudo, with only Claude settings', async () => {
+    const spawned: { command: string; args: string[]; env: Record<string, string>; cwd?: string }[] = [];
+    const spawnFn: SpawnFn = (command, args, o) => { spawned.push({ command, args, env: o.env, cwd: o.cwd }); return {} as never; };
+    let sawOptions: Record<string, unknown> = {};
+    await runShift(await deps(async function* (_p, o) {
+      sawOptions = o as never;
+      // What the SDK hands its spawner: the env from options, plus its own flags. The secrets are planted to prove they are dropped.
+      o.spawnClaudeCodeProcess!({ command: '/usr/local/bin/claude-company', args: ['--output-format', 'stream-json'], cwd: o.cwd,
+        signal: new AbortController().signal,
+        env: { ...o.env, CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', GH_APP_PRIVATE_KEY: 'KEY-VALUE', NOTEBOOK_URL: 'NOTEBOOK-VALUE', QUAD_DB_URL: 'QUADDB-VALUE' } });
+      yield msg.result();
+    }, { isolateAs: 'worker', claudeBin: '/usr/local/bin/claude-company', spawnFn, secrets: { oauthToken: 'OAUTH-VALUE' } }), 1);
+    expect(sawOptions).toMatchObject({ cwd: '/srv/work', pathToClaudeCodeExecutable: '/usr/local/bin/claude-company' });
+    expect(spawned).toHaveLength(1);
+    const [s] = spawned;
+    expect(s.command).toBe('/usr/bin/sudo');
+    expect(s.cwd).toBe('/srv/work');
+    expect(s.args.slice(0, 4)).toEqual(['-n', '-u', 'worker', '-H']);
+    expect(s.args).toContain('HOME=/home/worker');
+    expect(s.args.slice(-3)).toEqual(['/usr/local/bin/claude-company', '--output-format', 'stream-json']);
+    expect(Object.keys(s.env).sort()).toEqual(['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE', 'CLAUDE_CODE_OAUTH_TOKEN',
+      'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'DISABLE_AUTOUPDATER']);
+    expect(s.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('OAUTH-VALUE');
+    expect(s.args.join(' ')).not.toContain('OAUTH-VALUE');
+    const all = JSON.stringify(s);
+    for (const bad of ['GH_APP_PRIVATE_KEY', 'NOTEBOOK_URL', 'QUAD_DB_URL', 'KEY-VALUE', 'NOTEBOOK-VALUE', 'QUADDB-VALUE']) expect(all).not.toContain(bad);
   });
 
   it('stops at the token budget and re-queues once', async () => {
@@ -2882,12 +3632,21 @@ import { guardHooks } from './guards.js';
 import { EventSink, eventsFrom } from './events.js';
 import { officeTools, type OfficeTool } from './office.js';
 import { buildBriefing } from './briefing.js';
+import { claudeSpawn, type SpawnFn } from './isolate.js';
 import type { Ctx } from './actions.js';
 
 export interface ShiftDeps {
-  sql: Sql; gh: GitHubPort; cfg: ChecksConfig; roles: Map<string, Role>; repoDir: string; handbook: string;
+  sql: Sql; gh: GitHubPort; cfg: ChecksConfig; roles: Map<string, Role>; handbook: string;
+  /** The employee's own clone: its cwd and the root its guards protect. Never the harness checkout. */
+  workDir: string;
   secrets: { oauthToken?: string; apiKey?: string; codeMode?: string };
   release: (w: WorkItem, by: string) => Promise<string>;
+  /** Run the employee's claude as this Unix user, through sudo. Unset (the Mac, tests): spawn normally. */
+  isolateAs?: string;
+  /** A claude binary the worker can execute. Unset: the SDK's bundled one. */
+  claudeBin?: string;
+  /** Test seam for the isolated spawn. */
+  spawnFn?: SpawnFn;
   run?: (prompt: string, options: Options, tools: OfficeTool[]) => AsyncIterable<SDKMessage>;
   limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number };
   now?: () => Date;
@@ -2940,7 +3699,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
     [employee, role.id, job.work_item]);
 
   const sink = new EventSink(d.sql, shiftId, employee);
-  let outcome: Outcome = 'error';
+  let outcome = 'error' as Outcome; // `as`: stop() changes it inside callbacks, so don't let TypeScript narrow it
   let ended: { summary: string; next: string } | null = null;
   let resultText = '';
   let lastProgress = Date.now();
@@ -2971,12 +3730,12 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
     const brief = await buildBriefing(d.sql, job, role, employee, d.handbook, now());
     const options: Options = {
       model: modelId(role.model),
-      cwd: d.repoDir,
+      cwd: d.workDir,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: brief.system },
       settingSources: ['project'],
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
-      hooks: guardHooks(d.repoDir, (tool, reason) => sink.push({ kind: 'deny', tool, text: reason })),
+      hooks: guardHooks(d.workDir, (tool, reason) => sink.push({ kind: 'deny', tool, text: reason })),
       mcpServers: { office: createSdkMcpServer({ name: 'office', version: '1.0.0', tools }) },
       disallowedTools: ['Agent', 'Task', 'WebSearch', 'WebFetch'],
       maxTurns: role.max_turns,
@@ -2987,6 +3746,9 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
         CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: d.secrets.codeMode ?? '0', DISABLE_AUTOUPDATER: '1',
         ...authEnv,
       },
+      ...(d.claudeBin ? { pathToClaudeCodeExecutable: d.claudeBin } : {}),
+      // Isolated: the claude process runs as another Unix user, so it can't read the harness's /proc/<pid>/environ.
+      ...(d.isolateAs ? { spawnClaudeCodeProcess: claudeSpawn(d.isolateAs, d.spawnFn) } : {}),
     };
     const run = d.run ?? ((prompt: string, o: Options) => query({ prompt, options: o }));
     try {
@@ -3065,7 +3827,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
 - [ ] **Step 5: Run the tests and confirm they pass**
 
 Run: `npx vitest run test/shift.test.ts && npx tsc --noEmit`
-Expected: PASS (8 tests). A test may fail on a type of SDK message field that doesn't exist in the installed version. If so, check `node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts` and fix the field name in `shift.ts`, not in the test.
+Expected: PASS (9 tests). A test may fail on a type of SDK message field that doesn't exist in the installed version. If so, check `node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts` and fix the field name in `shift.ts`, not in the test.
 
 - [ ] **Step 6: Commit**
 
@@ -3089,6 +3851,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Produces:
   - `lastDue(every: string, now: Date): Date`
   - `dispatch(d: { sql; gh; roles; roleErrors?: { file: string; error: string }[]; now?: () => Date }): Promise<{ started: number[]; reaped: number[]; gate: string }>`
+- Security note: the dispatcher runs no git. Its only GitHub call is `gh.dispatch`, an API request, and no employee runs on its machine.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3314,6 +4077,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `compactEvents(sql, now): Promise<number>`, which deletes events older than 30 days once they are summarised
   - `exportTables(sql, dir): Promise<string[]>`
   - CLI commands: `dispatch`, `shift <jobId>`, `nightly <outDir>`, `seed`, `enqueue <role> [kind] [note]`, `show [shiftId]`
+  - Environment the CLI reads: `HARNESS_DIR` (the harness's own checkout, default the repo root it runs from), `WORK_DIR` (the employee's clone), `HARNESS_GIT_DIR` (the harness-owned clone), `WORKER_USER` (sets `isolateAs`), `CLAUDE_BIN` (sets `claudeBin`)
+- Security notes:
+  - Roles, `checks.json` and `HANDBOOK.md` load only from `HARNESS_DIR`. An employee edits its own clone in `WORK_DIR` and can't change what the running harness reads.
+  - `shift.yml` creates the `worker` user and both clones before the harness starts. Secrets go only into the env of the step that runs the harness.
+  - Migrations are applied from `gh.checkoutPr`'s folder. `supabase` runs with the harness checkout as cwd, so a `.npmrc` in the PR can't redirect `npx`. The database password goes in `PGPASSWORD`, not in argv.
+  - Nightly runs no employee and no git through the port. It pushes backups from its own checkout of `quad-company-backups`, with the token that `actions/checkout` holds. The dispatcher runs no git.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -3406,7 +4175,9 @@ Expected: PASS (2 tests).
 
 ```ts
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -3422,15 +4193,29 @@ import { enqueue, PRIORITY } from './jobs.js';
 
 const exec = promisify(execFile);
 const [cmd, ...args] = process.argv.slice(2);
-const repoDir = process.env.REPO_DIR ?? resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const env = process.env;
+/** The harness's own checkout. Roles, checks.json and the handbook come only from here. */
+const harnessDir = env.HARNESS_DIR ?? resolve(fileURLToPath(new URL('../../..', import.meta.url)));
+/** The employee's clone. On Actions, shift.yml makes it and gives it to WORKER_USER. */
+const workDir = env.WORK_DIR ?? join(tmpdir(), 'quad-company-work');
+/** The harness-owned clone: diffs, pushes, reverts and release checkouts. */
+const harnessGitDir = env.HARNESS_GIT_DIR ?? join(tmpdir(), 'quad-company-harness-git');
+const isolateAs = env.WORKER_USER || undefined;
 
 const sql = await openSql();
-const { roles, errors } = await loadRoles(join(repoDir, 'company/roles'));
-const cfg = await loadChecks(join(repoDir, 'company/checks.json'));
+const { roles, errors } = await loadRoles(join(harnessDir, 'company/roles'));
+const cfg = await loadChecks(join(harnessDir, 'company/checks.json'));
 const gh = env.GH_APP_ID && env.GH_APP_PRIVATE_KEY
-  ? realGitHub({ appId: env.GH_APP_ID, privateKey: env.GH_APP_PRIVATE_KEY, repo: env.GITHUB_REPOSITORY ?? 'emiliofp1221-rgb/quad', cwd: repoDir })
-  : noGitHub(repoDir);
+  ? realGitHub({ appId: env.GH_APP_ID, privateKey: env.GH_APP_PRIVATE_KEY, repo: env.GITHUB_REPOSITORY ?? 'emiliofp1221-rgb/quad', harnessGitDir, workDir, isolateAs })
+  : noGitHub(workDir);
+
+/** Local runs: clone the harness checkout once. On Actions, shift.yml has made both clones already. */
+async function ensureClone(dir: string) {
+  if (existsSync(join(dir, '.git'))) return;
+  if (isolateAs) throw new Error(`${dir} is not a git clone. shift.yml should have made it.`);
+  await exec('git', ['-c', 'core.hooksPath=/dev/null', 'clone', '--quiet', '--no-local', harnessDir, dir],
+    { env: { PATH: env.PATH ?? '', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+}
 
 try {
   switch (cmd) {
@@ -3438,16 +4223,23 @@ try {
       console.log(JSON.stringify(await dispatch({ sql, gh, roles, roleErrors: errors })));
       break;
     case 'shift': {
+      await ensureClone(workDir);
+      await ensureClone(harnessGitDir);
       const release = makeRelease({
-        sql, gh, cfg, repoDir, liveUrl: env.LIVE_URL ?? 'https://quad-rouge-two.vercel.app',
-        applyMigrations: async (cwd) => {
+        sql, gh, cfg, liveUrl: env.LIVE_URL ?? 'https://quad-rouge-two.vercel.app',
+        applyMigrations: async (dir) => {
           if (!env.QUAD_DB_URL) throw new Error('QUAD_DB_URL is not set, so migrations cannot be applied');
-          await exec('npx', ['--yes', 'supabase@2', 'db', 'push', '--db-url', env.QUAD_DB_URL, '--yes'], { cwd, env: { PATH: env.PATH, HOME: env.HOME } });
+          // The password travels in PGPASSWORD, never in argv. cwd is the harness checkout, so the PR's .npmrc can't steer npx.
+          const url = new URL(env.QUAD_DB_URL);
+          const password = decodeURIComponent(url.password);
+          url.password = '';
+          await exec('npx', ['--yes', 'supabase@2', 'db', 'push', '--workdir', dir, '--db-url', url.toString(), '--yes'],
+            { cwd: harnessDir, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', PGPASSWORD: password }, timeout: 10 * 60_000 });
         },
       });
       const outcome = await runShift({
-        sql, gh, cfg, roles, repoDir, release,
-        handbook: await readFile(join(repoDir, 'company/HANDBOOK.md'), 'utf8'),
+        sql, gh, cfg, roles, workDir, release, isolateAs, claudeBin: env.CLAUDE_BIN || undefined,
+        handbook: await readFile(join(harnessDir, 'company/HANDBOOK.md'), 'utf8'),
         secrets: { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN, apiKey: env.ANTHROPIC_API_KEY, codeMode: env.CODE_MODE },
       }, Number(args[0]));
       console.log(`shift for job ${args[0]}: ${outcome}`);
@@ -3560,6 +4352,8 @@ jobs:
 
 `.github/workflows/shift.yml`:
 
+The harness runs from the Actions checkout (`HARNESS_DIR`). The employee runs as the unprivileged user `worker` in its own clone (`WORK_DIR`), so it can't read the harness's `/proc/<pid>/environ` or change the files the harness loads. The harness diffs, pushes and reverts in its own clone (`HARNESS_GIT_DIR`). Both clones live under `/srv/company`, outside `/home/runner`, so `worker` can reach its own. GitHub's Ubuntu runners give the `runner` user passwordless sudo; `worker` gets none. Secrets appear only in the env of the "Run the shift" step.
+
 ```yaml
 name: shift
 run-name: shift for job ${{ inputs.job }}
@@ -3575,6 +4369,11 @@ on:
         default: ''
 permissions:
   contents: read
+env:
+  WORKER_USER: worker
+  WORK_DIR: /srv/company/work
+  HARNESS_GIT_DIR: /srv/company/harness-git
+  CLAUDE_BIN: /usr/local/bin/claude-company
 jobs:
   shift:
     if: github.repository == 'emiliofp1221-rgb/quad'
@@ -3589,28 +4388,46 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            company/harness/package-lock.json
-      - name: Install
+          cache-dependency-path: company/harness/package-lock.json
+      - name: Install the engine
+        working-directory: company/harness
+        run: npm ci
+      - name: Worker user and clones
         run: |
-          git config --global user.name "Quad Company"
-          git config --global user.email "quad-company@users.noreply.github.com"
-          npm ci
-          cd company/harness && npm ci
-      - name: Browser for tests
+          set -euo pipefail
+          sudo useradd --create-home --shell /bin/bash "$WORKER_USER"
+          sudo install -d -o "$(id -un)" -m 0755 /srv/company
+          git -c core.hooksPath=/dev/null clone --quiet --no-local "$GITHUB_WORKSPACE" "$HARNESS_GIT_DIR"
+          git -c core.hooksPath=/dev/null clone --quiet --no-local "$HARNESS_GIT_DIR" "$WORK_DIR"
+          # The SDK's bundled claude sits under /home/runner, which worker may not be able to reach. Give worker its own copy.
+          sudo install -m 0755 "$GITHUB_WORKSPACE/company/harness/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude" "$CLAUDE_BIN"
+      - name: Browser system libraries
         if: contains(inputs.needs, 'browser')
-        run: npx playwright install --with-deps chromium
+        run: cd "$RUNNER_TEMP" && sudo -n env PATH="$PATH" npx --yes playwright install-deps chromium
       - name: Throwaway local database
         if: contains(inputs.needs, 'local-db')
         run: |
+          cd "$WORK_DIR"
           npx --yes supabase@2 start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
           npx --yes supabase@2 status -o env --override-name api.url=VITE_SUPABASE_URL --override-name auth.anon_key=VITE_SUPABASE_ANON_KEY | grep '^VITE_' > .env.local
+      - name: Hand the work clone to the worker
+        run: |
+          set -euo pipefail
+          sudo chown -R "$WORKER_USER:$WORKER_USER" "$WORK_DIR"
+          as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
+          as_worker git config --global user.name "Quad Company"
+          as_worker git config --global user.email "quad-company@users.noreply.github.com"
+          cd "$WORK_DIR"
+          as_worker npm ci
+          if [[ "$NEEDS" == *browser* ]]; then as_worker npx playwright install chromium; fi
+        env:
+          NEEDS: ${{ inputs.needs }}
       - name: Run the shift
         working-directory: company/harness
         run: npm run company -- shift "$JOB"
         env:
           JOB: ${{ inputs.job }}
+          HARNESS_DIR: ${{ github.workspace }}
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
           GH_APP_ID: ${{ secrets.GH_APP_ID }}
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
@@ -3794,7 +4611,7 @@ Expected output:
 - [ ] **Step 3: Run the shift for real**
 
 Run: `npm run company -- shift 1`
-Expected: `shift for job 1: done`. It finishes within about a minute.
+Expected: `shift for job 1: done`. It finishes within about a minute. In local mode `WORKER_USER` is unset, so the employee runs as you, in a clone the CLI makes on first use at `$TMPDIR/quad-company-work`. Set `WORK_DIR` to use another folder.
 
 - [ ] **Step 4: Inspect what the dashboard will see**
 
@@ -3832,7 +4649,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Role changes don't need a separate `propose_role_change` tool. The HR lead edits `company/roles/*.md`, then calls `open_change`. Any change under `company/**` owes the `ceo-approval` and `security` checks, and CI rejects invalid role files.
 - The engine reaches the notebook through a Postgres connection string (`NOTEBOOK_URL`, Supabase's IPv4 session pooler), not through `supabase-js`. Because of that, the same SQL runs on PGlite in the tests.
 - Web search and web fetch are switched off for every employee for now. That limits prompt injection from web pages. Plan 2 can add a per-role switch if the researcher needs it.
-- Migrations reach Quad's database through `supabase db push --db-url` with the `QUAD_DB_URL` secret.
+- Migrations reach Quad's database through `supabase db push --workdir <PR head clone> --db-url` with the `QUAD_DB_URL` secret. The password goes in `PGPASSWORD`, not in argv. Check on setup day that the Supabase CLI picks it up there.
+
+**Security amendment (Task 9b, plus changes to Tasks 11, 13 and 15):** on Actions, each employee runs as the unprivileged Unix user `worker`, through `sudo` and the SDK's `spawnClaudeCodeProcess`. Only Claude's own variables reach it, so it can't read the harness's `/proc/<pid>/environ`. It works in its own clone (`WORK_DIR`). The harness loads roles, `checks.json` and the handbook only from its own checkout (`HARNESS_DIR`). It never runs git as itself in the employee's tree: it fetches the employee's HEAD into a harness-owned clone (`HARNESS_GIT_DIR`) and diffs, pushes, reverts and checks out release heads there, with hooks and fsmonitor off and no user or system git config. The App token reaches git only through `GIT_CONFIG_*` env vars, never argv, and errors are redacted. Diffs and PR file lists name both sides of a rename. Migrations are read and applied from the harness clone of the PR head. Links are refused. Plan 3's dashboard and plan 4's setup need nothing new: `WORKER_USER`, `WORK_DIR`, `HARNESS_GIT_DIR` and `CLAUDE_BIN` are set inside `shift.yml`.
 
 **Plan 2 (roles) must:**
 - use the exact role ids from Global constraints
