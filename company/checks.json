@@ -1,0 +1,19 @@
+{
+  "checks": {
+    "code-review":   { "owner": "code-reviewer",          "when": ["**/*.{ts,tsx,js,mjs,cjs,sql,css,html,json,toml,yml,yaml}"] },
+    "tests":         { "owner": "qa-tester",              "when": ["src/**", "api/**", "supabase/**", "tests/**", "index.html", "public/**", "package.json", "package-lock.json", "vite.config.ts", "playwright.config.ts"] },
+    "security":      { "owner": "security-reviewer",      "when": ["api/**", "supabase/**", "src/auth/**", "src/lib/**", "src/app/billing/**", "vercel.json", "package.json", "package-lock.json", "company/**"] },
+    "design":        { "owner": "design-critic",          "when": ["src/**/*.tsx", "src/styles/**", "index.html", "public/**"] },
+    "accessibility": { "owner": "accessibility-reviewer", "when": ["src/**/*.tsx", "src/styles/**", "index.html"] },
+    "words":         { "owner": "copywriter",             "when": ["src/**/*.tsx", "src/lib/*copy*.ts", "src/marketing/**", "index.html"] },
+    "legal":         { "owner": "counsel",                "when": ["api/**", "supabase/migrations/**", "src/lib/account.ts", "src/lib/shares.ts", "src/lib/invites.ts", "src/lib/billing*.ts", "src/app/billing/**", "src/marketing/**", "package.json"] },
+    "claims":        { "owner": "claims-checker",         "when": ["src/marketing/**", "index.html", "public/manifest.webmanifest"] },
+    "ceo-approval":  { "owner": "ceo",                    "when": ["company/**"] }
+  },
+  "small_lane": {
+    "max_files": 3,
+    "max_lines": 40,
+    "checks": ["code-review", "tests"],
+    "risky": ["api/**", "supabase/**", "src/auth/**", "src/lib/**", "src/app/billing/**", "src/marketing/**", "index.html", "vercel.json", "package.json", "package-lock.json", "company/**"]
+  }
+}
