@@ -61,4 +61,54 @@ describe('events', () => {
     expect(inserts).toHaveLength(2);
     expect(JSON.parse((inserts[1][1] as string[])[2])).toEqual([{ kind: 'say', text: 'a' }]);
   });
+
+  it.each([
+    ['export GH_TOKEN=abc123secretvalue', 'abc123secretvalue'],
+    ['GITHUB_TOKEN=abc123xyz npm run x', 'abc123xyz'],
+    ['export API_KEY=abc123secretvalue', 'abc123secretvalue'],
+    ['export ANTHROPIC_API_KEY=abc', '=abc'],
+    ['secret_key=abc', '=abc'],
+    ['client_secret=abc', '=abc'],
+    ['curl "https://x.com/?api_key=abc123"', 'abc123'],
+    ['curl https://x.com?access_token=abc123', 'abc123'],
+    ['{"token":"abc123secret"}', 'abc123secret'],
+    ['{"password": "hunter2"}', 'hunter2'],
+    ['token: abc123secret', 'abc123secret'],
+    ['password: hunter2', 'hunter2'],
+    ['--token abc123secret', 'abc123secret'],
+    ['--password hunter2', 'hunter2'],
+    ['API_KEY = abc123secret', 'abc123secret'],
+    ["-H 'X-Api-Key: abc123secret'", 'abc123secret'],
+    ['Authorization: token abc123secret', 'abc123secret'],
+    ['Authorization: Basic dXNlcjpwYXNz', 'dXNlcjpwYXNz'],
+    ['Bearer: abc123', 'abc123'],
+    ['curl -u bob:hunter2 https://x.com', 'hunter2'],
+    ['token="abc 123 def"', '123'],
+    ["password='my pass'", 'pass'],
+    ['https://user:pa/ss@host', 'pa/ss'],
+    ['sk-proj-abc123def456ghi789', 'abc123def456'],
+    ['sk_live_abc123def456', 'abc123def456'],
+    ['xoxb-123-456-abc', '123-456'],
+    ['AKIAIOSFODNN7EXAMPLE', 'AKIAIOSFODNN7EXAMPLE'],
+    ['glpat-abcdefghij1234567890', 'abcdefghij'],
+    ['npm_abcdefghijklmnopqrstuvwxyz0123456789', 'abcdefghij'],
+    ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx', 'eyJzdWIi'],
+  ])('scrubs %s', (input, secret) => {
+    expect(scrub(input)).not.toContain(secret);
+  });
+
+  it.each(['npm test', 'cat vercel.json', 'git push origin feature/key-dates', 'the key thing is', 'grep -r token src/'])(
+    'leaves %s unchanged', (s) => { expect(scrub(s)).toBe(s); });
+
+  it('caps the buffer when inserts keep failing', async () => {
+    const stub = { q: async () => { throw new Error('down'); } } as never;
+    const sink = new EventSink(stub, 1, 'hello', 60_000);
+    for (let i = 0; i < 2500; i++) sink.push({ kind: 'say', text: String(i) });
+    await expect(sink.flush()).rejects.toThrow();
+    const buf = (sink as unknown as { buf: { text?: string }[] }).buf;
+    expect(buf.length).toBeLessThanOrEqual(2000);
+    expect(buf[0].text).toMatch(/^dropped \d+ events/);
+    expect(buf.at(-1)!.text).toBe('2499');
+    clearInterval((sink as unknown as { timer: NodeJS.Timeout }).timer);
+  });
 });

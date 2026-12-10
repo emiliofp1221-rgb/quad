@@ -7,16 +7,29 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
 export function scrub(s: string): string {
   const R = '[redacted]';
   return s
-    .replace(/\/\/[^\s/@:]+:[^\s/@]+@/g, '//[redacted]@')
-    .replace(/Bearer\s+\S+/g, R)
-    .replace(/\b(token|key|secret|password|passwd|pwd)=\S+/gi, (_m, k) => `${k}=${R}`)
-    .replace(/sk-ant-[\w-]+/g, R)
+    .replace(/\/\/[^\s@]+:[^\s@]+@/g, '//[redacted]@')
+    .replace(/Authorization:\s*\S+(?:\s+\S+)?/gi, `Authorization: ${R}`)
+    .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/g, R)
+    .replace(/Bearer:?\s+\S+/g, R)
+    .replace(/(^|\s)-u\s+\S+:\S+/g, `$1-u ${R}`)
+    .replace(/(-{0,2}[\w-]*(?:token|key|secret|password|passwd|pwd|auth)[\w-]*)(["']?\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|\S+)/gi,
+      (m, name: string, sep: string, _v: string) => {
+        if (/^\s+$/.test(sep) && !name.startsWith('-')) return m;
+        return `${name}${sep}${R}`;
+      })
+    .replace(/sk-[\w-]{16,}/g, R)
+    .replace(/sk_(?:live|test)_\w+/g, R)
+    .replace(/xox[abprs]-[\w-]+/g, R)
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, R)
+    .replace(/glpat-[\w-]{10,}/g, R)
+    .replace(/npm_[A-Za-z0-9]{30,}/g, R)
     .replace(/github_pat_\w+/g, R)
     .replace(/gh[pousr]_\w+/g, R)
-    .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, R)
+    .replace(/eyJ[\w-]+\.[\w-]+(?:\.[\w-]+)?/g, R)
     .replace(/[A-Fa-f0-9]{40,}/g, R)
     .replace(/[A-Za-z0-9+/=]{40,}/g, R);
 }
+const MAX_BUF = 2000;
 const shortTool = (n: string) => n.replace(/^mcp__office__/, 'office.');
 
 export function describeTarget(input: unknown): string {
@@ -63,7 +76,14 @@ export class EventSink {
            select $1, $2, e->>'kind', e->>'tool', e->>'target', e->>'text'
              from jsonb_array_elements($3::jsonb) with ordinality as t(e, n) order by n`,
           [this.shift, this.employee, JSON.stringify(batch)]);
-      } catch (e) { this.buf.unshift(...batch); err = e; }
+      } catch (e) {
+        this.buf.unshift(...batch); err = e;
+        const over = this.buf.length - MAX_BUF;
+        if (over > 0) {
+          this.buf.splice(0, over + 1);
+          this.buf.unshift({ kind: 'say', text: `dropped ${over + 1} events (database unavailable)` });
+        }
+      }
     }
     if (batch.length || Date.now() - this.lastBeat > 60_000) {
       try {
