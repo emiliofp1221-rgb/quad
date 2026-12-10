@@ -25,6 +25,9 @@ export interface GitHubPort {
   checkoutPr(pr: number, headSha: string): Promise<string>;
   /** Paths whose content differs between origin/main and `sha`, from git in the harness-owned clone. */
   changedSinceMain(sha: string): Promise<string[]>;
+  /** main's migrations as `supabase db push` reads them: regular top-level supabase/migrations/*.sql files of origin/main,
+   *  read from the harness clone's object store (never a worktree), in name order. */
+  mainMigrations(): Promise<{ name: string; sql: string }[]>;
   ciGreen(sha: string): Promise<boolean>;
   /** CI on `sha`: no run yet or still running is pending; any finished run that did not succeed is failure. */
   ciState(sha: string): Promise<'success' | 'pending' | 'failure'>;
@@ -351,6 +354,16 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       await pgit(['fetch', '--quiet', '--no-tags', remote, '+refs/heads/main:refs/remotes/origin/main'], true);
       return (await pgit(['diff', '--name-only', ...DIFF, '-z', 'refs/remotes/origin/main', sha, '--'])).split('\0').filter(Boolean);
     },
+    async mainMigrations() {
+      await fetchMain();
+      const files: { name: string; sql: string }[] = [];
+      for (const rec of (await hgit(['ls-tree', '-z', 'refs/remotes/origin/main', '--', 'supabase/migrations/'])).split('\0').filter(Boolean)) {
+        // <mode> <type> <object>\t<path>: only plain blobs (no links, no folders) directly in supabase/migrations.
+        const m = /^(100644|100755) blob ([0-9a-f]{40,64})\t(supabase\/migrations\/[^/]+\.sql)$/.exec(rec);
+        if (m) files.push({ name: m[3], sql: await hgit(['cat-file', 'blob', m[2]]) });
+      }
+      return files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    },
     async ciGreen(sha) {
       const r = await api<{ check_runs: Array<{ status: string; conclusion: string | null }> }>(`${R}/commits/${sha}/check-runs?check_name=ci`);
       return r.check_runs.length > 0 && r.check_runs.every(c => c.status === 'completed' && c.conclusion === 'success');
@@ -373,8 +386,9 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
         await hgit([...who, 'revert', '--no-edit', '--no-commit', sha]);
         // The release already applied this commit's new migrations to the database. Keep their files on main, so the
         // remote migration history never runs ahead of main and the next db push still works.
+        // Only top-level *.sql files: they are all db push applies. Anything else the commit added under supabase/migrations goes.
         const kept = (await hgit(['diff', '--name-only', '--no-renames', '--no-ext-diff', '--diff-filter=A', '-z', `${sha}^`, sha, '--', 'supabase/migrations/']))
-          .split('\0').filter(Boolean);
+          .split('\0').filter(p => /^supabase\/migrations\/[^/]+\.sql$/.test(p));
         if (kept.length) await hgit(['--literal-pathspecs', 'checkout', sha, '--', ...kept]);
         await hgit([...who, 'commit', '--quiet', '--allow-empty', '--no-verify', '-m',
           `Revert ${sha.slice(0, 7)}: the release failed${kept.length ? `\n\nKeeps its ${kept.length} applied migration file(s).` : ''}`]);
@@ -424,7 +438,7 @@ export function noGitHub(workDir: string): GitHubPort {
       await git(['checkout', '--quiet', ...(create ? ['-B', branch, 'origin/main'] : [branch]), '--']);
       return (await git(['rev-parse', 'HEAD'])).trim();
     },
-    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, ciGreen: off, ciState: off, merge: off, revert: off, productionStatus: off,
+    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, productionStatus: off,
     async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
   };
 }

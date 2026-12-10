@@ -19,7 +19,7 @@ const passAll = async () => {
     await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,$1,'x','pass','sha1')", [c]);
 };
 const deps = async (gh = fakeGitHub(), extra = {}) => ({ sql, gh, cfg: await loadChecks(), liveUrl: 'https://quad.example',
-  applyMigrations: async () => {}, fetchFn: okFetch, deployTimeoutMs: 10, ...extra });
+  applyMigrations: async () => {}, vetSandbox: async () => null, fetchFn: okFetch, deployTimeoutMs: 10, ...extra });
 /** A harness checkout of a PR head holding one migration file. */
 const prHead = async (name: string, text: string | null, linkTo?: string) => {
   const dir = await mkdtemp(join(tmpdir(), 'rel-'));
@@ -236,20 +236,53 @@ describe('release migrations', () => {
     changedSinceMain: async () => { order.push('diff'); return changed; },
     merge: async () => { order.push('merge'); return 'merged1'; },
   });
-  const apply = { applyMigrations: async () => { order.push('apply'); } };
+  const apply = { applyMigrations: async () => { order.push('apply'); }, vetSandbox: async () => { order.push('sandbox'); return null; } };
   beforeEach(async () => { order.length = 0; await passMigrationChecks(); });
 
   it('vets before it applies: a refused migration is never applied', async () => {
     const dir = await prHead('2027_x.sql', 'create table notes (id int);\ndelete from essays;');
     await expect(rel(pr(dir, ['supabase/migrations/2027_x.sql']), apply)).rejects.toThrow(/delete from essays.*only add/s);
     expect(order).toEqual(['checkout', 'diff']);
+    expect(await alerts()).toEqual([]);
   });
 
   it('applies a vetted migration after the scan and before the merge', async () => {
     const dir = await prHead('2027_x.sql', NOTES_SQL);
     expect(await rel(pr(dir, ['supabase/migrations/2027_x.sql']), apply)).toMatch(/Released #1/);
     expect(await summary()).toMatch(/with 1 migration/);
-    expect(order).toEqual(['checkout', 'diff', 'apply', 'merge']);
+    expect(order).toEqual(['checkout', 'diff', 'sandbox', 'apply', 'merge']);
+  });
+
+  it('vets by text, then in the sandbox, then applies; a sandbox refusal blocks apply and merge and alerts once', async () => {
+    const dir = await prHead('2027_x.sql', NOTES_SQL);
+    await mkdir(join(dir, 'supabase/migrations/sub'));
+    await writeFile(join(dir, 'supabase/migrations/sub/2027_y.sql'), NOTES_SQL);
+    const seen: string[][] = [];
+    let beats = 0;
+    const sandbox = { ...apply, vetSandbox: async (files: { name: string; sql: string }[], beat?: () => void) => {
+      order.push('sandbox'); seen.push(files.map(f => `${f.name}:${f.sql}`)); beat?.();
+      return 'On a copy of main\'s database, the migrations change table public.essays.';
+    } };
+    const gh = pr(dir, ['supabase/migrations/2027_x.sql', 'supabase/migrations/sub/2027_y.sql']);
+    for (let n = 0; n < 2; n++) {
+      await expect(makeRelease(await deps(gh, sandbox))(await item(), 'release-manager', () => { beats++; })).rejects.toThrow(/change table public\.essays.*only add/s);
+    }
+    expect(order).toEqual(['checkout', 'diff', 'sandbox', 'checkout', 'diff', 'sandbox']);
+    expect(seen[0]).toEqual([`supabase/migrations/2027_x.sql:${NOTES_SQL}`]);
+    expect(beats).toBeGreaterThanOrEqual(2);
+    expect(await alerts()).toEqual([`The migration sandbox refused PR #7 (sha1): On a copy of main's database, the migrations change table public.essays. Nothing was applied or merged.`]);
+    expect((await item()).stage).toBe('checks');
+  });
+
+  it('a sandbox that cannot be built refuses the release (fails closed) and alerts once', async () => {
+    const dir = await prHead('2027_x.sql', NOTES_SQL);
+    const broken = { ...apply, vetSandbox: async () => { order.push('sandbox'); throw new Error('Cannot connect to the Docker daemon'); } };
+    for (let n = 0; n < 2; n++)
+      await expect(rel(pr(dir, ['supabase/migrations/2027_x.sql']), broken)).rejects.toThrow(/sandbox could not be built.*fails closed/);
+    expect(order).toEqual(['checkout', 'diff', 'sandbox', 'checkout', 'diff', 'sandbox']);
+    const a = await alerts();
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatch(/^The migration sandbox could not be built for PR #7 \(sha1\), so its release was refused: Error: Cannot connect to the Docker daemon/);
   });
 
   it('scans every migration the clone changes against main, not only the ones the PR lists', async () => {

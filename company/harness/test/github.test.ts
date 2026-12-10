@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, chmod, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, chmod, readFile, symlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -195,6 +195,10 @@ describe('realGitHub git', () => {
     await mkdir(join(seed, 'supabase/migrations'), { recursive: true });
     await mkdir(join(seed, 'src'), { recursive: true });
     await writeFile(join(seed, 'supabase/migrations/2027_notes.sql'), 'create table notes (id int);\n');
+    await mkdir(join(seed, 'supabase/migrations/sub'), { recursive: true });
+    await writeFile(join(seed, 'supabase/migrations/sub/2027_nested.sql'), 'create table nested (id int);\n');
+    await writeFile(join(seed, 'supabase/migrations/README.md'), 'notes\n');
+    await writeFile(join(seed, 'supabase/migrations/2027_upper.SQL'), 'create table upper (id int);\n');
     await writeFile(join(seed, 'src/notes.ts'), 'export const notes = 1;\n');
     await writeFile(join(seed, 'company/harness/src/x.ts'), 'export const x = 2;\n');
     g(seed, 'add', '-A');
@@ -208,6 +212,28 @@ describe('realGitHub git', () => {
     expect(g(r.origin, 'show', 'refs/heads/main:company/harness/src/x.ts')).toBe('export const x = 1;\n');
     expect(g(r.origin, 'show', 'refs/heads/main:supabase/migrations/2027_notes.sql')).toBe('create table notes (id int);\n');
     expect(g(r.origin, 'log', '-1', '--format=%s', 'refs/heads/main').trim()).toMatch(/^Revert .*release failed/);
+  });
+
+  it("reads main's migrations from the harness clone: top-level regular .sql files only, in name order", async () => {
+    const r = await repos();
+    const seed = join(r.root, 'seed');
+    await mkdir(join(seed, 'supabase/migrations/sub'), { recursive: true });
+    await writeFile(join(seed, 'supabase/migrations/20270102_b.sql'), 'create table b (id int);\n');
+    await writeFile(join(seed, 'supabase/migrations/20270101_a.sql'), 'create table a (id int);\n');
+    await writeFile(join(seed, 'supabase/migrations/sub/20270103_c.sql'), 'create table c (id int);\n');
+    await writeFile(join(seed, 'supabase/migrations/notes.md'), 'x\n');
+    await symlink('20270101_a.sql', join(seed, 'supabase/migrations/20270104_link.sql'));
+    g(seed, 'add', '-A');
+    g(seed, 'commit', '--quiet', '-m', 'migrations');
+    g(seed, 'push', '--quiet', r.origin, 'HEAD:refs/heads/main');
+    // The harness clone's own worktree is stale and holds a planted file: neither is read.
+    await mkdir(join(r.harness, 'supabase/migrations'), { recursive: true });
+    await writeFile(join(r.harness, 'supabase/migrations/20270105_planted.sql'), 'drop table a;\n');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    expect(await gh.mainMigrations()).toEqual([
+      { name: 'supabase/migrations/20270101_a.sql', sql: 'create table a (id int);\n' },
+      { name: 'supabase/migrations/20270102_b.sql', sql: 'create table b (id int);\n' },
+    ]);
   });
 
   it('aborts a revert that conflicts, leaving the harness clone clean', async () => {

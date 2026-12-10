@@ -160,7 +160,7 @@ describe('vetMigration', () => {
     'create function f() returns int language sql security definer as $$ select count(*)::int from essays $$; revoke execute on function f() from public, anon; grant execute on function f() to authenticated;',
     'create function f(a int) returns int language sql security definer as $$ select count(*)::int from essays $$; create function f(a text) returns int language sql security definer as $$ select 1 $$; revoke execute on function f(text) from public, anon;',
     // and around them
-    `${W0} create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function wipe0();`,
+    `${W0} create trigger t before insert on essays for each row execute function wipe0();`,
     `${W0} create function wrap() returns int language sql as $$ select wipe0() $$; alter table essays add column z int default 1 check (wrap() > 0);`,
     `${W0} create function peek() returns int language sql security definer as $$ select wipe0() $$; revoke execute on function peek() from public, anon;`,
     'alter table essays add column price int check (price >= 0);',
@@ -173,6 +173,34 @@ describe('vetMigration', () => {
     'create policy p on essays as restrictive for select using (essays.user_id = auth.uid());',
     "create type t as (a int); comment on type t is 'x' || 'y';",
     "create table vaulted (a text default vault.read());",
+    // round 4: if not exists is refused outright (an existing table would pass for a new one)
+    "create table if not exists public.notes (id uuid primary key, body text not null default '');" + rls('notes'),
+    'create table if not exists essays (id int); alter table essays enable row level security; create policy leak on essays for select to anon using (true); grant select on essays to anon;',
+    'create table if not exists essays (id int); alter table essays enable row level security; create policy p on essays for select using (true); alter table essays add column z int check (z > 0);',
+    'create index if not exists notes_user_idx on public.notes (user_id);',
+    'create unique index if not exists notes_body on notes (body);',
+    'create sequence if not exists s;',
+    // round 4: a function the change creates, or attribute notation, in an index or new column of an existing table
+    "create function w(c ct) returns int language sql as $$ select existing_writer() $$; alter table essays add column z int default ('(1)'::ct).w;",
+    "create function w(c ct) returns int language sql as $$ select existing_writer() $$; alter table essays add column z int default (''::ct).w;",
+    "create function w(c ct) returns int language sql as $$ select setval('essays_id_seq', 1000)::int $$; alter table essays add column z int default ('(1)'::ct).w;",
+    'create function w(e essays) returns int language sql immutable as $$ select public.existing_writer() $$; create index on essays ((essays.w));',
+    'create function w(e essays) returns int language sql immutable as $$ select existing_writer() $$; create index on essays (((essays).w));',
+    "create function w(e essays) returns int language sql immutable as $$ select pg_catalog.setval('public.essays_id_seq', 1000)::int $$; create index on essays ((essays.w));",
+    'create function w(e essays) returns int language plpgsql immutable as $$ begin return public.existing_writer(); end $$; create index on essays ((essays.w));',
+    'create function w(x int) returns int language sql immutable as $$ select x $$; create index on essays ((w(n)));',
+    'create function w(x int) returns int language sql immutable as $$ select x $$; alter table essays add column z int default 1 check (w(z) > 0);',
+    'alter table essays add column z int default (row(1)::ct).w;',
+    'create index on essays (id) where (essays).w is null;',
+    'alter table essays add column z int default 1, add column y int default (essays.w);',
+    // round 4: policies on existing tables may not contain select
+    'create policy p on essays as restrictive for update using (1 in (select x from v));',
+    'create policy p on essays as restrictive for select using (body in (select body from essays));',
+    'create policy no_guests on essays as restrictive for insert to authenticated with check ((select auth.uid()) is not null);',
+    'create policy "no_guest_delete" on public.essays as restrictive for delete to authenticated using ((select auth.uid()) is not null);',
+    // a reference that changes existing rows
+    'create table folders (id int primary key);' + rls('folders') + ' alter table essays add column folder int references folders(id) on update cascade;',
+    'create table folders (id int primary key);' + rls('folders') + ' alter table essays add column folder int default 1 references folders(id) on delete set default;',
   ])('refuses %s', sql => {
     expect(vetMigration(sql)).not.toBeNull();
   });
@@ -200,17 +228,17 @@ describe('vetMigration', () => {
     // a security-invoker body may write: it runs later, as its caller, under the caller's policies
     'create function archive_note(n int) returns void language plpgsql as $$ begin update notes set archived = true where id = n; delete from drafts where note = n; end $$;',
     'create function f() returns void language plpgsql as $$ begin insert into notes default values; end $$; create or replace function f() returns void language sql as $$ select 1 $$;',
-    'create policy no_guests on essays as restrictive for insert to authenticated with check ((select auth.uid()) is not null);',
-    'create policy "no_guest_delete" on public.essays as restrictive for delete to authenticated using ((select auth.uid()) is not null);',
+    'create policy no_guests on essays as restrictive for insert to authenticated with check (auth.uid() is not null);',
+    'create policy "no_guest_delete" on public.essays as restrictive for delete to authenticated using (auth.role() = \'authenticated\');',
     `create table notes (id int);${rls('notes')} alter publication supabase_realtime add table notes;`,
     'create table notes (id uuid primary key default gen_random_uuid(), at timestamptz default now(), price numeric(10, 2) check (price >= 0), tag varchar(20), owner uuid default auth.uid());'
       + rls('notes'),
     // E'\'' keeps the quote inside the string, so this is one harmless create table
     `create table x (a text default E'\\'); drop table essays; --');${rls('x')}`,
     // the reviewer's realistic set (probe6), each new table with row level security and a policy
-    "create table if not exists public.notes (id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users(id) on delete cascade, body text not null default '', created_at timestamptz not null default now());"
+    "create table public.notes (id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users(id) on delete cascade, body text not null default '', created_at timestamptz not null default now());"
       + rls('notes'),
-    'create index if not exists notes_user_idx on public.notes (user_id);',
+    'create index notes_user_idx on public.notes (user_id);',
     'alter table public.essays add column if not exists draft text;',
     'create table public.notes (id int, user_id uuid); alter table public.notes enable row level security; create policy "Users read own notes" on public.notes for select to authenticated using ((select auth.uid()) = user_id);',
     'create table public.notes (id int, user_id uuid); create policy "Owners can delete" on public.notes for delete using (auth.uid() = user_id); alter table notes enable row level security;',
@@ -225,6 +253,17 @@ describe('vetMigration', () => {
     'create function f(p_id uuid) returns boolean language sql stable as $$ select exists(select 1 from public.essays e where e.id = p_id and e.user_id = auth.uid()) $$;',
     '-- just a comment\n',
     STUDY_GOALS,
+    // round 4: a writing invoker trigger function on a table the change creates
+    `${W0} create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function wipe0();`,
+    'create table n (id int); create table audit (id int);' + rls('n') + rls('audit')
+      + ' create function log_n() returns trigger language plpgsql as $$ begin insert into audit values (new.id); return new; end $$;'
+      + ' create trigger t after insert on n for each row execute function log_n();',
+    // round 4: on delete set null on an existing table; qualified types and casts are not attribute notation
+    'create table folders (id int primary key);' + rls('folders') + ' alter table essays add column folder int references public.folders(id) on delete set null;',
+    "create type public.mood as enum ('a', 'b'); alter table public.essays add column mood public.mood default 'a'::public.mood;",
+    'create index on public.essays (lower(body)) where body is not null;',
+    'alter table essays add column ratio numeric(4, 2) default 1.5;',
+    "create function touch() returns trigger language plpgsql as $$ begin new.updated_at := now(); return new; end $$; alter table essays add column touched timestamptz default now();",
   ])('allows %s', sql => {
     expect(vetMigration(sql)).toBeNull();
   });

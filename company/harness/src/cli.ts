@@ -13,6 +13,7 @@ import { realGitHub, noGitHub } from './github.js';
 import { dispatch } from './dispatch.js';
 import { runShift } from './shift.js';
 import { makeRelease } from './release.js';
+import { supabaseSandbox } from './sandbox-supabase.js';
 import { compactEvents, exportTables } from './nightly.js';
 import { enqueue, PRIORITY } from './jobs.js';
 import { boostCommand } from './boost.js';
@@ -52,8 +53,15 @@ try {
       await ensureClone(workDir);
       await ensureClone(harnessGitDir);
       const liveUrl = env.LIVE_URL || '';
+      const pkg = join(harnessDir, 'company/harness');
       const real = makeRelease({
         sql, gh, cfg, liveUrl,
+        // main's schema comes from the harness clone's origin/main, never from the worker's tree or the PR.
+        vetSandbox: supabaseSandbox({
+          supabaseBin: join(pkg, 'node_modules/.bin/supabase'), cwd: pkg,
+          env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' },
+          mainMigrations: () => gh.mainMigrations(),
+        }),
         applyMigrations: async (dir) => {
           if (!env.QUAD_DB_URL) throw new Error('QUAD_DB_URL is not set, so migrations cannot be applied');
           // The PR's own supabase/ folder is never the workdir: its config.toml and .env would load next to the password.
@@ -72,7 +80,6 @@ try {
             const url = new URL(env.QUAD_DB_URL);
             const password = decodeURIComponent(url.password);
             url.password = '';
-            const pkg = join(harnessDir, 'company/harness');
             await exec(join(pkg, 'node_modules/.bin/supabase'), ['db', 'push', '--workdir', proj, '--db-url', url.toString(), '--yes'],
               { cwd: pkg, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', PGPASSWORD: password }, timeout: 10 * 60_000 });
           } finally {

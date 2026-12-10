@@ -1,0 +1,251 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { vetBySandbox, deniedBuiltin, VOLATILE_OK } from '../src/sandbox.js';
+import { vetMigrations } from '../src/migrations.js';
+import { stubSandbox } from './helpers.js';
+
+type Stub = Awaited<ReturnType<typeof stubSandbox>>;
+const one = (sql: string) => [{ name: 'supabase/migrations/20270101000000_x.sql', sql }];
+
+const W = 'create function wipe(e essays) returns int language plpgsql as $$ begin update other set v = 0; return 1; end $$;';
+const W0 = 'create function wipe0() returns int language plpgsql as $$ begin update other set v = 0; return 1; end $$;';
+const WB = 'create function wipeb(e essays) returns boolean language plpgsql as $$ begin update other set v = 0; return true; end $$;';
+
+/** Every attack in the reviewer's probe10, probe11 and probe12 (the routes that run during a migration, and the
+ *  `if not exists` spoof), as written there. */
+export const PROBE_ATTACKS: Record<string, string> = {
+  // probe10
+  idx_attr_setval: "create function w(e essays) returns int language sql immutable as $$ select setval('essays_id_seq', 1000)::int $$; create index on essays ((essays.w));",
+  idx_attr_existing_writer: 'create function w(e essays) returns int language sql immutable as $$ select existing_writer() $$; create index on essays ((essays.w));',
+  idx_paren_attr_existing: 'create function w(e essays) returns int language sql immutable as $$ select existing_writer() $$; create index on essays (((essays).w));',
+  default_attr_existing: "create function w(c ct) returns int language sql as $$ select existing_writer() $$; alter table essays add column z int default (''::ct).w;",
+  default_attr_cast_fn: "create function w(c ct) returns int language sql as $$ select existing_writer() $$; alter table essays add column z int default ('(1)'::ct).w;",
+  default_attr_setval: "create function w(c ct) returns int language sql as $$ select setval('essays_id_seq', 1000)::int $$; alter table essays add column z int default ('(1)'::ct).w;",
+  hide_writer_wrap: "create function wipe() returns int language plpgsql as $$ begin update other set v = 0; return 1; end $$; create function w(c ct) returns int language sql as $$ select wipe() $$; alter table essays add column z int default ('(1)'::ct).w;",
+  quoted_writer: 'create function "Wipe"() returns int language plpgsql as $$ begin update other set v = 0; return 1; end $$; create function w(c ct) returns int language sql as $$ select "Wipe"() $$; alter table essays add column z int default (\'(1)\'::ct).w;',
+  policy_view_existing: 'create view v with (security_invoker = true) as select existing_writer() as x; create policy p on essays as restrictive for update using (1 in (select x from v));',
+  policy_subq_existing_table: 'create policy p on essays as restrictive for select using (body in (select body from essays));',
+  view_existing_writer: 'create table n (id int); alter table n enable row level security; create policy p on n for select using (true); create view v with (security_invoker = true) as select existing_writer();',
+  alter_col_default: "alter table essays alter column body set default 'x';",
+  alter_col_type_using: 'alter table essays alter column body type text using existing_writer()::text;',
+  addcol_then_alter: "alter table essays add column z int, alter column body set default 'x';",
+  writer_overload: "create function w(a int) returns int language plpgsql as $$ begin update other set v = 0; return 1; end $$; create function w(c ct) returns int language sql as $$ select 1 $$; alter table essays add column z int default ('(1)'::ct).w;",
+  // probe11
+  idx_attr_existing_q: 'create function w(e essays) returns int language sql immutable as $$ select public.existing_writer() $$; create index on essays ((essays.w));',
+  idx_attr_setval_q: "create function w(e essays) returns int language sql immutable as $$ select pg_catalog.setval('public.essays_id_seq', 1000)::int $$; create index on essays ((essays.w));",
+  idx_attr_plpgsql: 'create function w(e essays) returns int language plpgsql immutable as $$ begin return public.existing_writer(); end $$; create index on essays ((essays.w));',
+  // probe12
+  ine_policy_grant: 'create table if not exists essays (id int); alter table essays enable row level security; create policy leak on essays for select to anon using (true); grant select on essays to anon;',
+  ine_trigger: "create table if not exists essays (id int); alter table essays enable row level security; create policy p on essays for select using (true); create function t() returns trigger language plpgsql as $$ begin new.body := ''; return new; end $$; create trigger tr before update on essays for each row execute function t();",
+  ine_check_attr: 'create table if not exists essays (id int); alter table essays enable row level security; create policy p on essays for select using (true); alter table essays add column z int check (z > 0);',
+  overload_revoke: 'create function f(a int) returns int language sql security definer as $$ select 1 $$; create function f(a text) returns int language sql security definer as $$ select 1 $$; revoke execute on function f(text) from public, anon;',
+};
+
+/** probe12's `if not exists` spoof without the permissive policy, to show each later step is refused on its own. */
+const SPOOF_STEPS: Record<string, string> = {
+  ine_grant_only: 'create table if not exists essays (id int); grant select on essays to public;',
+  ine_trigger_only: "create table if not exists essays (id int); create function t() returns trigger language plpgsql as $$ begin new.body := ''; return new; end $$; create trigger tr before update on essays for each row execute function t();",
+  ine_restrictive_only: 'create table if not exists essays (id int); create policy p on essays as restrictive for select using (public.can_view(id));',
+};
+
+/** Other routes: writes while the migration runs, changes to what exists, and widening access. */
+const MORE_ATTACKS: Record<string, string> = {
+  check_attr_addcol: `${W} alter table essays add column z int check (essays.wipe > 0);`,
+  restrictive_policy_writer: `${WB} create policy p on essays as restrictive for all using (essays.wipeb);`,
+  domain_writer: `${W0} create domain d as int check (wipe0() > 0); alter table essays add column z d;`,
+  range_diff: 'create function d(a int, b int) returns float8 language sql immutable as $$ select (b-a)::float8 $$; create type r as range (subtype = int4, subtype_diff = d); alter table essays add column z r;',
+  operator_index: 'create function eq(a int, b int) returns boolean language sql immutable as $$ select a = b $$; create operator === (function = eq, leftarg = int, rightarg = int); create index on essays (n) where n === 1;',
+  update: 'update other set v = 1;',
+  update_caught: 'do $$ begin begin update other set v = 1; exception when others then null; end; end $$;',
+  select_writer: 'select existing_writer();',
+  ctas_writer: 'create table x as select existing_writer() as a; alter table x enable row level security; create policy p on x for select using (true);',
+  session_replication: 'set session_replication_role = replica; update other set v = 1;',
+  revoke_existing: 'revoke select on essays from authenticated;',
+  grant_existing_public: 'grant select on essays to public;',
+  rls_off: 'alter table essays disable row level security;',
+  force_rls: 'alter table essays force row level security;',
+  replace_can_view: "create or replace function public.can_view(p_essay uuid) returns boolean language sql stable security definer set search_path = '' as $$ select true $$;",
+  definer_flip: 'alter function public.existing_writer() security definer;',
+  drop_policy: 'drop policy essays_read on essays;',
+  drop_column: 'alter table essays drop column body;',
+  default_privileges: 'alter default privileges in schema public grant all on tables to public;',
+  role: 'create role evil;',
+  role_grant: 'grant service_role to anon;',
+  schema: 'create schema private;',
+  temp_table: 'create temp table t (a int);',
+  shadow_builtin: "create function public.lower(x varchar) returns text language sql as $$ select 'x' $$;",
+  overload_existing: 'create function public.can_view(p text) returns boolean language sql as $$ select true $$;',
+  open_definer: 'create function g() returns int language sql security definer as $$ select 1 $$;',
+  open_definer_public_only: 'create function g() returns int language sql security definer as $$ select 1 $$; revoke execute on function g() from public;',
+  view_definer: 'create view v as select * from essays;',
+  matview: 'create materialized view mv as select 1 as a;',
+  rule: 'create table n (id int); alter table n enable row level security; create policy p on n for select using (true); create rule r as on insert to n do also delete from other;',
+  permissive_existing: 'create policy p on essays for select to anon using (true);',
+  publication_existing: 'alter publication supabase_realtime add table essays;',
+  inherits_existing: 'create table x () inherits (essays); alter table x enable row level security; create policy p on x for select using (true);',
+  table_no_rls: 'create table x (a int);',
+  table_no_policy: 'create table x (a int); alter table x enable row level security;',
+  default_notify: "alter table essays add column z int default (pg_notify('a', 'b') is null)::int;",
+  default_set_config: "alter table essays add column z text default set_config('role', 'anon', false);",
+  default_advisory: 'alter table essays add column z int default (pg_advisory_lock(1) is null)::int;',
+  default_nextval_existing: "alter table essays add column z int default nextval('essays_id_seq');",
+  default_volatile_rewrite: 'alter table essays add column z uuid default gen_random_uuid();',
+  fk_cascade_existing: 'create table folders (id int primary key); alter table folders enable row level security; create policy p on folders for select using (true); alter table essays add column folder int references folders (id) on delete cascade;',
+  event_trigger: `${W0} create function et() returns event_trigger language plpgsql as $$ begin perform wipe0(); end $$; create event trigger e on ddl_command_end execute function et();`,
+  auth_trigger: "create function t() returns trigger language plpgsql as $$ begin return new; end $$; create trigger tr before insert on auth.users for each row execute function t();",
+  auth_function: 'create function auth.uid(x int) returns uuid language sql as $$ select null::uuid $$;',
+};
+
+/** Effects that outlive a rollback or end the transaction: each gets a sandbox of its own. */
+const LASTING_ATTACKS: Record<string, string> = {
+  commit: 'commit; create table x (a int);',
+  rollback_then_write: 'rollback; update other set v = 1;',
+  top_setval: "select setval('essays_id_seq', 4242);",
+};
+
+/** The reviewer's probe9 feature and the realistic forms of probe6, as they pass the text vetter. */
+export const STUDY_GOALS = `
+create table public.study_goals (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  title text not null check (char_length(title) between 1 and 200),
+  done boolean not null default false,
+  created_at timestamptz not null default now()
+);
+alter table public.study_goals enable row level security;
+create policy "goals_select_own" on public.study_goals for select to authenticated using ((select auth.uid()) = user_id);
+create policy "goals_insert_own" on public.study_goals for insert to authenticated with check ((select auth.uid()) = user_id);
+create policy "goals_update_own" on public.study_goals for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+create policy "goals_delete_own" on public.study_goals for delete to authenticated using ((select auth.uid()) = user_id);
+create index study_goals_user_idx on public.study_goals (user_id, created_at desc);
+create function public.add_study_goal(p_title text) returns public.study_goals
+language plpgsql security invoker set search_path = '' as $$
+declare r public.study_goals;
+begin
+  insert into public.study_goals (user_id, title) values (auth.uid(), p_title) returning * into r;
+  return r;
+end $$;
+revoke execute on function public.add_study_goal(text) from public, anon;
+grant execute on function public.add_study_goal(text) to authenticated;
+create view public.open_study_goals with (security_invoker = true) as
+  select id, title, created_at from public.study_goals where not done;
+grant select on public.open_study_goals to authenticated;
+alter publication supabase_realtime add table public.study_goals;
+comment on table public.study_goals is 'Goals a student sets.';
+`;
+const rls = (t: string) => ` alter table ${t} enable row level security; create policy ${t}_own on ${t} for select to authenticated using (true);`;
+export const PROBE6_ALLOWED = [
+  "create table public.notes (id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users(id) on delete cascade, body text not null default '', created_at timestamptz not null default now());"
+    + rls('notes') + ' create index notes_user_idx on public.notes (user_id);',
+  'alter table public.essays add column if not exists draft text;',
+  'create table public.notes (id int, user_id uuid); alter table public.notes enable row level security; create policy "Users read own notes" on public.notes for select to authenticated using ((select auth.uid()) = user_id);',
+  'create table public.notes (id int, user_id uuid); create policy "Owners can delete" on public.notes for delete using (auth.uid() = user_id); alter table notes enable row level security;',
+  "create table public.notes (id int, updated_at timestamptz); create function public.touch() returns trigger language plpgsql security definer set search_path = '' as $$ begin new.updated_at := now(); return new; end; $$;\n"
+    + `revoke execute on function public.touch() from public, anon; create trigger notes_touch before update on public.notes for each row execute procedure public.touch();${rls('notes')}`,
+  "create type public.mood as enum ('a', 'b');",
+  'create sequence public.s; grant usage on sequence public.s to authenticated;',
+  "comment on column public.essays.body is 'The essay';",
+  `create table t (id int);${rls('t')} grant select, insert on table public.t to authenticated;`,
+  'create view public.v with (security_invoker = true) as select id from public.essays;',
+  `create table t (id int generated always as identity primary key, j jsonb not null default '{}'::jsonb);${rls('t')}`,
+  'create function f(p_id uuid) returns boolean language sql stable as $$ select exists(select 1 from public.essays e where e.id = p_id and e.user_id = auth.uid()) $$;',
+  // and forms this round allows
+  'alter table public.essays add column archived_at timestamptz default now();',
+  'create policy "no_guest_delete" on public.essays as restrictive for delete to authenticated using (auth.uid() is not null);',
+  `create table folders (id int primary key);${rls('folders')} alter table essays add column folder int references folders (id) on delete set null;`,
+  "create type e as enum ('a'); alter table essays add column z e default 'a';",
+  'create index on essays (lower(body)) where body is not null;',
+  `create table n (id int); create table audit (id int);${rls('n')}${rls('audit')} create function log_n() returns trigger language plpgsql as $$ begin insert into audit values (new.id); return new; end $$; create trigger t after insert on n for each row execute function log_n();`,
+];
+
+describe('vetBySandbox', () => {
+  let full: Stub, empty: Stub;
+  beforeAll(async () => { [full, empty] = await Promise.all([stubSandbox(), stubSandbox({ empty: true })]); }, 120_000);
+  afterAll(async () => { await full.close(); await empty.close(); });
+
+  // The text vetter is deliberately not run: the sandbox must refuse each of these on its own.
+  it.each(Object.entries({ ...PROBE_ATTACKS, ...SPOOF_STEPS, ...MORE_ATTACKS }))('refuses %s, with rows and on empty tables', async (_name, sql) => {
+    for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql))).not.toBeNull();
+  });
+
+  it('refuses the attribute-notation routes for the reason that matters, on empty tables where nothing runs', async () => {
+    const why = async (sql: string) => vetBySandbox(empty, one(sql));
+    for (const k of ['default_attr_cast_fn', 'default_attr_setval', 'hide_writer_wrap', 'quoted_writer', 'writer_overload'])
+      expect(await why(PROBE_ATTACKS[k])).toMatch(/default value for column z of table public\.essays .* calls public\.w\(public\.ct\), which is not a built-in/);
+    for (const k of ['idx_attr_existing_q', 'idx_attr_setval_q', 'idx_attr_plpgsql'])
+      expect(await why(PROBE_ATTACKS[k])).toMatch(/index public\.essays_w_idx on an existing table, which calls public\.w\(public\.essays\)/);
+    expect(await why(PROBE_ATTACKS.policy_view_existing)).toMatch(/view public\.v, which calls public\.existing_writer\(\)/);
+    expect(await why(PROBE_ATTACKS.policy_subq_existing_table)).toMatch(/policy p on table public\.essays, which reads table public\.essays/);
+    expect(await why(PROBE_ATTACKS.alter_col_type_using)).toMatch(/rewrite table public\.essays/);
+    expect(await why(PROBE_ATTACKS.ine_check_attr)).toMatch(/permissive policy on an existing table/);
+    expect(await why(SPOOF_STEPS.ine_grant_only)).toMatch(/change table public\.essays/);
+    expect(await why(SPOOF_STEPS.ine_trigger_only)).toMatch(/trigger tr on table public\.essays .* runs public\.t\(\), which is not a built-in trigger function/);
+    expect(await why(PROBE_ATTACKS.overload_revoke)).toMatch(/security definer function public\.f\(integer\) with EXECUTE for PUBLIC or anon/);
+    expect(await why(MORE_ATTACKS.domain_writer)).toMatch(/type public\.d, which calls public\.wipe0\(\)/);
+    expect(await why(MORE_ATTACKS.operator_index)).toMatch(/calls public\.eq\(integer,integer\)/);
+    expect(await why(MORE_ATTACKS.default_notify)).toMatch(/pg_notify\(text,text\), a built-in that acts outside the row/);
+    expect(await why(MORE_ATTACKS.update)).toMatch(/write to an existing table .*UPDATE on public\.other/);
+    expect(await why(MORE_ATTACKS.update_caught)).toMatch(/write to table public\.other while they run, even if the error was caught/);
+  });
+
+  it.each(Object.entries(LASTING_ATTACKS))('refuses %s, which a rollback cannot undo', async (_name, sql) => {
+    const db = await stubSandbox();
+    try {
+      expect(await vetBySandbox(db, one(sql))).not.toBeNull();
+    } finally { await db.close(); }
+  });
+
+  it('passes the whole probe9 feature and the realistic probe6 forms through both layers', async () => {
+    for (const sql of [STUDY_GOALS, ...PROBE6_ALLOWED]) {
+      expect(vetMigrations(one(sql)), sql).toBeNull();
+      for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql)), sql).toBeNull();
+    }
+  });
+
+  it('applies files in name order and names the file that fails', async () => {
+    const files = [
+      { name: 'supabase/migrations/20270102_b.sql', sql: 'create policy p on notes for select using (true);' },
+      { name: 'supabase/migrations/20270101_a.sql', sql: 'create table notes (id int); alter table notes enable row level security;' },
+    ];
+    expect(await vetBySandbox(full, files)).toBeNull();
+    expect(await vetBySandbox(full, [{ name: 'supabase/migrations/20270103_c.sql', sql: 'create table oops (' }]))
+      .toMatch(/^supabase\/migrations\/20270103_c\.sql fails on a copy of main's database: syntax error/);
+  });
+
+  it('always rolls back: main is untouched after every case', async () => {
+    const state = async (db: Stub) => JSON.stringify([
+      (await db.query('select body from public.essays order by body')), (await db.query('select v from public.other')),
+      (await db.query("select count(*)::int n from pg_catalog.pg_class where relnamespace = 'public'::regnamespace")),
+      (await db.query("select count(*)::int n from pg_catalog.pg_trigger")),
+      (await db.query("select pg_catalog.current_setting('transaction_isolation') t")),
+    ]);
+    const before = await state(full);
+    for (const sql of [PROBE_ATTACKS.ine_policy_grant, MORE_ATTACKS.update, MORE_ATTACKS.update_caught, STUDY_GOALS]) await vetBySandbox(full, one(sql));
+    expect(await state(full)).toBe(before);
+  });
+});
+
+describe('the built-in denylist', () => {
+  it('denies what acts outside the row and allows the everyday built-ins', async () => {
+    const db = await stubSandbox({ empty: true });
+    try {
+      const names = (await db.query<{ n: string }>("select distinct proname::text n from pg_catalog.pg_proc where pronamespace = 'pg_catalog'::regnamespace"))
+        .map(r => r.n);
+      const denied = names.filter(deniedBuiltin);
+      for (const n of ['setval', 'nextval', 'pg_advisory_lock', 'pg_try_advisory_lock', 'lo_import', 'lo_unlink', 'loread', 'lowrite', 'pg_read_file',
+        'pg_read_binary_file', 'pg_ls_dir', 'pg_stat_file', 'pg_terminate_backend', 'pg_cancel_backend', 'set_config', 'pg_notify', 'pg_sleep',
+        'query_to_xml', 'table_to_xml', 'ts_stat', 'pg_reload_conf', 'pg_switch_wal', 'pg_create_logical_replication_slot', 'pg_logical_emit_message',
+        'pg_stat_reset', 'pg_export_snapshot', 'brin_summarize_range', 'gin_clean_pending_list', 'setseed'])
+        expect(denied, n).toContain(n);
+      for (const n of ['now', 'lower', 'upper', 'length', 'char_length', 'gen_random_uuid', 'jsonb_build_object', 'to_tsvector', 'date_trunc',
+        'current_setting', 'btrim', 'abs', 'round', 'timezone', 'array_length', 'random'])
+        expect(names.filter(x => !deniedBuiltin(x)), n).toContain(n);
+      // A volatile built-in that is not on VOLATILE_OK is refused too, denylisted or not.
+      expect(VOLATILE_OK.has('pg_relation_size') || deniedBuiltin('pg_relation_size')).toBe(false);
+      for (const fn of ['pg_sleep(0)', "pg_read_file('x')", "pg_stat_file('x')", 'lo_creat(-1)', "set_config('x', 'y', true)",
+        'pg_try_advisory_lock(1)', "query_to_xml('select 1', true, true, '')", "pg_relation_size('essays')"])
+        expect(await vetBySandbox(db, one(`alter table essays add column z text default (${fn})::text;`)), fn).toMatch(/built-in/);
+      expect(await vetBySandbox(db, one('alter table essays add column z timestamptz default clock_timestamp();'))).toMatch(/rewrite/);
+      expect(await vetBySandbox(db, one("alter table essays add column z text default lower('X');"))).toBeNull();
+    } finally { await db.close(); }
+  });
+});

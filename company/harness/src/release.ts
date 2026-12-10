@@ -15,6 +15,9 @@ export interface ReleaseDeps {
   sql: Sql; gh: GitHubPort; cfg: ChecksConfig; liveUrl: string;
   /** Applies the migrations of the PR head checked out at `dir`, a harness-owned clone. */
   applyMigrations: (dir: string) => Promise<void>;
+  /** The semantic gate: runs the change's top-level migration files on a sandbox holding main's schema and returns
+   *  why they can't be released, or null. Throws if no sandbox can be built; the release then refuses (fails closed). */
+  vetSandbox: (files: { name: string; sql: string }[], beat?: () => void) => Promise<string | null>;
   fetchFn?: typeof fetch;
   /** How long to wait for the production deploy. Default 10 minutes, below the shift's 15-minute stall watchdog. */
   deployTimeoutMs?: number;
@@ -59,6 +62,11 @@ async function checkSupabaseTree(root: string): Promise<void> {
 export function makeRelease(d: ReleaseDeps) {
   const say = (w: WorkItem, by: string, kind: 'summary' | 'alert', body: string) =>
     d.sql.q('insert into messages (work_item, author, kind, body) values ($1,$2,$3,$4)', [w.id, by, kind, body]);
+  /** An alert for this item, unless one starting with `key` is already posted (a retried release must not repeat it). */
+  const alertOnce = async (w: WorkItem, by: string, key: string, rest: string) => {
+    const seen = await d.sql.q("select 1 from messages where work_item = $1 and kind = 'alert' and starts_with(body, $2) limit 1", [w.id, key]);
+    if (!seen.length) await say(w, by, 'alert', key + rest);
+  };
 
   /** Status 200 on / and the app's root element, within the time limit. */
   async function liveOk(): Promise<boolean> {
@@ -133,6 +141,25 @@ export function makeRelease(d: ReleaseDeps) {
       }
       const why = vetMigrations(files);
       if (why) throw new Refusal(`${why} Migrations may only add.`);
+      // Then by effect: the files db push reads (directly in supabase/migrations) run on a copy of main's database.
+      const top = files.filter(f => /^supabase\/migrations\/[^/]+$/.test(f.name));
+      if (top.length) {
+        const key = `The migration sandbox refused PR #${w.pr} (${info.headSha.slice(0, 7)})`;
+        let semantic: string | null;
+        try {
+          beat?.();
+          semantic = await d.vetSandbox(top, beat);
+        } catch (e) {
+          await alertOnce(w, by, `The migration sandbox could not be built for PR #${w.pr} (${info.headSha.slice(0, 7)}), so its release was refused`,
+            `: ${String(e).slice(0, 300)}. Nothing was applied or merged. Check Docker and the supabase CLI on the runner.`);
+          throw new Refusal('The migration sandbox could not be built, so nothing was applied or merged (the release fails closed). An alert is posted. End your shift.');
+        }
+        beat?.();
+        if (semantic) {
+          await alertOnce(w, by, key, `: ${semantic.slice(0, 600)} Nothing was applied or merged.`);
+          throw new Refusal(`${semantic} Migrations may only add.`);
+        }
+      }
       migrations = files.map(f => f.name);
       if (migrations.length) { beat?.(); await d.applyMigrations(dir); beat?.(); }
     }

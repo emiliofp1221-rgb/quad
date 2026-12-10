@@ -223,11 +223,28 @@ function signature(text: string): string {
 /** Whether `text` mentions `name` as a whole word: a call `f(`, or the attribute forms `x.f` and `(x).f`. */
 const mentions = (text: string, name: string) => new RegExp(`(^|[^a-z0-9_$])${name.replace(/\$/g, '\\$')}($|[^a-z0-9_$])`).test(text);
 
+/** Attribute notation, `x.name` or `(…).name` with no '(' after it: Postgres reads it as a call of a function named
+ *  `name` with x as its argument. Casts to qualified types (`::public.mood`) are not attribute notation. */
+function attribute(expr: string): string | null {
+  const m = /([a-z0-9_$]+|[)\]]) ?\. ?([a-z_][a-z0-9_$]*)(?![a-z0-9_$]| ?\()/.exec(expr.replace(/:: ?[a-z0-9_$.]+/g, '::t'));
+  return m ? `${/^[)\]]$/.test(m[1]) ? '(…)' : m[1]}.${m[2]}` : null;
+}
+
+/** Why an index expression or a new column on a table the change did not create can reach a function, or null. */
+function reachesFunction(expr: string, c: Change): string | null {
+  const attr = attribute(expr);
+  if (attr) return `uses attribute notation (${attr}), which calls a function on every existing row`;
+  for (const fn of c.functions) if (mentions(expr, fn)) return `uses ${fn}, a function this change creates, which would run on every existing row`;
+  return null;
+}
+
 interface Change {
   /** Objects created by a plain create (not or replace), by name, with the position of the first. */
   created: Map<string, number>;
   /** Tables the change creates. */
   tables: Set<string>;
+  /** Functions the change creates, by bare name. */
+  functions: Set<string>;
   /** Functions the change creates whose bodies write, directly or by calling another such function. */
   writers: Set<string>;
   /** Tables a permissive policy is created on. */
@@ -247,6 +264,8 @@ function vetStatement(p: Parsed, c: Change): string | null {
   let depth = 0;
   for (const ch of t) if ((depth += ch === '(' ? 1 : ch === ')' ? -1 : 0) < 0) break;
   if (depth !== 0) return 'has unbalanced parentheses';
+  if (/^create (unique )?(table|sequence|index|type)\b[^(]*?\bif not exists\b/.test(t))
+    return 'uses if not exists, which silently skips an object that already exists; create only new objects, with plain create';
   const head = permitted(t), code = permitted(p.code);
   const scan = `${head} ; ${code}`;
   const bad = FORBIDDEN.exec(scan);
@@ -272,8 +291,10 @@ function vetStatement(p: Parsed, c: Change): string | null {
     const name = bare(/^create (or replace )?function ([a-z0-9_$.]+)/.exec(t)![2]);
     if (c.writers.has(name)) return `is a security definer function that calls a function that writes; a security definer body may only read`;
   }
-  // A function whose body writes may be named only by its own create, grant, revoke and comment statements.
-  if (/^(create (table|(unique )?index|(or replace )?view|policy|trigger)|alter table)\b/.test(t))
+  // A function whose body writes may be named only by its own create, grant, revoke and comment statements, and by a
+  // trigger on a table the change creates (that table is empty and nothing in the migration inserts into it).
+  const trig = /^create trigger\b/.test(t) ? new RegExp(`^create trigger \\S+ (before|after|instead of) .*? on (only )?${NAME}`).exec(t) : null;
+  if (/^(create (table|(unique )?index|(or replace )?view|policy|trigger)|alter table)\b/.test(t) && !(trig && c.tables.has(bare(trig[3]))))
     for (const wr of c.writers) if (mentions(scan, wr)) return `uses ${wr}, which writes data; nothing that runs in a column, index, policy, view or trigger may write`;
 
   const replace = /^create or replace (function|view) ([a-z0-9_$.]+)/.exec(t);
@@ -300,6 +321,10 @@ function vetStatement(p: Parsed, c: Change): string | null {
     if (!m) return 'is an index that could not be read';
     const call = unsafeCall(permitted(m[3]));
     if (call) return `calls ${call}() in an index; indexes may only use built-ins`;
+    if (!c.tables.has(bare(m[2]))) {
+      const why = reachesFunction(permitted(m[3]), c);
+      if (why) return `is an index on ${bare(m[2])}, which this change does not create, and ${why}`;
+    }
   }
   if (/^create (or replace )?view\b/.test(t)) {
     const m = /^create (or replace )?view [a-z0-9_$.]+ (\([^()]*\) )?with \(([^()]*)\) as /.exec(t);
@@ -316,6 +341,7 @@ function vetStatement(p: Parsed, c: Change): string | null {
       for (const call of expr.matchAll(/([a-z_][a-z0-9_$.]*) ?\(/g))
         if (!POLICY_CALLS.has(call[1])) return `calls ${call[1]}() in a policy on an existing table; only auth.uid(), auth.jwt(), auth.role(), now() and current_setting() may be used there`;
       if (/[a-z0-9_$)] ?\. ?[a-z_]/.test(expr)) return 'uses dotted names in a policy on an existing table; refer to its columns by name only';
+      if (/\bselect\b/.test(expr)) return 'uses select in a policy on an existing table; use auth.uid() and the columns directly, not a subquery';
     }
   }
   if (/^create trigger\b/.test(t)) {
@@ -335,8 +361,13 @@ function vetStatement(p: Parsed, c: Change): string | null {
       if (/\bselect\b/.test(part)) return 'has a subquery in a new column';
       if (!mine && /\b(check|generated)\b/.test(part))
         return `adds a column with check or generated to ${table}, which this change does not create; those run on every existing row`;
-      if (!mine && /\bon delete (cascade|set null|set default)\b/.test(part))
-        return `adds a reference to ${table} that changes its rows when the other row is deleted; use on delete restrict or no action`;
+      if (!mine && /\bon (delete|update) (cascade|set default)\b/.test(part))
+        return `adds a reference to ${table} that changes its rows when the other row changes; use on delete set null, restrict or no action`;
+      if (!mine) {
+        const rest = part.replace(/^add column (if not exists )?[a-z0-9_$]+ [a-z0-9_$.]+/, '').replace(/\breferences [a-z0-9_$.]+/g, 'references t');
+        const why = reachesFunction(rest, c);
+        if (why) return `adds a column to ${table}, which this change does not create, and ${why}`;
+      }
       const call = unsafeCall(permitted(part).replace(/\breferences [a-z0-9_$.]+ ?\(/g, 'references ('));
       if (call) return `calls ${call}() in a new column, which would run on every existing row; use built-ins only`;
     }
@@ -367,7 +398,7 @@ function vetStatement(p: Parsed, c: Change): string | null {
 
 /** Parses the change, then collects what it creates in order. */
 function collect(parsed: Parsed[]): Change {
-  const c: Change = { created: new Map(), tables: new Set(), writers: new Set(), policies: new Set(), rls: new Set(), definers: new Map(), revoked: new Map() };
+  const c: Change = { created: new Map(), tables: new Set(), functions: new Set(), writers: new Set(), policies: new Set(), rls: new Set(), definers: new Map(), revoked: new Map() };
   const bodies = new Map<string, string>();
   for (const { stmt: { text: t }, code, index } of parsed) {
     const m = new RegExp(`^create (table (if not exists )?|view |sequence (if not exists )?|type |function )${NAME}`).exec(t);
@@ -375,6 +406,7 @@ function collect(parsed: Parsed[]): Change {
     if (m?.[1].startsWith('table')) c.tables.add(bare(m[4]));
     const f = new RegExp(`^create (or replace )?function ${NAME} ?\\(`).exec(t);
     if (f) {
+      c.functions.add(bare(f[2]));
       bodies.set(bare(f[2]), `${bodies.get(bare(f[2])) ?? ''} ; ${permitted(code)}`);
       const sig = signature(t.slice(t.indexOf(f[2], t.indexOf('function ') + 9)));
       if (/\bsecurity definer\b/.test(t) && !c.definers.has(sig)) c.definers.set(sig, index);

@@ -1,4 +1,6 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { PGlite } from '@electric-sql/pglite';
+import type { SandboxDb } from '../src/sandbox.js';
 import type { OfficeTool } from '../src/office.js';
 import { pgliteSql, type Sql } from '../src/db.js';
 import type { GitHubPort } from '../src/github.js';
@@ -21,6 +23,7 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] }),
     checkoutPr: async (pr, sha) => { calls.push(`checkoutPr ${pr}@${sha}`); return '/tmp'; },
     changedSinceMain: async () => [],
+    mainMigrations: async () => [],
     ciGreen: async () => true,
     ciState: async () => 'success',
     merge: async (pr, sha) => { calls.push(`merge ${pr}@${sha}`); return 'merged1'; },
@@ -61,3 +64,56 @@ export const msg = {
 
 /** A fake employee: call office tools by name, yield messages, honour aborts. */
 export const callTool = (tools: OfficeTool[], name: string, args: unknown) => tools.find(t => t.name === name)!.handler(args as never, {});
+
+/** What the gate needs from Supabase's local Postgres: the auth schema and its helpers, the API roles, the default
+ *  privileges that grant new tables and functions to anon, and the realtime publication. */
+export const SUPABASE_STUB = `
+create role anon nologin; create role authenticated nologin; create role service_role nologin;
+grant usage on schema public to anon, authenticated, service_role;
+create schema auth;
+create table auth.users (id uuid primary key, email text);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
+create function auth.role() returns text language sql stable as $$ select nullif(current_setting('request.jwt.claim.role', true), '')::text $$;
+create publication supabase_realtime;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+`;
+
+/** Main's schema, modelled on Quad: essays and profiles behind row level security, a security definer RLS helper
+ *  (can_view), an existing function that writes (existing_writer), a definer that writes (delete_account). */
+export const QUAD_MAIN = `
+create table public.profiles (id uuid primary key references auth.users (id) on delete cascade, display_name text);
+create sequence public.essays_id_seq;
+create table public.essays (id uuid primary key default gen_random_uuid(), n int default nextval('public.essays_id_seq'),
+  user_id uuid references auth.users (id), body text, created_at timestamptz not null default now());
+create table public.other (v int);
+alter table public.profiles enable row level security;
+alter table public.essays enable row level security;
+alter table public.other enable row level security;
+create function public.can_view(p_essay uuid) returns boolean language sql stable security definer set search_path = '' as
+  $$ select exists (select 1 from public.essays e where e.id = p_essay and e.user_id = auth.uid()) $$;
+revoke execute on function public.can_view(uuid) from public, anon;
+create policy essays_read on public.essays for select to authenticated using (public.can_view(id));
+create policy profiles_own on public.profiles for all to authenticated using (id = (select auth.uid()));
+create policy other_read on public.other for select to authenticated using (true);
+create function public.existing_writer() returns int language plpgsql as $$ begin update public.other set v = 0; return 1; end $$;
+create function public.delete_account() returns void language plpgsql security definer set search_path = '' as
+  $$ begin delete from auth.users where id = auth.uid(); end $$;
+revoke execute on function public.delete_account() from public, anon;
+create type public.ct as (a int);
+`;
+
+const ROWS = `
+insert into auth.users values ('00000000-0000-0000-0000-000000000001', 'a@example.com');
+insert into public.essays (user_id, body) values ('00000000-0000-0000-0000-000000000001', 'secret1'), ('00000000-0000-0000-0000-000000000001', 'secret2');
+insert into public.other values (5);
+`;
+
+/** A PGlite sandbox holding the Supabase stub and main's schema; with rows unless `empty` (like the production sandbox). */
+export async function stubSandbox(o: { empty?: boolean; main?: string } = {}): Promise<SandboxDb & { pg: PGlite; close(): Promise<void> }> {
+  const pg = new PGlite();
+  await pg.exec(SUPABASE_STUB + (o.main ?? QUAD_MAIN) + (o.empty ? '' : ROWS));
+  return { pg, query: async (t) => (await pg.query(t)).rows as never, exec: async (t) => { await pg.exec(t); }, close: () => pg.close() };
+}
