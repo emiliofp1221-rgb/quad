@@ -32,6 +32,14 @@ describe('guards', () => {
       expect(bash(c), c).toBeNull();
   });
 
+  it('keeps locked paths locked when the checkout itself is under /tmp', () => {
+    const tmp = '/tmp/work';
+    expect(denyReason('Write', { file_path: 'company/harness/src/shift.ts' }, tmp)).toMatch(/locked/);
+    expect(denyReason('Write', { file_path: '/tmp/work/dashboard/engine-test.md' }, tmp)).toMatch(/locked/);
+    expect(denyReason('Write', { file_path: '/tmp/work/src/app/x.ts' }, tmp)).toBeNull();
+    expect(denyReason('Write', { file_path: '/tmp/scratch.txt' }, tmp)).toBeNull();
+  });
+
   it('returns a deny decision from the hook', async () => {
     const denied: string[] = [];
     const hooks = guardHooks(cwd, (t) => denied.push(t))!;

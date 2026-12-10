@@ -40,11 +40,17 @@ describe('runShift', () => {
     const [e] = await sql.q<{ state: string }>("select state from employees where id = 'hello'");
     expect(e.state).toBe('off');
     expect(await sql.q("select 1 from events where tool = 'office.set_status'")).toHaveLength(1);
-    expect(sawOptions).toMatchObject({ model: 'sonnet', permissionMode: 'bypassPermissions', maxTurns: 30, cwd: '/srv/work' });
-    // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces the default permission mode, so every tool the employee may use is granted by name.
-    expect(sawOptions.allowedTools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep',
+    expect(sawOptions).toMatchObject({ model: 'sonnet', maxTurns: 30, cwd: '/srv/work' });
+    // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces the default permission mode: bypassPermissions would be dead, so it is not set.
+    expect(sawOptions.permissionMode).toBeUndefined();
+    expect(sawOptions.allowDangerouslySkipPermissions).toBeUndefined();
+    // The model sees only the guarded tools and the role's office tools.
+    expect(sawOptions.tools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'TodoWrite', 'TaskStop',
       'mcp__office__set_status', 'mcp__office__post', 'mcp__office__end_shift']));
-    expect(sawOptions.allowedTools).not.toContain('mcp__office__release');
+    for (const t of ['Monitor', 'Workflow', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Skill', 'mcp__office__release'])
+      expect(sawOptions.tools, t).not.toContain(t);
+    // Nothing is granted by bare name: that would skip canUseTool, which answers what the CLI asks about.
+    expect(sawOptions.allowedTools).toBeUndefined();
     expect(sawOptions.spawnClaudeCodeProcess).toBeUndefined();
     expect((sawOptions.env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
     expect((sawOptions.env as Record<string, string>).NOTEBOOK_URL).toBeUndefined();
@@ -287,6 +293,39 @@ describe('runShift', () => {
       }), 1);
       expect(await job()).toMatchObject({ state: 'running', attempts: 5, note: 'newer' });
       expect((await sql.q<{ state: string; status_line: string }>("select state, status_line from employees where id = 'hello'"))[0]).toEqual({ state: 'working', status_line: 'newer' });
+    });
+
+    it('lets the CLI run what it would otherwise ask about, except the web tools', async () => {
+      let o: Record<string, unknown> = {};
+      await runShift(await deps(async function* (_p, opts) { o = opts as never; yield msg.result(); }), 1);
+      const can = o.canUseTool as (n: string, i: Record<string, unknown>, x: unknown) => Promise<Record<string, unknown>>;
+      const x = { signal: new AbortController().signal, toolUseID: 't' };
+      const input = { command: 'cd web && git status &' };
+      expect(await can('Bash', input, x)).toEqual({ behavior: 'allow', updatedInput: input });
+      for (const t of ['WebFetch', 'WebSearch']) expect(await can(t, { url: 'https://x' }, x)).toMatchObject({ behavior: 'deny', message: expect.stringMatching(/web/i) });
+    });
+
+    it('records a success without end_shift as an error and requeues it', async () => {
+      expect(await runShift(await deps(async function* () { yield msg.say('I could not post.'); yield msg.result(); }), 1)).toBe('error');
+      expect(await shift()).toMatchObject({ outcome: 'error' });
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 1 });
+    });
+
+    it('turns the CLI permission denials into deny events, once per call', async () => {
+      await runShift(await deps(async function* (_p, o, tools) {
+        // The guard refuses g1 itself; the CLI lists it again in permission_denials.
+        const hook = o.hooks!.PreToolUse![0].hooks[0];
+        await hook({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'dashboard/engine-test.md' }, tool_use_id: 'g1',
+          session_id: 's', transcript_path: '', cwd: '/srv/work' } as never, 'g1', { signal: new AbortController().signal });
+        await callTool(tools, 'end_shift', { summary: 'Done.', next_steps: 'None.' });
+        yield { ...msg.result(), permission_denials: [
+          { tool_name: 'Write', tool_use_id: 'g1', tool_input: { file_path: 'dashboard/engine-test.md' } },
+          { tool_name: 'mcp__office__post', tool_use_id: 'c1', tool_input: { text: 'hi' } }] } as never;
+      }), 1);
+      const ev = await sql.q<{ tool: string; target: string; text: string }>("select tool, target, text from events where kind = 'deny' order by id");
+      expect(ev).toEqual([
+        { tool: 'Write', target: 'dashboard/engine-test.md', text: expect.stringMatching(/locked/) },
+        { tool: 'office.post', target: 'hi', text: expect.stringMatching(/refused by the CLI/i) }]);
     });
 
     it('blocks the tool call when a guard hook fails', async () => {

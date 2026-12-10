@@ -426,10 +426,12 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
     const p = pathStrings(tool, input)[0];
     if (!p) return null;
     const abs = resolve(cwd, p);
-    if (abs.startsWith('/tmp/')) return null;
     const rel = relative(cwd, abs);
-    if (rel.startsWith('..') || isAbsolute(rel)) return 'Writing outside the Quad checkout is not allowed.';
-    if (locked(rel) || PROT_REL.test(rel)) return `${rel} is locked: only the owner changes the engine, workflows and dashboard.`;
+    const outside = rel.startsWith('..') || isAbsolute(rel);
+    // Locked paths first: the checkout itself may live under /tmp.
+    if (!outside && (locked(rel) || PROT_REL.test(rel))) return `${rel} is locked: only the owner changes the engine, workflows and dashboard.`;
+    if (abs.startsWith('/tmp/')) return null;
+    if (outside) return 'Writing outside the Quad checkout is not allowed.';
     return null;
   }
   if (tool === 'Bash') {
@@ -439,7 +441,7 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
   return null;
 }
 
-export function guardHooks(cwd: string, onDeny?: (tool: string, reason: string) => void): Options['hooks'] {
+export function guardHooks(cwd: string, onDeny?: (tool: string, reason: string, input: Record<string, unknown>, toolUseId: string) => void): Options['hooks'] {
   return {
     PreToolUse: [{
       hooks: [async (input) => {
@@ -448,9 +450,10 @@ export function guardHooks(cwd: string, onDeny?: (tool: string, reason: string) 
         // A throwing hook lets the tool call through (onFailure: 'continue'), so any error is a refusal.
         try {
           if (input.hook_event_name !== 'PreToolUse') return {};
-          const reason = denyReason(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, cwd);
+          const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
+          const reason = denyReason(input.tool_name, toolInput, cwd);
           if (!reason) return {};
-          onDeny?.(input.tool_name, reason);
+          onDeny?.(input.tool_name, reason, toolInput, input.tool_use_id);
           return deny(reason);
         } catch {
           return deny('guard error — command refused');

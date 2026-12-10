@@ -7,7 +7,7 @@ import type { Job, WorkItem } from './types.js';
 import { getJob } from './jobs.js';
 import { readGate, getSettings, recordRateLimit, totalTokens, tokensToday, nextUtcMidnight } from './governor.js';
 import { guardHooks } from './guards.js';
-import { EventSink, eventsFrom } from './events.js';
+import { EventSink, eventsFrom, describeTarget } from './events.js';
 import { officeTools, type OfficeTool } from './office.js';
 import { buildBriefing } from './briefing.js';
 import { claudeSpawn, type SpawnFn } from './isolate.js';
@@ -36,8 +36,10 @@ export const BOUND_KINDS = ['fix', 'rebuttal', 'look-back'];
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'billing_error', 'account_on_hold', 'verification_required', 'cloud_credential_error']);
 const LIMIT_ERRORS = new Set(['rate_limit', 'overloaded']);
-/** The built-in tools an employee is granted. ToolSearch loads the deferred office tools. */
-const EMPLOYEE_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'ToolSearch'];
+/** The only built-in tools an employee has: the ones the guards check, plus bookkeeping. ToolSearch loads the deferred office tools.
+ *  Monitor and Workflow are left out because they run shell commands the Bash guard never sees. */
+const EMPLOYEE_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'ToolSearch', 'TodoWrite', 'TaskStop'];
+const WEB_TOOLS = new Set(['WebSearch', 'WebFetch']);
 /** The non-secret variables the macOS keychain needs for claude's login; on Actions the token env is used instead. */
 const keychainEnv = () => Object.fromEntries((['USER', 'LOGNAME', 'SHELL'] as const)
   .flatMap(k => (process.env[k] ? [[k, process.env[k]!]] : [])));
@@ -163,21 +165,30 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       if (!abort.signal.aborted) outcome = 'done'; // the result message may still follow; it is waited for, not cut off
     } });
     const brief = await buildBriefing(d.sql, job, role, employee, d.handbook, now());
-    const hooks = guardHooks(d.workDir, (tool, reason) => sink.push({ kind: 'deny', tool, text: reason }));
+    const guardDenied = new Set<string>(); // tool_use ids the guards refused; the CLI lists them again in permission_denials
+    const hooks = guardHooks(d.workDir, (tool, reason, input, id) => {
+      guardDenied.add(id);
+      sink.push({ kind: 'deny', tool, target: describeTarget(input), text: reason });
+    });
     // A guard that crashes blocks the tool call instead of letting it through.
     for (const ms of Object.values(hooks ?? {})) for (const m of ms ?? []) m.onFailure = 'block';
+    const toolNames = [...EMPLOYEE_TOOLS, ...tools.map(t => `mcp__office__${t.name}`)];
     const options: Options = {
       model: modelId(role.model),
       cwd: d.workDir,
       systemPrompt: { type: 'preset', preset: 'claude_code', append: brief.system },
       settingSources: ['project'],
-      permissionMode: 'bypassPermissions',
-      allowDangerouslySkipPermissions: true,
+      // No permissionMode: CLAUDE_CODE_SUBPROCESS_ENV_SCRUB makes the CLI force the default mode anyway.
+      // The guards (PreToolUse hooks, deny wins) are the enforced layer. Headless nobody can answer a prompt, so whatever
+      // the CLI would ask about (`cd x && git …`, `&`, `rm -rf "$DIR"/…`) is allowed here, except the web tools.
       hooks,
+      canUseTool: async (name, input) => WEB_TOOLS.has(name)
+        ? { behavior: 'deny', message: 'Web search and web fetch are switched off for employees.' }
+        : { behavior: 'allow', updatedInput: input },
       mcpServers: { office: createSdkMcpServer({ name: 'office', version: '1.0.0', tools }) },
-      // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB makes the CLI force the default permission mode, where a tool not granted
-      // here is refused (the dry run's office calls were). The guards still run first as PreToolUse hooks.
-      allowedTools: [...EMPLOYEE_TOOLS, ...tools.map(t => `mcp__office__${t.name}`)],
+      // The model sees exactly these tools. No allowedTools: a bare allowed name skips canUseTool, so every call that the
+      // CLI's default mode asks about (an ungranted tool refused headless, as the dry run's office calls were) reaches it.
+      tools: toolNames,
       disallowedTools: ['Agent', 'Task', 'WebSearch', 'WebFetch'],
       maxTurns: role.max_turns,
       abortController: abort,
@@ -223,10 +234,14 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
             // The one result message per run: record it whenever it arrives, even after end_shift.
             turns = m.num_turns; cost = m.total_cost_usd; modelUsage = m.modelUsage;
             if ('result' in m) resultText = String(m.result ?? '');
+            // The CLI's own refusals, so they show on the dashboard. The guards' refusals are already recorded.
+            for (const p of m.permission_denials ?? []) if (!guardDenied.has(p.tool_use_id))
+              sink.push({ kind: 'deny', tool: p.tool_name.replace(/^mcp__office__/, 'office.'), target: describeTarget(p.tool_input), text: 'Refused by the CLI.' });
             if (!abort.signal.aborted && !st.ended) {
               if (m.subtype === 'error_max_turns') outcome = 'max_turns';
               else if (m.is_error) outcome = lastErr && LIMIT_ERRORS.has(lastErr) ? 'rate_limited' : 'error';
-              else outcome = m.subtype === 'success' ? 'done' : 'error';
+              // A run that finished without end_shift did not do its job (the dry run's refused office calls): retry it once.
+              else outcome = 'error';
             }
             break;
           }
