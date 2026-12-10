@@ -16,6 +16,9 @@ const PROT_MENTION = /(?<![\w/.-])(company\/harness|\.github|\.git|\.claude|dash
 const SECRET_MSG = 'That file holds secrets and is off limits.';
 const ENV_MSG = 'Reading the environment is not allowed.';
 const LOCKED_MSG = 'That command changes a locked path.';
+const DEEP_MSG = 'That command is nested too deeply to check.';
+const MAX_DEPTH = 8;
+const MAX_CMD = 64 * 1024;
 
 const RAW_DENY: [RegExp, string][] = [
   [/\bprintenv\b/, ENV_MSG],
@@ -42,6 +45,9 @@ type Seg = {
   subs: string[];    // command substitutions, as source text
 };
 
+/** Thrown when substitutions nest deeper than MAX_DEPTH, before the call stack can overflow. */
+class TooDeep extends Error {}
+
 const REDIRS = ['&>>', '&>', '<<<', '<<-', '<<', '<>', '<&', '>>', '>|', '>&', '<', '>'];
 const SEPS = ['&&', '||', '|&', ';;', '|', ';', '&', '\n', '(', ')'];
 
@@ -62,21 +68,47 @@ function backtick(s: string, i: number): { text: string; end: number } {
   return { text, end: i };
 }
 
+/** Arithmetic from `i` up to its closing `))` (or `]` for `$[`); returns that index. `<<` in here is a shift. */
+function arith(s: string, i: number, level: number, close: string): number {
+  for (let depth = 0; i < s.length; i++) {
+    if (depth === 0 && s.startsWith(close, i)) return i;
+    const c = s[i];
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    else if (c === '`') i = backtick(s, i + 1).end;
+    else if (s.startsWith('$(', i)) i = lex(s, i + 2, true, level + 1).end;
+  }
+  return s.length;
+}
+
+/** `$((…))` or `$[…]` at `i`. Its body is also checked as a command, in case bash reads it as `$( (…) )`.
+ *  Returns the index of the last character. */
+function dollarArith(s: string, i: number, subs: string[], level: number): number {
+  const [open, close] = s[i + 1] === '[' ? [2, ']'] : [3, '))'];
+  const end = arith(s, i + open, level, close);
+  subs.push(s.slice(i + open, end));
+  return Math.min(end + close.length, s.length) - 1;
+}
+const isDollarArith = (s: string, i: number) => s.startsWith('$((', i) || s.startsWith('$[', i);
+
 /** Double-quoted text starting at `i`, up to `close` ('' reads to the end, for here-doc bodies). */
-function dquote(s: string, i: number, subs: string[], close = '"'): { text: string; end: number } {
+function dquote(s: string, i: number, subs: string[], level: number, close = '"'): { text: string; end: number } {
   let text = '';
   for (; i < s.length && s[i] !== close; i++) {
     const c = s[i];
     if (c === '\\' && '$`"\\\n'.includes(s[i + 1] ?? 'x')) { i++; if (s[i] !== '\n') text += s[i]; }
     else if (c === '`') { const r = backtick(s, i + 1); text += substitute(r.text, subs); i = r.end; }
-    else if (c === '$' && s[i + 1] === '(') { const end = lex(s, i + 2, true).end; text += substitute(s.slice(i + 2, end), subs); i = end; }
+    else if (isDollarArith(s, i)) { i = dollarArith(s, i, subs, level); text += '$((…))'; }
+    else if (c === '$' && s[i + 1] === '(') { const end = lex(s, i + 2, true, level + 1).end; text += substitute(s.slice(i + 2, end), subs); i = end; }
     else text += c;
   }
   return { text, end: i };
 }
 
-/** Lex `s` from `i`. With `inSub`, stop at the `)` that closes a substitution and return its index as `end`. */
-function lex(s: string, i = 0, inSub = false): { segs: Seg[]; end: number } {
+/** Lex `s` from `i`. With `inSub`, stop at the `)` that closes a substitution and return its index as `end`.
+ *  `level` counts enclosing substitutions; past MAX_DEPTH it throws TooDeep. */
+function lex(s: string, i = 0, inSub = false, level = 0): { segs: Seg[]; end: number } {
+  if (level > MAX_DEPTH) throw new TooDeep();
   const segs: Seg[] = [];
   const fresh = (ops: string[]): Seg => ({ ops, words: [], writes: [], reads: [], input: '', subs: [] });
   const docs: { seg: Seg; delim: string; strip: boolean; expand: boolean }[] = [];
@@ -112,7 +144,7 @@ function lex(s: string, i = 0, inSub = false): { segs: Seg[]; end: number } {
         if ((d.strip ? line.replace(/^\t+/, '') : line) === d.delim) break;
         body += line + '\n';
       }
-      d.seg.input += d.expand ? dquote(body, 0, d.seg.subs, '').text : body;
+      d.seg.input += d.expand ? dquote(body, 0, d.seg.subs, level, '').text : body;
     }
   };
 
@@ -121,10 +153,16 @@ function lex(s: string, i = 0, inSub = false): { segs: Seg[]; end: number } {
     if (c === '\\') { i++; if (i < s.length && s[i] !== '\n') { word += s[i]; inWord = true; } }
     else if (c === "'") { const e = s.indexOf("'", i + 1), end = e < 0 ? s.length : e; word += s.slice(i + 1, end); i = end; inWord = quoted = true; }
     else if (two === "$'") { for (i += 2; i < s.length && s[i] !== "'"; i++) { if (s[i] === '\\') i++; word += s[i] ?? ''; } inWord = quoted = true; }
-    else if (c === '"') { const r = dquote(s, i + 1, seg.subs); word += r.text; i = r.end; inWord = quoted = true; }
+    else if (c === '"') { const r = dquote(s, i + 1, seg.subs, level); word += r.text; i = r.end; inWord = quoted = true; }
     else if (c === '`') { const r = backtick(s, i + 1); word += substitute(r.text, seg.subs); i = r.end; inWord = true; }
+    else if (isDollarArith(s, i)) { i = dollarArith(s, i, seg.subs, level); word += '$((…))'; inWord = true; }
+    else if (two === '((' && !inWord) {  // arithmetic command, also `for ((…))`; checked as a command in case it is `( (…) )`
+      const end = arith(s, i + 2, level, '))');
+      seg.subs.push(s.slice(i + 2, end));
+      i = Math.min(end + 2, s.length) - 1;
+    }
     else if (two === '$(' || (!inWord && (two === '<(' || two === '>('))) {
-      const end = lex(s, i + 2, true).end;
+      const end = lex(s, i + 2, true, level + 1).end;
       word += substitute(s.slice(i + 2, end), seg.subs);
       i = end;
       inWord = true;
@@ -161,7 +199,7 @@ const base = (t: string) => t.slice(t.lastIndexOf('/') + 1);
 const flagless = (a: string[]) => a.filter(t => !t.startsWith('-'));
 const INTERP = new Set(['node', 'python', 'python3', 'perl', 'ruby', 'awk', 'gawk', 'deno', 'bun']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
-const ENVRE = /\bprocess\b[^;]*\benv\b|\bos\.(environ|getenv)\b|%ENV\b|\bENVIRON\b|\bENV\b|\bgetenv\b|\bDeno\.env\b/;
+const ENVRE = /\bprocess\b[^;]{0,60}\benv\b|\bos\.(environ|getenv)\b|%ENV\b|\bENVIRON\b|\bENV\b|\bgetenv\b|\bDeno\.env\b/;
 const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'time', 'nice', 'stdbuf', 'timeout', 'xargs', 'ionice', 'setsid']);
 const KEYWORDS = new Set(['{', '!', 'if', 'then', 'else', 'elif', 'do', 'while', 'until']);
 const PM_BUILTIN = new Set(['install', 'i', 'ci', 'add', 'remove', 'run', 'test', 'build', 'why', 'list', 'info', 'init', 'config', 'cache', 'dedupe', 'outdated', 'upgrade', 'up', 'update']);
@@ -203,59 +241,59 @@ function flagValues(args: string[], flags: string[]): string[] {
   return out;
 }
 
-/** Peel keywords, env, wrappers and npx-style launchers to find the real command. A bare `env` comes back as name 'env'. */
+/** Peel keywords, env, wrappers and npx-style launchers to find the real command. A bare `env` comes back as name 'env'.
+ *  Every round consumes at least one token, so the loop ends without an arbitrary cap. */
 function effective(tokens: string[]): { name: string; args: string[] } {
-  let t = [...tokens];
-  for (let guard = 0; guard < 20; guard++) {
-    while (t.length && /^[A-Za-z_]\w*=/.test(t[0])) t.shift();
-    if (!t.length) return { name: '', args: [] };
-    const n = base(t[0]);
-    const rest = t.slice(1);
-    if (KEYWORDS.has(n)) { t = rest; continue; }
+  const t = [...tokens];
+  let p = 0;
+  for (;;) {
+    while (p < t.length && /^[A-Za-z_]\w*=/.test(t[p])) p++;
+    if (p >= t.length) return { name: '', args: [] };
+    const n = base(t[p++]);
+    if (KEYWORDS.has(n)) continue;
+    if (n === 'function') { p++; continue; }                      // `function f { …; }`: skip the name
+    if (n === 'coproc') { if (t[p + 1] === '{') p++; continue; }  // `coproc NAME { …; }` or `coproc cmd`
     if (n === 'env') {
-      let i = 0;
-      while (i < rest.length && (rest[i].startsWith('-') || /^\w+=/.test(rest[i]))) i += ['-u', '-C', '-S'].includes(rest[i]) ? 2 : 1;
-      t = rest.slice(i);
-      if (!t.length) return { name: 'env', args: [] };
+      while (p < t.length && (t[p].startsWith('-') || /^\w+=/.test(t[p]))) p += ['-u', '-C', '-S'].includes(t[p]) ? 2 : 1;
+      if (p >= t.length) return { name: 'env', args: [] };
       continue;
     }
     if (WRAPPERS.has(n)) {
-      let i = 0;
-      while (i < rest.length && rest[i].startsWith('-')) i += ['-n', '-u', '-s', '-k', '-I', '-P'].includes(rest[i]) ? 2 : 1;
-      if (n === 'timeout' && i < rest.length) i++;
-      t = rest.slice(i);
+      while (p < t.length && t[p].startsWith('-')) p += ['-n', '-u', '-s', '-k', '-I', '-P'].includes(t[p]) ? 2 : 1;
+      if (n === 'timeout' && p < t.length) p++;
       continue;
     }
     if (['npx', 'pnpx', 'bunx'].includes(n)) {
-      let i = 0;
-      while (i < rest.length && rest[i].startsWith('-')) i++;
-      t = rest.slice(i);
-      if (t.length) t[0] = t[0].replace(/@[^/]*$/, '');
+      while (p < t.length && t[p].startsWith('-')) p++;
+      if (p < t.length) t[p] = t[p].replace(/@[^/]*$/, '');
       continue;
     }
     if (['pnpm', 'yarn'].includes(n)) {
-      let k = 0;
-      while (k < rest.length && rest[k].startsWith('-')) k += ['--cwd', '--dir', '-C', '--filter', '-F', '--prefix'].includes(rest[k]) ? 2 : 1;
-      if (k < rest.length && ['exec', 'dlx'].includes(rest[k])) { t = rest.slice(k + 1); continue; }
-      if (k < rest.length && !PM_BUILTIN.has(rest[k])) { t = rest.slice(k); continue; }
+      let k = p;
+      while (k < t.length && t[k].startsWith('-')) k += ['--cwd', '--dir', '-C', '--filter', '-F', '--prefix'].includes(t[k]) ? 2 : 1;
+      if (k < t.length && ['exec', 'dlx'].includes(t[k])) { p = k + 1; continue; }
+      if (k < t.length && !PM_BUILTIN.has(t[k])) { p = k; continue; }
     }
     if (n === 'npm') {
-      const k = rest.findIndex(a => !a.startsWith('-'));
-      if (k >= 0 && ['exec', 'x'].includes(rest[k])) { t = rest.slice(k + 1); while (t.length && t[0].startsWith('-')) t.shift(); continue; }
+      let k = p;
+      while (k < t.length && t[k].startsWith('-')) k++;
+      if (k < t.length && ['exec', 'x'].includes(t[k])) { p = k + 1; while (p < t.length && t[p].startsWith('-')) p++; continue; }
     }
-    return { name: n, args: rest };
+    return { name: n, args: t.slice(p) };
   }
-  return { name: '', args: [] };
 }
 
 function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | null {
-  if (depth > 8) return 'That command is nested too deeply to check.';
+  if (depth > MAX_DEPTH) return DEEP_MSG;
   const flat = cmd.replace(/\/+/g, '/');
   if (/\/proc\b/.test(flat) && /env/.test(flat)) return 'Reading process environments is not allowed.';
   for (const [re, why] of RAW_DENY) if (re.test(cmd)) return why;
 
-  const segs = lex(cmd).segs;
+  let segs: Seg[];
+  try { segs = lex(cmd).segs; } catch (e) { if (e instanceof TooDeep) return DEEP_MSG; throw e; }
   const piped = (s: Seg) => s.ops.includes('|') || s.ops.includes('|&');
+  // What the commands piping into the current one mention, kept incrementally so long pipelines stay linear.
+  let pipe = { env: false, locked: false, echoes: [] as string[] };
   let cur = start, prevDir = start;
   const subshells: string[] = [];
   for (let k = 0; k < segs.length; k++) {
@@ -266,23 +304,27 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
     const pwd = (w: string) => w.replace(/\$\{PWD\}|\$PWD\b/g, cur);
     const words = s.words.map(pwd), reads = s.reads.map(pwd);
     const text = words.join(' ');
-    const feeders: Seg[] = [];  // the commands piping into this one
-    for (let j = k; j > 0 && piped(segs[j]); j--) feeders.push(segs[j - 1]);
     const { name, args } = effective(words);
     const rest = flagless(args);
     const operands = args.filter(a => a === '-' || !a.startsWith('-'));
-    const fed = feeders.length > 0 || s.input !== '' || reads.length > 0;
     const targets = s.writes.map(pwd).filter(t => !t.startsWith('/dev/'));
 
+    if (!piped(s)) pipe = { env: false, locked: false, echoes: [] };
+    const fed = piped(s) || s.input !== '' || reads.length > 0;
+    const own = text + '\n' + s.input, ownEnv = ENVRE.test(own), ownLocked = PROT_MENTION.test(own);
+    const upEnv = pipe.env, upLocked = pipe.locked, echoed = SHELLS.has(name) ? pipe.echoes.splice(0) : [];
+    pipe.env ||= ownEnv;
+    pipe.locked ||= ownLocked;
+    if (name === 'echo' || name === 'printf') pipe.echoes.push(args.join(' '));
+
     // Code handed to a shell: `bash -c '…'` (also after find -exec, xargs, sudo), eval, or a shell reading stdin.
+    let sawShell = false;
     for (let j = 0; j < words.length; j++) {
-      if (!SHELLS.has(base(words[j]))) continue;
-      const c = words.findIndex((w, m) => m > j && C_FLAG.test(w));
-      if (c > j && words[c + 1] !== undefined) { const r = bashDeny(words[c + 1], cwd, depth + 1, cur); if (r) return r; }
+      if (SHELLS.has(base(words[j]))) sawShell = true;
+      else if (sawShell && C_FLAG.test(words[j]) && words[j + 1] !== undefined) { const r = bashDeny(words[j + 1], cwd, depth + 1, cur); if (r) return r; }
     }
     if (name === 'eval') { const r = bashDeny(args.join(' '), cwd, depth + 1, cur); if (r) return r; }
     if (SHELLS.has(name) && !args.some(a => C_FLAG.test(a)) && (operands.length === 0 || operands[0] === '-')) {
-      const echoed = feeders.map(f => effective(f.words)).filter(e => e.name === 'echo' || e.name === 'printf').map(e => e.args.join(' '));
       for (const code of [s.input, ...echoed]) { const r = code && bashDeny(code, cwd, depth + 1, cur); if (r) return r; }
     }
 
@@ -296,6 +338,10 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
     if (name === 'compgen' && (args.includes('-e') || args.includes('-v') || /-A\s*(export|variable)/.test(args.join(' ')))) return ENV_MSG;
     if (name === 'ps' && args.filter((a, i) => !PS_VALUE_OPTS.has(args[i - 1])).some(a => (!a.startsWith('-') && /^[A-Za-z]*e[A-Za-z]*$/.test(a)) || /^-[A-Za-z]*E/.test(a))) return 'Reading process environments is not allowed.';
     if (name === 'gh' && args[0] === 'pr' && args[1] === 'merge') return 'Only the release tool can merge.';
+    if (name === 'gh' && args[0] === 'api') {  // fields (-f/-F) imply POST
+      const method = flagValues(args, ['-X', '--method']).pop()?.toUpperCase() ?? (args.some(a => /^(-[fF]|--(raw-)?field|--input)/.test(a)) ? 'POST' : 'GET');
+      if (method !== 'GET' || args.some(a => a.includes('/merge'))) return 'Only the release tool merges.';
+    }
     if (name === 'vercel') return 'Only the release tool deploys.';
     if ((name === 'curl' || name === 'wget') && /api\.github\.com/.test(text)) return 'Use the office tools for GitHub.';
     if (name === 'supabase') {
@@ -345,9 +391,9 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
       // Reads its program from stdin: `… | python3`, `python3 -`, `python3 -u`, `node <<< …`.
       const stdinFed = !code && fed && (operands.length === 0 || operands[0] === '-');
       if (code || stdinFed) {
-        const scope = code ? text : [text, s.input, ...feeders.flatMap(f => [f.words.join(' '), f.input])].join('\n');
-        if (ENVRE.test(scope)) return ENV_MSG;
-        if (PROT_MENTION.test(scope) || isProtected('.', cwd, cur)) return LOCKED_MSG;
+        // Code: only its own words. Stdin: its own here-doc too, and everything piped into it.
+        if (code ? ENVRE.test(text) : ownEnv || upEnv) return ENV_MSG;
+        if ((code ? PROT_MENTION.test(text) : ownLocked || upLocked) || isProtected('.', cwd, cur)) return LOCKED_MSG;
       }
     }
     if (['npm', 'pnpm', 'yarn'].includes(name) && args.some(a => ['install', 'i', 'ci', 'add', 'update'].includes(a))) {
@@ -386,7 +432,10 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
     if (locked(rel) || PROT_REL.test(rel)) return `${rel} is locked: only the owner changes the engine, workflows and dashboard.`;
     return null;
   }
-  if (tool === 'Bash') return bashDeny(String(input.command ?? ''), cwd);
+  if (tool === 'Bash') {
+    const cmd = String(input.command ?? '');
+    return cmd.length > MAX_CMD ? 'That command is too long to check.' : bashDeny(cmd, cwd);
+  }
   return null;
 }
 
@@ -394,11 +443,18 @@ export function guardHooks(cwd: string, onDeny?: (tool: string, reason: string) 
   return {
     PreToolUse: [{
       hooks: [async (input) => {
-        if (input.hook_event_name !== 'PreToolUse') return {};
-        const reason = denyReason(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, cwd);
-        if (!reason) return {};
-        onDeny?.(input.tool_name, reason);
-        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
+        const deny = (reason: string) =>
+          ({ hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: reason } });
+        // A throwing hook lets the tool call through (onFailure: 'continue'), so any error is a refusal.
+        try {
+          if (input.hook_event_name !== 'PreToolUse') return {};
+          const reason = denyReason(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, cwd);
+          if (!reason) return {};
+          onDeny?.(input.tool_name, reason);
+          return deny(reason);
+        } catch {
+          return deny('guard error — command refused');
+        }
       }],
     }],
   };

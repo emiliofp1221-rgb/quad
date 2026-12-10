@@ -202,3 +202,42 @@ describe('guards fix round 4', () => {
       'echo hi # env', "git commit -F - <<'EOF'\nset\nrm -rf .github\nEOF"]);
   });
 });
+
+describe('guards fix round 5', () => {
+  const deny = (cs: string[]) => { for (const c of cs) expect(bash(c), c.slice(0, 80)).not.toBeNull(); };
+  const allow = (cs: string[]) => { for (const c of cs) expect(bash(c), c).toBeNull(); };
+  const fast = (c: string) => { const t = performance.now(); const r = bash(c); expect(performance.now() - t, c.slice(0, 40)).toBeLessThan(2000); return r; };
+  it('refuses deep nesting while lexing, quickly and without overflowing the stack', () => {
+    expect(fast('env; echo ' + '"$('.repeat(3000) + 'x' + ')"'.repeat(3000))).toMatch(/too deeply/);
+    expect(fast('$('.repeat(20000) + 'x' + ')'.repeat(20000))).toMatch(/too deeply/);
+    deny(['echo ' + '$('.repeat(9) + 'x' + ')'.repeat(9)]);
+    allow(['echo ' + '$('.repeat(8) + 'x' + ')'.repeat(8)]);
+  });
+  it('refuses commands over 64 KB and stays linear below that', () => {
+    expect(fast('echo ' + 'a'.repeat(70 * 1024))).toMatch(/too long/);
+    expect(fast('true|'.repeat(13000) + 'true')).toBeNull();
+    expect(fast('python3|'.repeat(8000) + 'true')).toBeNull();
+    expect(fast('python3 -c "' + 'process '.repeat(8000) + '"')).toBeNull();
+  });
+  it('turns any guard error into a deny', async () => {
+    const fn = guardHooks(cwd)!.PreToolUse![0].hooks[0];
+    const boom = { toString() { throw new Error('boom'); } };
+    const out = await fn({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: boom }, tool_use_id: 't', session_id: 's', transcript_path: '', cwd } as never, 't', { signal: new AbortController().signal });
+    expect(out).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'guard error — command refused' } });
+  });
+  it('refuses gh api writes and merges', () => {
+    deny(['gh api -X PUT repos/o/r/pulls/1/merge', 'gh api --method=POST repos/o/r/merges', 'gh api repos/o/r/pulls/1/merge',
+      'gh api repos/o/r/issues -f title=x', 'gh api -XDELETE repos/o/r/git/refs/heads/x']);
+    allow(['gh api repos/o/r/pulls', 'gh api -X GET search/issues -f q=x', 'gh pr view 1']);
+  });
+  it('sees through function, coproc and long keyword/wrapper chains', () => {
+    deny(['function f { env; }; f', 'function f() { env; }', 'function f\n{\n env\n}', 'coproc env', 'coproc N { env; }',
+      '! '.repeat(30) + 'env', 'nice '.repeat(30) + 'env']);
+  });
+  it('treats << inside arithmetic as a shift, not a here-doc', () => {
+    deny(['(( x = 1 << 2 ))\nenv', 'echo $((1 << 2))\nenv\n2', 'echo $[1 << 2]\nenv\n2', 'for ((i=0; i<1<<2; i++)); do :; done\nenv\n2',
+      '((cd company && echo {} > checks.json))', 'echo $(( $(env) ))']);
+    allow(['x=$((1<<2)); echo $x', 'for ((i=0; i<3; i++)); do echo $i; done', '(( n > 0 )) && echo yes', 'echo "$((1 + 2))"',
+      'git commit -m "$(cat <<\'EOF\'\nFix env handling in .github/workflows\nEOF\n)"']);
+  });
+});
