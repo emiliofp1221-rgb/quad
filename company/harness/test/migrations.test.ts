@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { vetMigration, vetMigrations } from '../src/migrations.js';
 import { CASCADE_TRIGGER_ESCALATION } from './helpers.js';
+import PROBE19 from './probe19-cases.json' with { type: 'json' };
 
 /** Row level security and an owner policy for a new table, which every new table needs. */
 const rls = (t: string) => ` alter table ${t} enable row level security; create policy ${t}_own on ${t} for select to authenticated using (true);`;
@@ -43,6 +44,12 @@ comment on table public.study_goals is 'Goals a student sets.';
 `;
 
 describe('vetMigration', () => {
+  // The reviewer's probe19: comment and dollar-quote desyncs, U& names, ts_rewrite, and cascades through a new table's
+  // checks, defaults and generated columns. Every one is refused, the read-only trigger (ok_readonly) included.
+  it.each(Object.entries(PROBE19 as Record<string, string>))('refuses probe19 %s', (_name, sql) => {
+    expect(vetMigration(sql)).not.toBeNull();
+  });
+
   it.each([
     'drop/**/table essays;',
     'alter table essays drop body;',
@@ -210,6 +217,27 @@ describe('vetMigration', () => {
       + ' create trigger t before insert on n for each row execute function t_fn();',
     `create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function existing_writer();`,
     `create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function public.handle_new_user();`,
+    // final: no user-defined trigger function at all, even one that only reads (the updated_at form included)
+    "create table notes (id int, updated_at timestamptz); create function touch() returns trigger language plpgsql as $$ begin new.updated_at = now(); raise notice 'cannot delete'; return new; end $$; "
+      + `create trigger touch_notes before insert or update or delete on notes for each row execute function touch();${rls('notes')}`,
+    "create table public.notes (id int, updated_at timestamptz); create function public.touch() returns trigger language plpgsql security definer set search_path = '' as $$ begin new.updated_at := now(); return new; end; $$;\n"
+      + `revoke execute on function public.touch() from public, anon; create trigger notes_touch before update on public.notes for each row execute procedure public.touch();${rls('notes')}`,
+    "create table n (id int, updated_at timestamptz);" + rls('n') + " create function n_touch() returns trigger language plpgsql as $$ begin"
+      + " if tg_op = 'DELETE' then return old; end if; new.updated_at = now(); return new; end $$;"
+      + ' create trigger n_touch before insert or update or delete on n for each row execute function n_touch();',
+    // final: built-ins that run SQL given as text
+    "create function f() returns int language sql as $$ select 1 from ts_rewrite('a'::tsquery, 'select 1') $$;",
+    "create view v with (security_invoker = true) as select * from ts_stat('select to_tsvector(body) from essays');",
+    "create function f() returns xml language sql as $$ select table_to_xml('essays', true, true, '') $$;",
+    "create function f() returns xml language sql as $$ select cursor_to_xml('c', 1, true, true, '') $$;",
+    // final: a new table's defaults, checks, generated columns and indexes may not reach the change's own functions
+    "create function w(u uuid) returns boolean language sql as $$ select true $$; create table n (id int, e uuid references public.essays on delete set null, check ((e).w));" + rls('n'),
+    "create function w(u uuid) returns boolean language sql as $$ select true $$; create table n (id int, e uuid, check (w(e)));" + rls('n'),
+    "create function w(u uuid) returns uuid language sql as $$ select u $$; create table n (id int, e uuid default ('00000000-0000-0000-0000-000000000000'::uuid).w references public.essays (id) on delete set default);" + rls('n'),
+    "create function w(u uuid) returns boolean language sql immutable as $$ select true $$; create table n (id int, e uuid, g boolean generated always as ((e).w) stored);" + rls('n'),
+    "create function w(x int) returns int language sql immutable as $$ select x $$; create table n (id int);" + rls('n') + ' create index on n ((w(id)));',
+    "create function w(r n) returns int language sql immutable as $$ select 1 $$; create table n (id int);" + rls('n') + ' create index on n ((n.w));',
+    "create function w(x int) returns int language sql immutable as $$ select x $$; create table n (id int);" + rls('n') + ' alter table n add column z int default 1 check (w(z) > 0);',
     // round 5: a volatile default rewrites every existing row (the sandbox refuses the rewrite too)
     'alter table essays add column z uuid default gen_random_uuid();',
     'alter table public.essays add column z uuid not null default extensions.uuid_generate_v4();',
@@ -238,8 +266,6 @@ describe('vetMigration', () => {
     'create type pair as (a int, b text);',
     'create sequence note_seq;',
     'create view recent_notes with (security_invoker = true) as select * from notes where created_at > now() - interval \'1 day\';',
-    "create table notes (id int, updated_at timestamptz); create function touch() returns trigger language plpgsql as $$ begin new.updated_at = now(); raise notice 'cannot delete'; return new; end $$; "
-      + `create trigger touch_notes before insert or update or delete on notes for each row execute function touch();${rls('notes')}`,
     `create table notes (id int);${rls('notes')} grant select, insert, delete on notes to authenticated;`,
     'create function owns(n int) returns boolean language sql security definer set search_path = public as $$ select auth.uid() is not null $$; '
       + 'revoke execute on function owns(int) from public, anon;',
@@ -262,8 +288,6 @@ describe('vetMigration', () => {
     'alter table public.essays add column if not exists draft text;',
     'create table public.notes (id int, user_id uuid); alter table public.notes enable row level security; create policy "Users read own notes" on public.notes for select to authenticated using ((select auth.uid()) = user_id);',
     'create table public.notes (id int, user_id uuid); create policy "Owners can delete" on public.notes for delete using (auth.uid() = user_id); alter table notes enable row level security;',
-    "create table public.notes (id int, updated_at timestamptz); create function public.touch() returns trigger language plpgsql security definer set search_path = '' as $$ begin new.updated_at := now(); return new; end; $$;\n"
-      + `revoke execute on function public.touch() from public, anon; create trigger notes_touch before update on public.notes for each row execute procedure public.touch();${rls('notes')}`,
     "create type public.mood as enum ('a', 'b');",
     `create sequence public.s; grant usage on sequence public.s to authenticated;`,
     "comment on column public.essays.body is 'The essay';",
@@ -273,10 +297,12 @@ describe('vetMigration', () => {
     'create function f(p_id uuid) returns boolean language sql stable as $$ select exists(select 1 from public.essays e where e.id = p_id and e.user_id = auth.uid()) $$;',
     '-- just a comment\n',
     STUDY_GOALS,
-    // a trigger function that only reads and computes, with the usual tg_op test
-    "create table n (id int, updated_at timestamptz);" + rls('n') + " create function n_touch() returns trigger language plpgsql as $$ begin"
-      + " if tg_op = 'DELETE' then return old; end if; new.updated_at = now(); return new; end $$;"
-      + ' create trigger n_touch before insert or update or delete on n for each row execute function n_touch();',
+    // a built-in trigger function
+    "create table n (id int, body text);" + rls('n') + ' create trigger n_same before update on n for each row execute function suppress_redundant_updates_trigger();',
+    "create table n (id int, body text, tsv tsvector);" + rls('n') + " create trigger n_tsv before insert or update on n for each row execute function pg_catalog.tsvector_update_trigger(tsv, 'pg_catalog.english', body);",
+    // a new table's built-in defaults and checks
+    "create table n (id uuid primary key default gen_random_uuid(), n serial, owner uuid not null default auth.uid(), at timestamptz not null default now(), "
+      + "x text default 'a.b' check (char_length(x) < 9), g text generated always as (upper(x)) stored, e uuid references public.essays on delete set null);" + rls('n'),
     // round 4: on delete set null on an existing table; qualified types and casts are not attribute notation
     'create table folders (id int primary key);' + rls('folders') + ' alter table essays add column folder int references public.folders(id) on delete set null;',
     "create type public.mood as enum ('a', 'b'); alter table public.essays add column mood public.mood default 'a'::public.mood;",

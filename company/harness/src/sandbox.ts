@@ -33,6 +33,11 @@ export interface SandboxDb {
 
 export interface MigrationFile { name: string; sql: string }
 
+/** The only trigger functions a new trigger may run: built-ins that compute on the row and nothing else. A trigger runs
+ *  as whoever causes it, the table owner included (through a foreign key cascade, which skips row level security), so
+ *  no user-defined trigger function is allowed at all. */
+export const BUILTIN_TRIGGER_FUNCTIONS = new Set(['suppress_redundant_updates_trigger', 'tsvector_update_trigger', 'tsvector_update_trigger_column']);
+
 /** Objects with a lower OID were made by initdb: they are Postgres's own built-ins. */
 const FIRST_USER_OID = 16384;
 
@@ -49,7 +54,8 @@ export const DENIED_BUILTINS: RegExp[] = [
   /^dblink/,
   /^pg_(terminate|cancel)_backend$/,
   /^set_config$/, /^pg_notify$/, /^pg_sleep/, /^setseed$/,
-  /^(query|cursor|table|schema|database)_to_xml/, /^ts_stat$/,
+  // Built-ins that run SQL given as text, or build and run it (see the pg_proc scan in test/sandbox.test.ts).
+  /^(query|cursor|table|schema|database)_to_xml/, /^ts_stat$/, /^ts_rewrite$/,
   /^pg_reload_conf$/, /^pg_rotate_logfile/, /^pg_switch_wal$/, /^pg_promote$/, /^pg_create_restore_point$/,
   /^pg_(start_|stop_)?backup/, /^pg_wal_/, /replication/, /_slot/, /^pg_logical_/,
   /^pg_stat_reset/, /^pg_log_backend/, /^pg_export_snapshot$/, /^pg_import_system_collations$/,
@@ -214,13 +220,17 @@ function checker(db: SandboxDb, oldFunctions: Set<string>) {
     return p;
   };
 
-  const triggerFn = async (oid: string): Promise<string | null> => {
+  /** A new trigger's function: one of BUILTIN_TRIGGER_FUNCTIONS, or for a foreign key's own (internal) triggers a
+   *  built-in RI_FKey_ function. */
+  const triggerFn = async (oid: string, internal = false): Promise<string | null> => {
     const f = await one<{ name: string; nsp: string; trig: boolean; d: string }>(`select p.proname::text name, n.nspname::text nsp,
       p.prorettype = 'pg_catalog.trigger'::pg_catalog.regtype trig, p.oid::pg_catalog.regprocedure::text d
       from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace where p.oid = ${num(oid)}`);
     if (!f) return `runs function ${oid}, which does not exist`;
-    if (Number(oid) >= FIRST_USER_OID || f.nsp !== 'pg_catalog' || !f.trig || deniedBuiltin(f.name))
-      return `runs ${f.d}, which is not a built-in trigger function`;
+    if (Number(oid) >= FIRST_USER_OID || f.nsp !== 'pg_catalog' || !f.trig
+      || !(internal ? /^RI_FKey_/.test(f.name) : BUILTIN_TRIGGER_FUNCTIONS.has(f.name)))
+      return `runs ${f.d}; a trigger may run only ${[...BUILTIN_TRIGGER_FUNCTIONS].join(', ')} (a trigger runs as whoever causes it, `
+        + 'the table owner too, so no user-defined trigger function is allowed)';
     return null;
   };
 
@@ -309,50 +319,6 @@ function checker(db: SandboxDb, oldFunctions: Set<string>) {
   return { fn, triggerFn, operator, type, attached, tree };
 }
 
-/** Words that make a plpgsql body do more than read and compute: writes, run-time SQL, transaction and session control. */
-const NOT_READ_ONLY = new Set(['insert', 'update', 'delete', 'merge', 'truncate', 'copy', 'execute', 'call', 'lock', 'notify', 'listen',
-  'unlisten', 'grant', 'revoke', 'create', 'drop', 'alter', 'commit', 'rollback', 'savepoint', 'release', 'refresh', 'vacuum', 'analyze',
-  'cluster', 'reindex', 'comment', 'discard', 'load', 'import', 'security', 'set', 'reset', 'prepare', 'deallocate', 'checkpoint', 'reassign',
-  'open', 'fetch', 'move', 'cursor']);
-
-/**
- * Why a user trigger function can't be shown read-only, or null. It must be plpgsql, and its body, with comments and
- * string literals removed (a string only runs through execute, which is refused), may contain none of NOT_READ_ONLY,
- * no name of a function that is not a built-in (whatever the syntax: a call, attribute notation, a quoted name), no
- * denylisted built-in, and no user type that is not made of built-ins (a domain check could call anything).
- */
-async function readOnlyTrigger(db: SandboxDb, oid: string, check: ReturnType<typeof checker>): Promise<string | null> {
-  const [f] = await db.query<{ lang: string; src: string; name: string; d: string }>(`select l.lanname::text lang, p.prosrc src, p.proname::text name,
-    p.oid::pg_catalog.regprocedure::text d from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
-    where p.oid = ${Number(oid)}`);
-  if (!f) return `function ${oid}, which does not exist`;
-  if (f.lang !== 'plpgsql') return `${f.d}, a ${f.lang} trigger function; only plpgsql trigger functions that only read are allowed`;
-  const quoted: string[] = [];
-  const code = f.src
-    .replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/\$([a-zA-Z_]*)\$[\s\S]*?\$\1\$/g, ' ').replace(/[eE]?'(?:[^'\\]|''|\\.)*'/g, ' ')
-    .replace(/"((?:[^"]|"")+)"/g, (_m, q: string) => { quoted.push(q.replace(/""/g, '"')); return ' '; });
-  if (/['"$]/.test(code)) return `${f.d}, whose body could not be read as plpgsql`;
-  const words = new Set([...(code.toLowerCase().match(/[a-z_][a-z0-9_$]*/g) ?? []), ...quoted]);
-  for (const w of words) if (NOT_READ_ONLY.has(w)) return `${f.d}, whose body uses "${w}"; a trigger function may only read and compute, never write`;
-  const names = [...words];
-  const lits = names.map(n => `'${n.replace(/'/g, "''")}'`).join(',');
-  if (!lits) return null;
-  const fns = await db.query<{ oid: string; name: string; nsp: string; d: string }>(`select p.oid::text oid, p.proname::text name, n.nspname::text nsp,
-    p.oid::pg_catalog.regprocedure::text d from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
-    where p.proname in (${lits}) and p.oid <> ${Number(oid)}`);
-  for (const g of fns) {
-    if (g.nsp === 'auth' && AUTH_FUNCTIONS.has(g.name) && !(await check.fn(g.oid))) continue; // the existing auth.uid() and the like
-    if (Number(g.oid) >= FIRST_USER_OID || g.nsp !== 'pg_catalog') return `${f.d}, whose body names ${g.d}, which is not a built-in; a trigger function may call only built-ins`;
-    if (deniedBuiltin(g.name)) return `${f.d}, whose body names ${g.d}, a built-in that acts outside the row`;
-  }
-  for (const t of await db.query<{ oid: string }>(`select t.oid::text oid from pg_catalog.pg_type t where t.typname in (${lits}) and t.oid >= ${FIRST_USER_OID}`)) {
-    const why = await check.type(t.oid);
-    if (why) return `${f.d}, whose body ${why}`;
-  }
-  return null;
-}
-
 /** Rules 2 to 4, and the other places new objects can reach existing ones. */
 async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Promise<string | null> {
   const keys = (name: string) => new Set(before.get(name)!.keys());
@@ -364,8 +330,8 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
   let why: string | null;
 
   // New relations: in public, views security_invoker, tables with row level security and a policy.
-  const classes = await db.query<{ oid: string; kind: string; nsp: string; rls: boolean; opts: string; policies: number; d: string }>(`
-    select c.oid::text oid, c.relkind::text kind, n.nspname::text nsp, c.relrowsecurity rls, coalesce(c.reloptions::text, '') opts,
+  const classes = await db.query<{ oid: string; kind: string; nsp: string; rls: boolean; force: boolean; opts: string; policies: number; d: string }>(`
+    select c.oid::text oid, c.relkind::text kind, n.nspname::text nsp, c.relrowsecurity rls, c.relforcerowsecurity force, coalesce(c.reloptions::text, '') opts,
       (select count(*) from pg_catalog.pg_policy p where p.polrelid = c.oid)::int policies, ${describe('pg_class', 'c.oid')} d
     from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace where ${user('c.oid')}`);
   for (const c of classes.filter(c => !oldRels.has(c.oid))) {
@@ -374,6 +340,7 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
     if (c.kind === 'f') return `create ${c.d}; foreign tables are not allowed`;
     if (c.kind === 'v' && !/\bsecurity_invoker=(t|true|y|yes|on|1)\b/i.test(c.opts))
       return `create ${c.d} without security_invoker = true, so it would read as its owner and skip row level security`;
+    if (c.force) return `force row level security on ${c.d}, so its policies would also run as its owner (in a cascade, say)`;
     if ('rp'.includes(c.kind) && (!c.rls || c.policies < 1))
       return `create ${c.d} without row level security and a policy, so the anon key could reach it. Add: alter table … enable row level security; and a create policy`;
   }
@@ -394,6 +361,11 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
     from pg_catalog.pg_type t join pg_catalog.pg_namespace n on n.oid = t.typnamespace where ${user('t.oid')}`);
   for (const t of types.filter(t => !oldTypes.has(t.oid))) if (t.nsp !== 'public') return `create type ${t.d} outside the public schema`;
 
+  // A new partitioned table's key expressions run on every row it routes, the owner's cascades included.
+  for (const k of await db.query<{ rel: string; tree: string }>(`select partrelid::text rel, coalesce(partexprs::text, '') tree
+    from pg_catalog.pg_partitioned_table where ${user('partrelid')}`))
+    if (!oldRels.has(k.rel) && (why = await check.tree(k.tree, false))) return `partition a new table by an expression that ${why}`;
+
   // Rewrite rules: only the _RETURN rule of a new view, and that view may use only built-ins.
   for (const r of await db.query<{ oid: string; rel: string; name: string; tree: string; d: string }>(`select r.oid::text oid, r.ev_class::text rel,
     r.rulename::text name, r.ev_action::text || ' ' || coalesce(r.ev_qual::text, '') tree, ${describe('pg_rewrite', 'r.oid')} d
@@ -404,30 +376,39 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
       return `create ${r.d}, which ${why}`;
   }
 
-  // Indexes on existing tables.
-  for (const i of await db.query<{ oid: string; rel: string; tree: string; d: string }>(`select i.indexrelid::text oid, i.indrelid::text rel,
-    coalesce(i.indexprs::text, '') || ' ' || coalesce(i.indpred::text, '') tree, ${describe('pg_class', 'i.indexrelid')} d
+  // Every new index (and exclusion or partial-index predicate), on any table: a new table's indexes are computed in its
+  // owner's cascades too, and cascades chain, so there is no safe shape of new table to exempt.
+  for (const i of await db.query<{ oid: string; rel: string; tree: string; con: string; d: string }>(`select i.indexrelid::text oid, i.indrelid::text rel,
+    coalesce(i.indexprs::text, '') || ' ' || coalesce(i.indpred::text, '') tree, ${describe('pg_class', 'i.indexrelid')} d,
+    coalesce((select c.oid::text from pg_catalog.pg_constraint c where c.conindid = i.indexrelid and c.conrelid = i.indrelid
+      and c.contype in ('p', 'u', 'x') limit 1), '0') con
     from pg_catalog.pg_index i where ${user('i.indexrelid')}`))
-    if (isNew('index')(i.oid) && oldRels.has(i.rel)
-      && (why = await check.attached({ cls: 'pg_class', oid: i.oid, what: i.d, tree: i.tree, rels: new Set([i.rel]) })))
-      return `create ${i.d} on an existing table, which ${why}`;
+    if (isNew('index')(i.oid)
+      && (why = await check.attached({ cls: 'pg_class', oid: i.oid, what: i.d, tree: i.tree, rels: new Set([i.rel]), constraint: i.con })))
+      return `create ${i.d}, which ${why}`;
 
-  // Defaults and generated columns on existing tables; an existing column's default may not change.
-  for (const a of await db.query<{ oid: string; rel: string; num: string; tree: string; d: string }>(`select a.oid::text oid, a.adrelid::text rel,
-    a.adnum::text num, a.adbin::text tree, ${describe('pg_attrdef', 'a.oid')} d from pg_catalog.pg_attrdef a where ${user('a.oid')}`)) {
-    if (!isNew('default')(a.oid) || !oldRels.has(a.rel)) continue;
+  // Every new default and generated column, on any table; an existing column's default may not change. The one
+  // exception: a new serial column's nextval of its own new sequence.
+  for (const a of await db.query<{ oid: string; rel: string; num: string; tree: string; serial: boolean; d: string }>(`select a.oid::text oid,
+    a.adrelid::text rel, a.adnum::text num, a.adbin::text tree, ${describe('pg_attrdef', 'a.oid')} d,
+    exists (select 1 from pg_catalog.pg_depend s where s.classid = 'pg_catalog.pg_class'::pg_catalog.regclass and s.refobjid = a.adrelid
+      and s.refobjsubid = a.adnum and s.deptype = 'a' and s.objid >= ${FIRST_USER_OID}
+      and pg_catalog.pg_get_expr(a.adbin, a.adrelid) = 'nextval(' || pg_catalog.quote_literal(s.objid::pg_catalog.regclass::text) || '::regclass)') serial
+    from pg_catalog.pg_attrdef a where ${user('a.oid')}`)) {
+    if (!isNew('default')(a.oid)) continue;
     if (oldColumns.has(`(${a.rel},${a.num})`)) return `set ${a.d}, an existing column. A migration may only add`;
+    if (a.serial && !oldRels.has(a.rel)) continue;
     if ((why = await check.attached({ cls: 'pg_attrdef', oid: a.oid, what: a.d, tree: a.tree, rels: new Set([a.rel]) })))
-      return `add ${a.d} to an existing table, which ${why}`;
+      return `add ${a.d}, which ${why}`;
   }
 
-  // New columns on existing tables: their types may hide checks (domains) or functions (ranges).
+  // Every new column, on any table: its type may hide checks (domains) or functions (ranges).
   for (const col of await db.query<{ k: string; rel: string; typ: string; d: string }>(`select (a.attrelid, a.attnum)::text k, a.attrelid::text rel,
     a.atttypid::text typ, 'column ' || a.attname::text || ' of ' || a.attrelid::pg_catalog.regclass::text d
     from pg_catalog.pg_attribute a where a.attnum > 0 and not a.attisdropped and a.attrelid >= ${FIRST_USER_OID}`))
-    if (oldRels.has(col.rel) && !oldColumns.has(col.k) && (why = await check.type(col.typ))) return `add ${col.d}, which ${why}`;
+    if (!oldColumns.has(col.k) && (why = await check.type(col.typ))) return `add ${col.d}, which ${why}`;
 
-  // Constraints on existing tables, or on existing domains.
+  // Every new constraint, on any table or domain.
   const constraints = await db.query<{ oid: string; type: string; rel: string; frel: string; idx: string; typ: string; del: string; upd: string;
     tree: string; ops: string; d: string }>(`select c.oid::text oid, c.contype::text type, c.conrelid::text rel, c.confrelid::text frel,
     c.conindid::text idx, c.contypid::text typ, c.confdeltype::text del, c.confupdtype::text upd, coalesce(c.conbin::text, '') tree,
@@ -435,7 +416,7 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
     from pg_catalog.pg_constraint c where ${user('c.oid')}`);
   const newConstraints = new Map(constraints.filter(c => isNew('constraint')(c.oid)).map(c => [c.oid, c]));
   for (const c of newConstraints.values()) {
-    if (!(oldRels.has(c.rel) || oldRels.has(c.frel) || oldTypes.has(c.typ))) continue;
+    if (c.type === 't') continue; // a constraint trigger: judged with the triggers below
     if (c.type === 'f' && oldRels.has(c.rel) && /[cd]/.test(c.del + c.upd))
       return `add ${c.d}, which changes rows of an existing table when the other row changes (cascade or set default); use set null, restrict or no action`;
     for (const op of c.ops.match(/\d+/g) ?? []) if ((why = await check.operator(op))) return `add ${c.d}, which ${why}`;
@@ -454,13 +435,12 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
   }
 
   // Every new trigger, on any table: triggers fire as whoever causes them, the owner included (through a cascade, say),
-  // so a trigger function may not write and its condition may use only built-ins.
+  // so only an allowed built-in trigger function, and a condition of built-ins.
   for (const t of await db.query<{ oid: string; fn: string; internal: boolean; tree: string; d: string }>(`select t.oid::text oid,
       t.tgfoid::text fn, t.tgisinternal internal, coalesce(t.tgqual::text, '') tree, ${describe('pg_trigger', 't.oid')} d
       from pg_catalog.pg_trigger t where ${user('t.oid')}`)) {
     if (!isNew('trigger')(t.oid) || t.internal) continue;
-    if (Number(t.fn) >= FIRST_USER_OID && (why = await readOnlyTrigger(db, t.fn, check))) return `add ${t.d}, which runs ${why}`;
-    if (Number(t.fn) < FIRST_USER_OID && (why = await check.triggerFn(t.fn))) return `add ${t.d}, which ${why}`;
+    if ((why = await check.triggerFn(t.fn))) return `add ${t.d}, which ${why}`;
     if ((why = await check.tree(t.tree, false))) return `add ${t.d}, whose condition ${why}`;
   }
 
@@ -470,7 +450,7 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
       coalesce(t.tgqual::text, '') tree, ${describe('pg_trigger', 't.oid')} d from pg_catalog.pg_trigger t where ${user('t.oid')}`)) {
     if (!isNew('trigger')(t.oid) || !oldRels.has(t.rel)) continue;
     const fk = t.internal && newConstraints.get(t.con)?.type === 'f';
-    if ((why = await check.triggerFn(t.fn))) return `add ${t.d} to an existing table, which ${why}`;
+    if ((why = await check.triggerFn(t.fn, t.internal))) return `add ${t.d} to an existing table, which ${why}`;
     if (!fk && (why = await check.attached({ cls: 'pg_trigger', oid: t.oid, what: t.d, tree: t.tree, rels: new Set([t.rel, t.crel].filter(x => x !== '0')),
       constraint: t.con })))
       return `add ${t.d} to an existing table, which ${why}`;

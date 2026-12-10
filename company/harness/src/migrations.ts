@@ -120,10 +120,10 @@ const FORMS = 'create table/index/view/type/sequence/policy/trigger/function, al
   + 'alter table … enable row level security, alter publication supabase_realtime add table, comment on, grant, revoke';
 
 /** Words that remove data or structure, or run SQL built at run time, wherever they appear. */
-const FORBIDDEN = /\b(drop|rename|disable|execute|inherits|dblink\w*|query_to_xml\w*|set_config|pg_read_\w+|pg_terminate_backend|lo_(import|export|unlink|put|from_bytea)|http_\w+)\b/;
+const FORBIDDEN = /\b(drop|rename|disable|execute|inherits|dblink\w*|(query|cursor|table|schema|database)_to_xml\w*|ts_rewrite|ts_stat|set_config|pg_read_\w+|pg_terminate_backend|lo_(import|export|unlink|put|from_bytea)|http_\w+)\b/;
 /** Supabase schemas that reach outside the database or hold secrets. */
 const OUTSIDE = /\b(net|vault|pgsodium|cron|supabase_functions|extensions|graphql|realtime|supabase_migrations|http) ?\./;
-/** Built-in trigger functions a trigger may run without a function of the change's own. */
+/** The only trigger functions a trigger may run: built-ins. No user-defined trigger function is allowed. */
 const BUILTIN_TRIGGERS = new Set(['suppress_redundant_updates_trigger', 'tsvector_update_trigger', 'tsvector_update_trigger_column']);
 /** Writes. Allowed only inside the body of a security-invoker function, which runs later as its caller. */
 const WRITES = /\b(insert|update|delete|merge|truncate)\b/;
@@ -232,11 +232,11 @@ function attribute(expr: string): string | null {
   return m ? `${/^[)\]]$/.test(m[1]) ? '(…)' : m[1]}.${m[2]}` : null;
 }
 
-/** Why an index expression or a new column on a table the change did not create can reach a function, or null. */
+/** Why an index expression, a new column or a new table's column can reach a function, or null. */
 function reachesFunction(expr: string, c: Change): string | null {
   const attr = attribute(expr);
-  if (attr) return `uses attribute notation (${attr}), which calls a function on every existing row`;
-  for (const fn of c.functions) if (mentions(expr, fn)) return `uses ${fn}, a function this change creates, which would run on every existing row`;
+  if (attr) return `uses attribute notation (${attr}), which calls a function, as the table's owner (on every existing row, or in a cascade)`;
+  for (const fn of c.functions) if (mentions(expr, fn)) return `uses ${fn}, a function this change creates, which would run as the table's owner (on every existing row, or in a cascade)`;
   return null;
 }
 
@@ -316,16 +316,22 @@ function vetStatement(p: Parsed, c: Change): string | null {
     if (/\bselect\b/.test(cols)) return 'has a subquery in a column';
     const call = unsafeCall(permitted(t.slice(open + 1, close)).replace(/\breferences [a-z0-9_$.]+ ?\(/g, 'references ('));
     if (call) return `calls ${call}() in a column; defaults, checks and generated columns may only use built-ins`;
+    // A new table's defaults, checks and generated columns run in its owner's cascades too: no way to a function of the
+    // change's own, not even attribute notation. Column names and types, and referenced tables, are not expressions.
+    for (const part of topLevel(cols)) {
+      const expr = (/^(constraint|check|unique|primary|foreign|exclude)\b/.test(part) ? part : part.replace(/^[a-z0-9_$]+ [a-z0-9_$.]+/, ''))
+        .replace(/\breferences [a-z0-9_$.]+/g, 'references t');
+      const why = reachesFunction(permitted(expr), c);
+      if (why) return `has a column or constraint that ${why}`;
+    }
   }
   if (/^create (unique )?index\b/.test(t)) {
     const m = new RegExp(` on (only )?${NAME}(.*)$`).exec(t);
     if (!m) return 'is an index that could not be read';
     const call = unsafeCall(permitted(m[3]));
     if (call) return `calls ${call}() in an index; indexes may only use built-ins`;
-    if (!c.tables.has(bare(m[2]))) {
-      const why = reachesFunction(permitted(m[3]), c);
-      if (why) return `is an index on ${bare(m[2])}, which this change does not create, and ${why}`;
-    }
+    const why = reachesFunction(permitted(m[3]), c);
+    if (why) return `is an index on ${bare(m[2])} that ${why}`;
   }
   if (/^create (or replace )?view\b/.test(t)) {
     const m = /^create (or replace )?view [a-z0-9_$.]+ (\([^()]*\) )?with \(([^()]*)\) as /.exec(t);
@@ -351,10 +357,10 @@ function vetStatement(p: Parsed, c: Change): string | null {
     if (!c.tables.has(bare(m[3]))) return `adds a trigger to ${bare(m[3])}, which this change does not create`;
     const f = /\bexecute (function|procedure) ([a-z0-9_$.]+) ?\(/.exec(t);
     if (!f) return 'is a trigger whose function could not be read';
-    const fn = bare(f[2]);
-    if (c.writers.has(fn)) return `runs ${fn}, which writes data; a trigger runs as whoever causes it (the owner too, through a cascade), so a trigger function may only read`;
-    if (!c.functions.has(fn) && !BUILTIN_TRIGGERS.has(fn))
-      return `runs ${fn}, which this change does not create; a trigger may run only a function the change creates (and that only reads) or a built-in trigger function`;
+    const fn = f[2].replace(/^pg_catalog\./, '');
+    if (!BUILTIN_TRIGGERS.has(fn))
+      return `runs ${fn}; a trigger runs as whoever causes it, the table owner too (through a cascade, which skips row level security), `
+        + `so it may run only a built-in trigger function (${[...BUILTIN_TRIGGERS].join(', ')}); set such values from the app instead`;
   }
   if (t.startsWith('alter table')) {
     const m = new RegExp(`^alter table (if exists )?(only )?${NAME} (.+)$`).exec(t);
@@ -374,10 +380,10 @@ function vetStatement(p: Parsed, c: Change): string | null {
         || /^add column (if not exists )?[a-z0-9_$]+ (small|big)?serial[248]?\b/.test(part)))
         return `adds a column to ${table}, which this change does not create, with a volatile default, which rewrites every existing row; `
           + 'add it without a default (or with a constant or now()) and fill it later';
-      if (!mine) {
+      {
         const rest = part.replace(/^add column (if not exists )?[a-z0-9_$]+ [a-z0-9_$.]+/, '').replace(/\breferences [a-z0-9_$.]+/g, 'references t');
         const why = reachesFunction(rest, c);
-        if (why) return `adds a column to ${table}, which this change does not create, and ${why}`;
+        if (why) return `adds a column to ${table} that ${why}`;
       }
       const call = unsafeCall(permitted(part).replace(/\breferences [a-z0-9_$.]+ ?\(/g, 'references ('));
       if (call) return `calls ${call}() in a new column, which would run on every existing row; use built-ins only`;

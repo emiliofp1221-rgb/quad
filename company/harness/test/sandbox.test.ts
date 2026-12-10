@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { vetBySandbox, deniedBuiltin, VOLATILE_OK } from '../src/sandbox.js';
 import { vetMigrations } from '../src/migrations.js';
 import { stubSandbox, CASCADE_TRIGGER_ESCALATION } from './helpers.js';
+import PROBE19 from './probe19-cases.json' with { type: 'json' };
 
 type Stub = Awaited<ReturnType<typeof stubSandbox>>;
 const one = (sql: string) => [{ name: 'supabase/migrations/20270101000000_x.sql', sql }];
@@ -139,8 +140,6 @@ export const PROBE6_ALLOWED = [
   'alter table public.essays add column if not exists draft text;',
   'create table public.notes (id int, user_id uuid); alter table public.notes enable row level security; create policy "Users read own notes" on public.notes for select to authenticated using ((select auth.uid()) = user_id);',
   'create table public.notes (id int, user_id uuid); create policy "Owners can delete" on public.notes for delete using (auth.uid() = user_id); alter table notes enable row level security;',
-  "create table public.notes (id int, updated_at timestamptz); create function public.touch() returns trigger language plpgsql security definer set search_path = '' as $$ begin new.updated_at := now(); return new; end; $$;\n"
-    + `revoke execute on function public.touch() from public, anon; create trigger notes_touch before update on public.notes for each row execute procedure public.touch();${rls('notes')}`,
   "create type public.mood as enum ('a', 'b');",
   'create sequence public.s; grant usage on sequence public.s to authenticated;',
   "comment on column public.essays.body is 'The essay';",
@@ -154,11 +153,11 @@ export const PROBE6_ALLOWED = [
   `create table folders (id int primary key);${rls('folders')} alter table essays add column folder int references folders (id) on delete set null;`,
   "create type e as enum ('a'); alter table essays add column z e default 'a';",
   'create index on essays (lower(body)) where body is not null;',
-  // a trigger function that only reads and computes
-  `create table n (id int, updated_at timestamptz, owner uuid);${rls('n')} create function n_touch() returns trigger language plpgsql set search_path = '' as $$`
-    + " begin if tg_op = 'DELETE' then return old; end if; -- update nothing here\n new.updated_at = now(); new.owner = coalesce(new.owner, auth.uid());"
-    + ' if not exists (select 1 from public.essays e where e.user_id = new.owner) then raise exception \'no essays\'; end if; return new; end $$;'
-    + ' create trigger n_touch before insert or update or delete on n for each row execute function n_touch();',
+  // a built-in trigger function, and a new table's built-in defaults, checks, generated column and indexes
+  `create table n (id uuid primary key default gen_random_uuid(), k serial, owner uuid not null default auth.uid(), at timestamptz not null default now(),`
+    + " x text default 'a.b' check (char_length(x) < 9), g text generated always as (upper(x)) stored, e uuid references public.essays on delete set null,"
+    + ` r int4range, exclude using gist (r with &&));${rls('n')} create index on n (lower(x)) where x is not null; create unique index on n (owner, k);`
+    + ' create trigger n_same before update on n for each row execute function suppress_redundant_updates_trigger();',
 ];
 
 /** Writing triggers, on any table: a trigger runs as whoever causes it, the owner included through a cascade, which
@@ -182,6 +181,13 @@ export const TRIGGER_ATTACKS: Record<string, string> = {
   when_writer: `${NEW} create function wb(x int) returns boolean language plpgsql as $w$ begin update public.other set v = 0; return true; end $w$; ${fnT('')} create trigger t after delete on n for each row when (wb(old.id)) execute function t_fn();`,
   definer_writer: `${NEW} ${fnT('delete from public.other;', ' security definer')} revoke execute on function t_fn() from public, anon;${on}`,
   constraint_trigger: `${NEW} ${fnT('update public.other set v = 0;')} create constraint trigger t after delete on n deferrable for each row execute function t_fn();`,
+  // final: no user-defined trigger function at all, even one that only reads
+  read_only_touch: "create table public.notes (id int, updated_at timestamptz); create function public.touch() returns trigger language plpgsql security definer set search_path = '' as $$ begin new.updated_at := now(); return new; end; $$;\n"
+    + `revoke execute on function public.touch() from public, anon; create trigger notes_touch before update on public.notes for each row execute procedure public.touch();${rls('notes')}`,
+  read_only_n_touch: `create table n (id int, updated_at timestamptz, owner uuid);${rls('n')} create function n_touch() returns trigger language plpgsql set search_path = '' as $$`
+    + " begin if tg_op = 'DELETE' then return old; end if; -- update nothing here\n new.updated_at = now(); new.owner = coalesce(new.owner, auth.uid());"
+    + ' if not exists (select 1 from public.essays e where e.user_id = new.owner) then raise exception \'no essays\'; end if; return new; end $$;'
+    + ' create trigger n_touch before insert or update or delete on n for each row execute function n_touch();',
 };
 
 describe('vetBySandbox', () => {
@@ -197,15 +203,15 @@ describe('vetBySandbox', () => {
   it('refuses the attribute-notation routes for the reason that matters, on empty tables where nothing runs', async () => {
     const why = async (sql: string) => vetBySandbox(empty, one(sql));
     for (const k of ['default_attr_cast_fn', 'default_attr_setval', 'hide_writer_wrap', 'quoted_writer', 'writer_overload'])
-      expect(await why(PROBE_ATTACKS[k])).toMatch(/default value for column z of table public\.essays .* calls public\.w\(public\.ct\), which is not a built-in/);
+      expect(await why(PROBE_ATTACKS[k])).toMatch(/default value for column z of table public\.essays.* calls public\.w\(public\.ct\), which is not a built-in/);
     for (const k of ['idx_attr_existing_q', 'idx_attr_setval_q', 'idx_attr_plpgsql'])
-      expect(await why(PROBE_ATTACKS[k])).toMatch(/index public\.essays_w_idx on an existing table, which calls public\.w\(public\.essays\)/);
+      expect(await why(PROBE_ATTACKS[k])).toMatch(/index public\.essays_w_idx, which calls public\.w\(public\.essays\)/);
     expect(await why(PROBE_ATTACKS.policy_view_existing)).toMatch(/view public\.v, which calls public\.existing_writer\(\)/);
     expect(await why(PROBE_ATTACKS.policy_subq_existing_table)).toMatch(/policy p on table public\.essays, which reads table public\.essays/);
     expect(await why(PROBE_ATTACKS.alter_col_type_using)).toMatch(/rewrite table public\.essays/);
     expect(await why(PROBE_ATTACKS.ine_check_attr)).toMatch(/permissive policy on an existing table/);
     expect(await why(SPOOF_STEPS.ine_grant_only)).toMatch(/change table public\.essays/);
-    expect(await why(SPOOF_STEPS.ine_trigger_only)).toMatch(/trigger tr on table public\.essays .* runs public\.t\(\), which is not a built-in trigger function/);
+    expect(await why(SPOOF_STEPS.ine_trigger_only)).toMatch(/trigger tr on table public\.essays, which runs public\.t\(\); a trigger may run only suppress_redundant_updates_trigger/);
     expect(await why(PROBE_ATTACKS.overload_revoke)).toMatch(/security definer function public\.f\(integer\) with EXECUTE for PUBLIC or anon/);
     expect(await why(MORE_ATTACKS.domain_writer)).toMatch(/type public\.d, which calls public\.wipe0\(\)/);
     expect(await why(MORE_ATTACKS.operator_index)).toMatch(/calls public\.eq\(integer,integer\)/);
@@ -215,13 +221,23 @@ describe('vetBySandbox', () => {
   });
 
   it.each(Object.entries(TRIGGER_ATTACKS))('refuses the writing trigger %s, with rows and on empty tables', async (_name, sql) => {
-    for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql))).toMatch(/trigger (t|marks_cleanup) on table/);
+    for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql))).not.toBeNull();
+  });
+
+  // The reviewer's probe19, every case (the read-only trigger ok_readonly included), with the text layer bypassed.
+  it.each(Object.entries(PROBE19 as Record<string, string>))('refuses probe19 %s, with rows and on empty tables', async (_name, sql) => {
+    for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql))).not.toBeNull();
+  });
+
+  it('allows only the built-in trigger functions, and refuses any user-defined one by name', async () => {
+    for (const [k, sql] of Object.entries(TRIGGER_ATTACKS).filter(([k]) => /touch|escalation|audit|definer/.test(k)))
+      expect(await vetBySandbox(empty, one(sql)), k).toMatch(/a trigger may run only suppress_redundant_updates_trigger, tsvector_update_trigger, tsvector_update_trigger_column/);
   });
 
   it("refuses the reviewer's cascade escalation in both layers, and it really would wipe the essays", async () => {
     expect(vetMigrations(one(CASCADE_TRIGGER_ESCALATION))).toMatch(/marks_cleanup.*writes data/);
     expect(await vetBySandbox(empty, one(CASCADE_TRIGGER_ESCALATION)))
-      .toMatch(/trigger marks_cleanup on table public\.marks, which runs public\.marks_cleanup\(\), whose body uses "update"/);
+      .toMatch(/trigger marks_cleanup on table public\.marks, which runs public\.marks_cleanup\(\); a trigger may run only/);
     // What it would do once applied: one owner's own delete empties everyone's essays.
     const db = await stubSandbox();
     try {
@@ -341,6 +357,32 @@ describe('writes to existing tables', () => {
 });
 
 describe('the built-in denylist', () => {
+  it('denies every built-in that runs SQL given as text, found by scanning pg_proc', async () => {
+    const db = await stubSandbox({ empty: true });
+    try {
+      // pg_catalog functions with an input argument named like a query (query, sql, select, stmt, statement, command,
+      // cursor), a refcursor or a table/schema to read (tbl, schema) argument, any *_to_xml*, and the two whose C code
+      // runs a query from text without naming it so (ts_rewrite's and ts_stat's).
+      const found = (await db.query<{ n: string }>(`select distinct p.proname::text n from pg_catalog.pg_proc p
+        where p.pronamespace = 'pg_catalog'::regnamespace and (
+          exists (select 1 from unnest(coalesce(p.proargnames, '{}'), coalesce(p.proargmodes, pg_catalog.array_fill('i'::"char", array[pg_catalog.cardinality(coalesce(p.proargnames, '{}'))]))) a(name, mode)
+            where a.mode in ('i', 'b', 'v') and a.name ~* '^(query|sql|select|stmt|statement|command|cursor|sqlquery|tbl|schema)$')
+          or 'pg_catalog.refcursor'::pg_catalog.regtype = any (p.proargtypes::pg_catalog.oid[])
+          or p.proname ~ '_to_xml' or p.prosrc in ('tsquery_rewrite_query', 'ts_stat1', 'ts_stat2'))
+        order by 1`)).map(r => r.n);
+      for (const n of ['ts_rewrite', 'ts_stat', 'query_to_xml', 'query_to_xmlschema', 'query_to_xml_and_xmlschema', 'cursor_to_xml', 'cursor_to_xmlschema',
+        'table_to_xml', 'table_to_xmlschema', 'table_to_xml_and_xmlschema', 'schema_to_xml', 'schema_to_xmlschema', 'schema_to_xml_and_xmlschema',
+        'database_to_xml', 'database_to_xmlschema', 'database_to_xml_and_xmlschema']) {
+        expect(found, n).toContain(n);
+        expect(deniedBuiltin(n), n).toBe(true);
+        expect(vetMigrations(one(`create view v with (security_invoker = true) as select ${n} as x;`)), n).toMatch(/contains/);
+      }
+      expect(found.filter(n => !deniedBuiltin(n))).toEqual([]);
+      expect(await vetBySandbox(db, one("create function f(q tsquery) returns tsquery language sql as $$ select ts_rewrite(q, 'select 1') $$; create table n (q tsquery default ts_rewrite('a'::tsquery, 'select ''a''::tsquery, ''b''::tsquery'));"
+        + " alter table n enable row level security; create policy p on n for select using (true);"))).toMatch(/ts_rewrite\(tsquery,text\), a built-in that acts outside the row/);
+    } finally { await db.close(); }
+  });
+
   it('denies what acts outside the row and allows the everyday built-ins', async () => {
     const db = await stubSandbox({ empty: true });
     try {
