@@ -1,0 +1,43 @@
+name: nightly
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  nightly:
+    if: github.repository == 'emiliofp1221-rgb/quad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          repositories: quad-company-backups
+      - uses: actions/checkout@v4
+        with:
+          repository: emiliofp1221-rgb/quad-company-backups
+          token: ${{ steps.app.outputs.token }}
+          path: backups
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: company/harness/package-lock.json
+      - working-directory: company/harness
+        run: npm ci && npm run company -- nightly "$GITHUB_WORKSPACE/backups/latest"
+        env:
+          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+      - working-directory: backups
+        run: |
+          git config user.name "Quad Company"
+          git config user.email "quad-company@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Backup $(date -u +%F)"
+          git push

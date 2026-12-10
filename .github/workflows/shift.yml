@@ -1,0 +1,81 @@
+name: shift
+run-name: shift for job ${{ inputs.job }}
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        required: true
+        type: string
+      needs:
+        required: false
+        type: string
+        default: ''
+permissions:
+  contents: read
+env:
+  WORKER_USER: worker
+  WORK_DIR: /srv/company/work
+  HARNESS_GIT_DIR: /srv/company/harness-git
+  CLAUDE_BIN: /usr/local/bin/claude-company
+jobs:
+  shift:
+    if: github.repository == 'emiliofp1221-rgb/quad'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: company/harness/package-lock.json
+      - name: Install the engine
+        working-directory: company/harness
+        run: npm ci
+      - name: Worker user and clones
+        run: |
+          set -euo pipefail
+          sudo useradd --create-home --shell /bin/bash "$WORKER_USER"
+          sudo install -d -o "$(id -un)" -m 0755 /srv/company
+          git -c core.hooksPath=/dev/null clone --quiet --no-local "$GITHUB_WORKSPACE" "$HARNESS_GIT_DIR"
+          git -c core.hooksPath=/dev/null clone --quiet --no-local "$HARNESS_GIT_DIR" "$WORK_DIR"
+          # The SDK's bundled claude sits under /home/runner, which worker may not be able to reach. Give worker its own copy.
+          sudo install -m 0755 "$GITHUB_WORKSPACE/company/harness/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude" "$CLAUDE_BIN"
+      - name: Browser system libraries
+        if: contains(inputs.needs, 'browser')
+        run: cd "$RUNNER_TEMP" && sudo -n env PATH="$PATH" npx --yes playwright install-deps chromium
+      - name: Throwaway local database
+        if: contains(inputs.needs, 'local-db')
+        run: |
+          cd "$WORK_DIR"
+          npx --yes supabase@2 start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+          npx --yes supabase@2 status -o env --override-name api.url=VITE_SUPABASE_URL --override-name auth.anon_key=VITE_SUPABASE_ANON_KEY | grep '^VITE_' > .env.local
+      - name: Hand the work clone to the worker
+        run: |
+          set -euo pipefail
+          sudo chown -R "$WORKER_USER:$WORKER_USER" "$WORK_DIR"
+          as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
+          as_worker git config --global user.name "Quad Company"
+          as_worker git config --global user.email "quad-company@users.noreply.github.com"
+          cd "$WORK_DIR"
+          as_worker npm ci
+          if [[ "$NEEDS" == *browser* ]]; then as_worker npx playwright install chromium; fi
+        env:
+          NEEDS: ${{ inputs.needs }}
+      - name: Run the shift
+        working-directory: company/harness
+        run: npm run company -- shift "$JOB"
+        env:
+          JOB: ${{ inputs.job }}
+          HARNESS_DIR: ${{ github.workspace }}
+          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          GH_APP_ID: ${{ secrets.GH_APP_ID }}
+          GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          QUAD_DB_URL: ${{ secrets.QUAD_DB_URL }}
+          LIVE_URL: ${{ vars.LIVE_URL }}
+          CODE_MODE: ${{ vars.CODE_MODE }}
