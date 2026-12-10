@@ -140,3 +140,65 @@ describe('guards fix round 3', () => {
       expect(bash(c), c).toBeNull();
   });
 });
+
+describe('guards fix round 4', () => {
+  const D = (t: string, i: Record<string, unknown>) => denyReason(t, i, cwd);
+  const deny = (cs: string[]) => { for (const c of cs) expect(bash(c), c).not.toBeNull(); };
+  const allow = (cs: string[]) => { for (const c of cs) expect(bash(c), c).toBeNull(); };
+  it('refuses archive extraction where locked paths live, allows it elsewhere', () => {
+    deny(['tar xf /tmp/x.tar', 'tar -xzf /tmp/x.tgz', 'bsdtar xf /tmp/x.tar', 'unzip /tmp/x.zip', 'unzip -o /tmp/x.zip -d .',
+      'tar xf /tmp/x.tar -C /work', 'cd company && tar xf /tmp/x.tar', 'tar --extract -f /tmp/x.tar --directory=company/harness']);
+    allow(['tar xf /tmp/x.tar -C /tmp/x', 'unzip /tmp/x.zip -d /tmp/x', 'cd /tmp && tar xf x.tar', 'tar czf /tmp/src.tgz src',
+      'tar tf /tmp/x.tar', 'unzip -l /tmp/x.zip', 'cd src && tar xf /tmp/x.tar']);
+  });
+  it('checks command substitutions, also inside double quotes', () => {
+    deny([`echo "$(python3 -c 'import os;print(os.environ)')"`, `X="$(node -e 'console.log(process.env)')"; echo ok`, 'echo "`cat .env`"',
+      'echo "`env`"', 'x="$(vercel deploy --prod)"', 'echo "$(env)"', 'echo "$(ps eww)"', 'echo "$(echo "$(env)")"', 'cat <(env)',
+      'echo ${X:-$(env)}', 'cat <<EOF\n$(env)\nEOF']);
+    allow([`echo '$(env)'`, `echo '\`env\`'`, 'echo "$(git rev-parse HEAD)"', 'X="$(node -p 1)"; echo $X', 'kill -9 $(lsof -t -i:3000)',
+      "cat <<'EOF'\n$(env)\nEOF", 'git commit -m "$(cat <<\'EOF\'\nTouch .github/workflows > ci and env\nEOF\n)"']);
+  });
+  it('honours backslash escapes', () => {
+    deny(['echo \\"; env', 'echo "a\\"b"; env', 'echo \\"; vercel deploy --prod', 'echo \\"; cp /tmp/x .github/workflows/x.yml',
+      `echo \\'; env`, 'e\\nv']);
+    allow(['echo \\"hi\\"', 'echo "a\\"; env"']);
+  });
+  it('knows which ps options take a value', () => {
+    deny(['ps -A e', 'ps -A ewww', 'ps -A -E', 'ps -N e', 'ps -X e']);
+    allow(['ps -C node -o pid=', 'ps -U postgres', 'ps -ef', 'ps aux', 'ps -A', 'ps -o pid,etime -p 1']);
+  });
+  it('treats - and flags-only interpreters as stdin-fed, across the whole pipeline', () => {
+    deny(['echo "import os;print(os.environ)" | python3 -', 'echo "import os;print(os.environ)" | node -',
+      `echo "open('.github/x','w')" | python3 -`, 'echo "import os;print(os.environ)" | python3 -u',
+      'echo "import os;print(os.environ)" | cat | python3', `node <<< "require('fs').writeFileSync('.github/x','')"`,
+      'python3 - <<EOF\nopen(".github/x","w")\nEOF', 'echo env | bash', 'bash <<EOF\nenv\nEOF']);
+    allow(['cd company/harness && node --test', 'cat .github/workflows/ci.yml | python3 -c "import sys; print(len(sys.stdin.read()))"',
+      'node scripts/gen.js | head']);
+  });
+  it('tracks the directory through $(pwd), subshells, keywords and cd -', () => {
+    deny(['cd company && echo {} > $(pwd)/checks.json', 'cd .github && echo x > $(pwd)/x', 'echo x > "$(pwd)/.github/x"',
+      '(cd company && echo {} > checks.json)', '{ cd company; echo {} > checks.json; }', 'if cd company; then echo {} > checks.json; fi',
+      'cd company; cd /tmp; cd -; echo {} > checks.json', '(cd src); echo x > .github/x', 'if true; then env; fi', 'cd company && bash -c "echo {} > checks.json"',
+      `find . -exec sh -c 'env' \;`]);
+    allow(['cd src && echo x > $(pwd)/a.ts', '(cd company/harness && npm test)']);
+  });
+  it('only treats Glob and Grep as environ reads when they can reach /proc', () => {
+    expect(D('Glob', { pattern: 'src/config/environ.ts' })).toBeNull();
+    expect(D('Grep', { pattern: 'x', glob: '**/*Environ*' })).toBeNull();
+    expect(D('Glob', { pattern: 'src/**/environment.ts' })).toBeNull();
+    expect(D('Grep', { pattern: 'os.environ', path: 'src' })).toBeNull();
+    expect(D('Glob', { pattern: '/proc/*/environ' })).not.toBeNull();
+    expect(D('Glob', { pattern: '**/*', path: '/' })).not.toBeNull();
+    expect(D('Grep', { pattern: 'TOKEN', path: '/proc' })).not.toBeNull();
+    expect(D('Glob', { pattern: '/**/env*' })).not.toBeNull();
+  });
+  it('keeps everyday commands allowed', () => {
+    allow(['npm test', 'npx vitest run', 'timeout 60 npx vitest run', 'env NODE_ENV=test npx vitest run', 'git status', 'git diff',
+      'git add -A && git commit -m x', 'cat vercel.json', 'ls -la', 'grep -rn foo src', 'npm run build', 'yarn install', 'pnpm test', 'yarn build',
+      'npx eslint src', 'npx eslint src --fix', 'npx prettier --write src', 'npm run dev', 'ps aux', "ps -ef | grep node | awk '{print $2}'",
+      'node scripts/gen.js | head', 'python3 -c "print(1+1)"', 'npx supabase gen types typescript --local > src/types/supabase.ts',
+      'kill -9 $(lsof -t -i:3000)', 'X="$(node -p 1)"; echo $X', "cat .github/workflows/ci.yml | awk '/run:/'",
+      `grep -rn "process.env" src | awk -F: '{print $1}' | sort -u`, 'npm test 2>&1 | tail -20', 'npm test > /tmp/out 2>&1 &',
+      'echo hi # env', "git commit -F - <<'EOF'\nset\nrm -rf .github\nEOF"]);
+  });
+});

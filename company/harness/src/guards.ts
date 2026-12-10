@@ -1,4 +1,4 @@
-// First line of defence only. Glob and quote obfuscation (`cat /pr?c/self/environ`, `cat .e[n]v`, `e""nv`) is out of
+// First line of defence only. Glob and quote obfuscation (`cat /pr?c/self/environ`, `cat .e[n]v`) is out of
 // scope here: process isolation (separate Unix user, own clone) covers it.
 import picomatch from 'picomatch';
 import { isAbsolute, relative, resolve } from 'node:path';
@@ -6,6 +6,7 @@ import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { LOCKED_GLOBS } from './checks.js';
 
 const locked = picomatch([...LOCKED_GLOBS, '.git/**', '.claude/**'], { dot: true });
+const LOCKED_ROOTS = ['company/harness', '.github', 'dashboard', '.git', '.claude', 'company/checks.json'];
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SECRET_FILE = /(^|\/)\.env(?!\.example$)(?=$|[.*?[{])|(^|\/)\.claude\/\.credentials|(^|\/)\.git-credentials/;
 const SECRET_CMD = /(^|[\s/'"=:])\.env(?!\.example(?=$|[\s'";|&]))(?=$|[.*?[{\s'";|&)])|\.claude\/\.credentials|\.git-credentials/;
@@ -13,42 +14,175 @@ const PROC_ENV = /\/proc\/.*env/;
 const PROT_REL = /^(company\/harness|\.github|dashboard|\.git|\.claude)(\/|$)|^company\/checks\.json$/;
 const PROT_MENTION = /(?<![\w/.-])(company\/harness|\.github|\.git|\.claude|dashboard|company\/checks\.json)(?=\/|\b)/;
 const SECRET_MSG = 'That file holds secrets and is off limits.';
+const ENV_MSG = 'Reading the environment is not allowed.';
+const LOCKED_MSG = 'That command changes a locked path.';
 
 const RAW_DENY: [RegExp, string][] = [
-  [/\bprintenv\b/, 'Reading the environment is not allowed.'],
-  [/\bexport\s+-p\b|\bdeclare\s+-[a-zA-Z]*[xp]|\btypeset\s+-[a-zA-Z]*[xp]/, 'Reading the environment is not allowed.'],
-  [/\$\{!/, 'Reading the environment is not allowed.'],
+  [/\bprintenv\b/, ENV_MSG],
+  [/\bexport\s+-p\b|\bdeclare\s+-[a-zA-Z]*[xp]|\btypeset\s+-[a-zA-Z]*[xp]/, ENV_MSG],
+  [/\$\{!/, ENV_MSG],
   [/\bGIT_CONFIG_(COUNT|PARAMETERS|KEY_|VALUE_|GLOBAL|SYSTEM)/, 'Changing git configuration is not allowed.'],
-  [/\bnpm\s+run(-script)?\s+env\b/, 'Reading the environment is not allowed.'],
+  [/\bnpm\s+run(-script)?\s+env\b/, ENV_MSG],
   [/\$\{?(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY|NOTEBOOK_URL|GH_APP_|SUPABASE_|VERCEL_)/, 'Secrets are off limits.'],
   [/\bcore\.(hooksPath|fsmonitor)\b/, 'Changing git configuration is not allowed.'],
 ];
+
+// ---- A small bash lexer ---------------------------------------------------------------------------------------------
+// Splits a command line into simple commands. Words come back unquoted with backslash escapes applied; redirections,
+// here-docs and here-strings are collected per command. Command substitutions (`$(…)`, backticks, `<(…)`, `>(…)`,
+// also inside double quotes and unquoted here-docs, never inside single quotes) are kept as source text so that the
+// caller checks each one as a command of its own: bash runs them.
+
+type Seg = {
+  ops: string[];     // operators since the previous command: ; && || | |& & ( ) newline
+  words: string[];
+  writes: string[];  // targets of > >> >| &> <> and >&file
+  reads: string[];   // targets of <
+  input: string;     // here-doc and here-string text fed to stdin
+  subs: string[];    // command substitutions, as source text
+};
+
+const REDIRS = ['&>>', '&>', '<<<', '<<-', '<<', '<>', '<&', '>>', '>|', '>&', '<', '>'];
+const SEPS = ['&&', '||', '|&', ';;', '|', ';', '&', '\n', '(', ')'];
+
+/** `$(pwd)` stands for the current directory; any other substitution is recorded and left as a placeholder. */
+function substitute(inner: string, subs: string[]): string {
+  if (inner.trim() === 'pwd') return '$PWD';
+  subs.push(inner);
+  return '$(…)';
+}
+
+/** A backtick substitution starting at `i`: its unescaped text and the index of the closing backtick. */
+function backtick(s: string, i: number): { text: string; end: number } {
+  let text = '';
+  for (; i < s.length && s[i] !== '`'; i++) {
+    if (s[i] === '\\' && '`\\$'.includes(s[i + 1] ?? 'x')) i++;
+    text += s[i];
+  }
+  return { text, end: i };
+}
+
+/** Double-quoted text starting at `i`, up to `close` ('' reads to the end, for here-doc bodies). */
+function dquote(s: string, i: number, subs: string[], close = '"'): { text: string; end: number } {
+  let text = '';
+  for (; i < s.length && s[i] !== close; i++) {
+    const c = s[i];
+    if (c === '\\' && '$`"\\\n'.includes(s[i + 1] ?? 'x')) { i++; if (s[i] !== '\n') text += s[i]; }
+    else if (c === '`') { const r = backtick(s, i + 1); text += substitute(r.text, subs); i = r.end; }
+    else if (c === '$' && s[i + 1] === '(') { const end = lex(s, i + 2, true).end; text += substitute(s.slice(i + 2, end), subs); i = end; }
+    else text += c;
+  }
+  return { text, end: i };
+}
+
+/** Lex `s` from `i`. With `inSub`, stop at the `)` that closes a substitution and return its index as `end`. */
+function lex(s: string, i = 0, inSub = false): { segs: Seg[]; end: number } {
+  const segs: Seg[] = [];
+  const fresh = (ops: string[]): Seg => ({ ops, words: [], writes: [], reads: [], input: '', subs: [] });
+  const docs: { seg: Seg; delim: string; strip: boolean; expand: boolean }[] = [];
+  let seg = fresh([]), word = '', inWord = false, quoted = false, redir = '', depth = 0, op: string | undefined;
+
+  const endWord = () => {
+    if (inWord) {
+      if (redir === '<<' || redir === '<<-') docs.push({ seg, delim: word, strip: redir === '<<-', expand: !quoted });
+      else if (redir === '<<<') seg.input += word + '\n';
+      else if (redir === '<') seg.reads.push(word);
+      else if (redir === '<&' || (redir === '>&' && /^(\d+|-)$/.test(word))) { /* fd duplication, not a file */ }
+      else if (redir) seg.writes.push(word);
+      else seg.words.push(word);
+      redir = '';
+    }
+    word = '';
+    inWord = quoted = false;
+  };
+  const endSeg = (next: string) => {
+    endWord();
+    redir = '';
+    if (seg.words.length || seg.writes.length || seg.reads.length || seg.subs.length || seg.input) { segs.push(seg); seg = fresh([next]); }
+    else seg.ops.push(next);
+  };
+  // Called at a newline: here-doc bodies follow it, each up to its delimiter line.
+  const readDocs = () => {
+    for (const d of docs.splice(0)) {
+      let body = '';
+      while (i + 1 < s.length) {
+        const nl = s.indexOf('\n', i + 1), stop = nl < 0 ? s.length : nl;
+        const line = s.slice(i + 1, stop);
+        i = stop;
+        if ((d.strip ? line.replace(/^\t+/, '') : line) === d.delim) break;
+        body += line + '\n';
+      }
+      d.seg.input += d.expand ? dquote(body, 0, d.seg.subs, '').text : body;
+    }
+  };
+
+  for (; i < s.length; i++) {
+    const c = s[i], two = s.slice(i, i + 2);
+    if (c === '\\') { i++; if (i < s.length && s[i] !== '\n') { word += s[i]; inWord = true; } }
+    else if (c === "'") { const e = s.indexOf("'", i + 1), end = e < 0 ? s.length : e; word += s.slice(i + 1, end); i = end; inWord = quoted = true; }
+    else if (two === "$'") { for (i += 2; i < s.length && s[i] !== "'"; i++) { if (s[i] === '\\') i++; word += s[i] ?? ''; } inWord = quoted = true; }
+    else if (c === '"') { const r = dquote(s, i + 1, seg.subs); word += r.text; i = r.end; inWord = quoted = true; }
+    else if (c === '`') { const r = backtick(s, i + 1); word += substitute(r.text, seg.subs); i = r.end; inWord = true; }
+    else if (two === '$(' || (!inWord && (two === '<(' || two === '>('))) {
+      const end = lex(s, i + 2, true).end;
+      word += substitute(s.slice(i + 2, end), seg.subs);
+      i = end;
+      inWord = true;
+    }
+    else if (c === '#' && !inWord) { const nl = s.indexOf('\n', i); i = (nl < 0 ? s.length : nl) - 1; }
+    else if (c === ' ' || c === '\t') endWord();
+    else if (c === ')' && inSub && depth === 0) { endSeg(')'); return { segs, end: i }; }
+    else if ((op = REDIRS.find(o => s.startsWith(o, i)))) {
+      if (inWord && /^\d+$/.test(word)) { word = ''; inWord = false; } else endWord();  // `2>`: the digits are an fd
+      redir = op;
+      i += op.length - 1;
+    }
+    else if ((op = SEPS.find(o => s.startsWith(o, i)))) {
+      if (op === '(') depth++;
+      if (op === ')') depth--;
+      endSeg(op);
+      i += op.length - 1;
+      if (op === '\n') readDocs();
+    }
+    else { word += c; inWord = true; }
+  }
+  endSeg('');
+  return { segs, end: s.length };
+}
+
+// ---- Command analysis -----------------------------------------------------------------------------------------------
 
 function pathStrings(tool: string, input: Record<string, unknown>): string[] {
   const keys = ['file_path', 'notebook_path', 'path', 'glob', ...(tool === 'Glob' ? ['pattern'] : [])];
   return keys.map(k => input[k]).filter((v): v is string => typeof v === 'string');
 }
 
-const unq = (t: string) => t.replace(/^\\+/, '').replace(/['"]/g, '');
-const toks = (seg: string) => seg.trim().split(/\s+/).map(unq).filter(Boolean);
 const base = (t: string) => t.slice(t.lastIndexOf('/') + 1);
 const flagless = (a: string[]) => a.filter(t => !t.startsWith('-'));
 const INTERP = new Set(['node', 'python', 'python3', 'perl', 'ruby', 'awk', 'gawk', 'deno', 'bun']);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 const ENVRE = /\bprocess\b[^;]*\benv\b|\bos\.(environ|getenv)\b|%ENV\b|\bENVIRON\b|\bENV\b|\bgetenv\b|\bDeno\.env\b/;
 const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'time', 'nice', 'stdbuf', 'timeout', 'xargs', 'ionice', 'setsid']);
+const KEYWORDS = new Set(['{', '!', 'if', 'then', 'else', 'elif', 'do', 'while', 'until']);
 const PM_BUILTIN = new Set(['install', 'i', 'ci', 'add', 'remove', 'run', 'test', 'build', 'why', 'list', 'info', 'init', 'config', 'cache', 'dedupe', 'outdated', 'upgrade', 'up', 'update']);
 const isCode = (a: string) => /^-[ecpE]/.test(a) || /^-[a-zA-Z]*[ecpE]$/.test(a) || /^--(eval|print)(=|$)/.test(a);
-const PS_VALUE_OPTS = new Set(['-C', '-U', '-u', '-p', '-o', '-t', '-G', '-g', '-s', '-N', '-O', '-X', '-A']);
+const C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
+// ps options that take a value. -A, -N, -X and -e take none, so a word after them is a BSD option list (`ps -A e`).
+const PS_VALUE_OPTS = new Set(['-C', '-U', '-u', '-p', '-o', '-t', '-G', '-g', '-s', '-O']);
 const GLOB_ALL = /^(\*+\/)*\*+(\.\*+)?$/;
 
 function isProtected(tok: string, cwd: string, cur: string): boolean {
-  const t = unq(tok);
-  if (!t || t.startsWith('-')) return false;
-  const rel = relative(cwd, resolve(cur, t));
+  if (!tok || tok.startsWith('-')) return false;
+  const rel = relative(cwd, resolve(cur, tok));
   return !rel.startsWith('..') && PROT_REL.test(rel);
 }
 
-/** Values following any of `flags` (also `--flag=value` and `-Xvalue` forms). */
+/** True when `dir` is a locked path, inside one, or an ancestor of one (the repo root, `company`, `/`). */
+function reachesLocked(dir: string, cwd: string, cur: string): boolean {
+  const d = resolve(cur, dir);
+  return isProtected(d, cwd, cur) || LOCKED_ROOTS.some(l => resolve(cwd, l).startsWith(d === '/' ? '/' : d + '/'));
+}
+
 /** `-t DIR`, `-rt DIR`, `--target-directory[=]DIR` values. */
 function targetDirs(args: string[]): string[] {
   const out: string[] = [];
@@ -59,23 +193,7 @@ function targetDirs(args: string[]): string[] {
   return out;
 }
 
-function splitCmd(cmd: string): { text: string; sep: string }[] {
-  const out: { text: string; sep: string }[] = [];
-  let cur = '', q = '', sep = '';
-  const push = (next: string) => { out.push({ text: cur, sep }); cur = ''; sep = next; };
-  for (let i = 0; i < cmd.length; i++) {
-    const ch = cmd[i];
-    if (q) { cur += ch; if (ch === q) q = ''; continue; }
-    if (ch === "'" || ch === '"') { q = ch; cur += ch; continue; }
-    const two = cmd.slice(i, i + 2);
-    if (['&&', '||', '|&', '$('].includes(two)) { push(two); i++; continue; }
-    if (';|\n`'.includes(ch)) { push(ch); continue; }
-    cur += ch;
-  }
-  push('');
-  return out;
-}
-
+/** Values following any of `flags` (also `--flag=value` and `-Xvalue` forms). */
 function flagValues(args: string[], flags: string[]): string[] {
   const out: string[] = [];
   args.forEach((a, i) => {
@@ -85,14 +203,15 @@ function flagValues(args: string[], flags: string[]): string[] {
   return out;
 }
 
-/** Peel env, wrappers and npx-style launchers to find the real command. A bare `env` comes back as name 'env'. */
+/** Peel keywords, env, wrappers and npx-style launchers to find the real command. A bare `env` comes back as name 'env'. */
 function effective(tokens: string[]): { name: string; args: string[] } {
   let t = [...tokens];
   for (let guard = 0; guard < 20; guard++) {
     while (t.length && /^[A-Za-z_]\w*=/.test(t[0])) t.shift();
     if (!t.length) return { name: '', args: [] };
-    const n = base(unq(t[0]));
+    const n = base(t[0]);
     const rest = t.slice(1);
+    if (KEYWORDS.has(n)) { t = rest; continue; }
     if (n === 'env') {
       let i = 0;
       while (i < rest.length && (rest[i].startsWith('-') || /^\w+=/.test(rest[i]))) i += ['-u', '-C', '-S'].includes(rest[i]) ? 2 : 1;
@@ -129,48 +248,62 @@ function effective(tokens: string[]): { name: string; args: string[] } {
   return { name: '', args: [] };
 }
 
-function bashDeny(cmd: string, cwd: string, depth = 0): string | null {
-  const sub = /\b(?:ba|z)?sh\s+-c\s+(['"])([\s\S]*)\1/.exec(cmd) ?? /\beval\s+(['"])([\s\S]*)\1/.exec(cmd);
-  if (sub && depth < 3) { const r = bashDeny(sub[2], cwd, depth + 1); if (r) return r; }
-
+function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | null {
+  if (depth > 8) return 'That command is nested too deeply to check.';
   const flat = cmd.replace(/\/+/g, '/');
   if (/\/proc\b/.test(flat) && /env/.test(flat)) return 'Reading process environments is not allowed.';
   for (const [re, why] of RAW_DENY) if (re.test(cmd)) return why;
 
-  const noFd = cmd.replace(/\d*>&\d*/g, ' ').replace(/>\|/g, '>');
-  let cur = cwd;
-  let prevRaw = '';
-  for (const { text: raw0, sep: sepBefore } of splitCmd(noFd.replace(/\$\(pwd\)/g, cwd))) {
-    const raw = raw0.replace(/\$\{PWD\}|\$PWD/g, cur);
-    const prev = prevRaw;
-    prevRaw = raw;
-    const redirects = [...raw.matchAll(/\d*>>?\s*([^\s;&|<>()]+)/g)].map(m => unq(m[1])).filter(t => !t.startsWith('/dev/'));
-    const seg = raw.replace(/\d*>>?\s*[^\s;&|<>()]+/g, ' ').replace(/<\s*[^\s;&|<>()]+/g, ' ');
-    const tokens = toks(seg);
-    if (!tokens.length && !redirects.length) continue;
-    const { name, args } = effective(tokens);
+  const segs = lex(cmd).segs;
+  const piped = (s: Seg) => s.ops.includes('|') || s.ops.includes('|&');
+  let cur = start, prevDir = start;
+  const subshells: string[] = [];
+  for (let k = 0; k < segs.length; k++) {
+    const s = segs[k];
+    for (const o of s.ops) { if (o === '(') subshells.push(cur); if (o === ')' && subshells.length) cur = subshells.pop()!; }
+    for (const sub of s.subs) { const r = bashDeny(sub, cwd, depth + 1, cur); if (r) return r; }
+
+    const pwd = (w: string) => w.replace(/\$\{PWD\}|\$PWD\b/g, cur);
+    const words = s.words.map(pwd), reads = s.reads.map(pwd);
+    const text = words.join(' ');
+    const feeders: Seg[] = [];  // the commands piping into this one
+    for (let j = k; j > 0 && piped(segs[j]); j--) feeders.push(segs[j - 1]);
+    const { name, args } = effective(words);
     const rest = flagless(args);
-    let targets: string[] = [...redirects];
-    let writer = redirects.length > 0;
+    const operands = args.filter(a => a === '-' || !a.startsWith('-'));
+    const fed = feeders.length > 0 || s.input !== '' || reads.length > 0;
+    const targets = s.writes.map(pwd).filter(t => !t.startsWith('/dev/'));
+
+    // Code handed to a shell: `bash -c '…'` (also after find -exec, xargs, sudo), eval, or a shell reading stdin.
+    for (let j = 0; j < words.length; j++) {
+      if (!SHELLS.has(base(words[j]))) continue;
+      const c = words.findIndex((w, m) => m > j && C_FLAG.test(w));
+      if (c > j && words[c + 1] !== undefined) { const r = bashDeny(words[c + 1], cwd, depth + 1, cur); if (r) return r; }
+    }
+    if (name === 'eval') { const r = bashDeny(args.join(' '), cwd, depth + 1, cur); if (r) return r; }
+    if (SHELLS.has(name) && !args.some(a => C_FLAG.test(a)) && (operands.length === 0 || operands[0] === '-')) {
+      const echoed = feeders.map(f => effective(f.words)).filter(e => e.name === 'echo' || e.name === 'printf').map(e => e.args.join(' '));
+      for (const code of [s.input, ...echoed]) { const r = code && bashDeny(code, cwd, depth + 1, cur); if (r) return r; }
+    }
 
     if (name === 'cd' || name === 'pushd') {
-      const d = rest[0];
-      cur = !d || d === '-' || /[$~`]/.test(d) ? cwd : resolve(cur, d);
+      const d = operands[0];
+      if (d === '-') [cur, prevDir] = [prevDir, cur];
+      else { prevDir = cur; cur = !d || /[$~`]/.test(d) ? cwd : resolve(cur, d); }
     }
-    if (name === 'env') return 'Reading the environment is not allowed.';
-    if (name === 'set' && args.length === 0) return 'Reading the environment is not allowed.';
-    if (name === 'export' && args.length === 0) return 'Reading the environment is not allowed.';
-    if ((name === 'declare' || name === 'typeset') && args.length === 0) return 'Reading the environment is not allowed.';
-    if (name === 'compgen' && (args.includes('-e') || args.includes('-v') || /-A\s*(export|variable)/.test(args.join(' ')))) return 'Reading the environment is not allowed.';
+    if (name === 'env') return ENV_MSG;
+    if (['set', 'export', 'declare', 'typeset'].includes(name) && args.length === 0) return ENV_MSG;
+    if (name === 'compgen' && (args.includes('-e') || args.includes('-v') || /-A\s*(export|variable)/.test(args.join(' ')))) return ENV_MSG;
     if (name === 'ps' && args.filter((a, i) => !PS_VALUE_OPTS.has(args[i - 1])).some(a => (!a.startsWith('-') && /^[A-Za-z]*e[A-Za-z]*$/.test(a)) || /^-[A-Za-z]*E/.test(a))) return 'Reading process environments is not allowed.';
     if (name === 'gh' && args[0] === 'pr' && args[1] === 'merge') return 'Only the release tool can merge.';
     if (name === 'vercel') return 'Only the release tool deploys.';
-    if ((name === 'curl' || name === 'wget') && /api\.github\.com/.test(seg)) return 'Use the office tools for GitHub.';
+    if ((name === 'curl' || name === 'wget') && /api\.github\.com/.test(text)) return 'Use the office tools for GitHub.';
     if (name === 'supabase') {
       const a = args.join(' ');
       if (/\blink\b|--linked\b/.test(a) || (/\bdb\s+push\b/.test(a) && !/--local\b/.test(a))) return 'Only the release tool changes the live database.';
     }
-    let secretText = seg;
+
+    let secretText = text;
     if (name === 'git') {
       let i = 0;
       while (i < args.length && args[i].startsWith('-')) {
@@ -181,57 +314,65 @@ function bashDeny(cmd: string, cwd: string, depth = 0): string | null {
       if (g === 'push') return 'Publish your branch with the open_change tool.';
       if (g === 'config') return 'Changing git configuration is not allowed.';
       if (g === 'check-ignore') secretText = args.filter(a => a.startsWith('-')).join(' ');
-      if (['checkout', 'restore', 'apply', 'rm', 'mv', 'am'].includes(g)) { targets = [...targets, ...flagless(args.slice(i + 1))]; writer = true; }
+      if (['checkout', 'restore', 'apply', 'rm', 'mv', 'am'].includes(g)) targets.push(...flagless(args.slice(i + 1)));
     }
     if (name === 'cp') {
       const t = targetDirs(args);
       targets.push(...(t.length ? t : rest.slice(-1)));
-      writer = true;
       const srcs = [...rest];
       if (t.length) for (const d of t) { const k = srcs.indexOf(d); if (k >= 0) srcs.splice(k, 1); } else srcs.pop();
       secretText = srcs.join(' ');
     }
-    const stdin = [...raw.matchAll(/<\s*([^\s;&|<>()]+)/g)].map(m => m[1]).join(' ');
-    if (SECRET_CMD.test(secretText) || (stdin && SECRET_CMD.test(stdin))) return SECRET_MSG;
+    if (SECRET_CMD.test(secretText) || reads.some(r => SECRET_CMD.test(r))) return SECRET_MSG;
 
-    if (name === 'tee' || ['rm', 'touch', 'chmod', 'chown', 'mkdir', 'rmdir', 'truncate', 'mv', 'ln', 'patch', 'install'].includes(name)) {
-      targets.push(...rest, ...targetDirs(args));
-      writer = true;
-    }
-    if (['tar', 'unzip', 'wget'].includes(name) || (name === 'curl' && args.some(a => /^-[a-zA-Z]*[OJ]$|^--remote-name/.test(a)))) targets.push('.');
-    if (name === 'rsync') { targets.push(...rest.slice(-1)); writer = true; }
-    if (name === 'tar') { targets.push(...flagValues(args, ['-C', '--directory'])); writer = true; }
-    if (name === 'unzip') { targets.push(...flagValues(args, ['-d'])); writer = true; }
-    if (name === 'curl') { targets.push(...flagValues(args, ['-o', '--output', '--output-dir'])); writer = true; }
-    if (name === 'wget') { targets.push(...flagValues(args, ['-O', '-P', '--output-document', '--directory-prefix'])); writer = true; }
-    if (name === 'dd') { targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3))); writer = true; }
-    if ((name === 'sed' && args.some(a => /^-[a-zA-Z]*i|^--in-place/.test(a))) || (name === 'perl' && args.some(a => /^-[a-zA-Z]*i/.test(a)))) { targets.push(...rest); writer = true; }
+    if (name === 'tee' || ['rm', 'touch', 'chmod', 'chown', 'mkdir', 'rmdir', 'truncate', 'mv', 'ln', 'patch', 'install'].includes(name)) targets.push(...rest, ...targetDirs(args));
+    if (name === 'wget' || (name === 'curl' && args.some(a => /^-[a-zA-Z]*[OJ]$|^--remote-name/.test(a)))) targets.push('.');
+    if (name === 'rsync') targets.push(...rest.slice(-1));
+    if (name === 'curl') targets.push(...flagValues(args, ['-o', '--output', '--output-dir']));
+    if (name === 'wget') targets.push(...flagValues(args, ['-O', '-P', '--output-document', '--directory-prefix']));
+    if (name === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
+    if ((name === 'sed' && args.some(a => /^-[a-zA-Z]*i|^--in-place/.test(a))) || (name === 'perl' && args.some(a => /^-[a-zA-Z]*i/.test(a)))) targets.push(...rest);
+
+    // Archives can hold `.github/…` members, so extracting anywhere that contains a locked path is refused.
+    let extractTo: string | undefined;
+    if ((name === 'tar' || name === 'bsdtar') && args.some((a, i) => /^-[A-Za-z]*x|^--(extract|get)$/.test(a) || (i === 0 && /^[A-Za-z]*x[A-Za-z]*$/.test(a))))
+      extractTo = flagValues(args, ['-C', '--directory']).pop() ?? '.';
+    if (name === 'unzip' && !args.some(a => /^-[A-Za-z]*[lptvZ]/.test(a))) extractTo = flagValues(args, ['-d']).pop() ?? '.';
+    if (extractTo !== undefined && reachesLocked(extractTo, cwd, cur)) return 'Extract archives into /tmp or a folder without locked paths.';
 
     if (INTERP.has(name)) {
       const code = name === 'awk' || name === 'gawk' || args.some(isCode) || (name === 'deno' && args[0] === 'eval');
-      const stdinFed = !code && (args.length === 0 || rest[0] === '-');
+      // Reads its program from stdin: `… | python3`, `python3 -`, `python3 -u`, `node <<< …`.
+      const stdinFed = !code && fed && (operands.length === 0 || operands[0] === '-');
       if (code || stdinFed) {
-        const scope = stdinFed && sepBefore.startsWith('|') ? prev + ' ' + raw : raw;
-        if (ENVRE.test(scope)) return 'Reading the environment is not allowed.';
-        if (PROT_MENTION.test(scope) || (code && isProtected('.', cwd, cur))) return 'That command changes a locked path.';
+        const scope = code ? text : [text, s.input, ...feeders.flatMap(f => [f.words.join(' '), f.input])].join('\n');
+        if (ENVRE.test(scope)) return ENV_MSG;
+        if (PROT_MENTION.test(scope) || isProtected('.', cwd, cur)) return LOCKED_MSG;
       }
     }
     if (['npm', 'pnpm', 'yarn'].includes(name) && args.some(a => ['install', 'i', 'ci', 'add', 'update'].includes(a))) {
-      if (isProtected('.', cwd, cur) || PROT_MENTION.test(seg)) return 'That command changes a locked path.';
+      if (isProtected('.', cwd, cur) || PROT_MENTION.test(text)) return LOCKED_MSG;
     }
     if (/^(prettier|eslint|biome|dprint|stylelint)$/.test(name) && args.some(a => /^(--write|--fix|-w|format|--apply)$/.test(a))) {
       if (rest.some(a => ['.', './', '..', '/'].includes(a) || GLOB_ALL.test(a) || resolve(cur, a) === cwd || isProtected(a, cwd, cur)) || (rest.length === 0 && isProtected('.', cwd, cur))) return 'Formatters may not rewrite locked paths or the whole repository.';
     }
-    if (targets.some(t => isProtected(t, cwd, cur))) return 'That command changes a locked path.';
+    if (targets.some(t => isProtected(t, cwd, cur))) return LOCKED_MSG;
   }
   return null;
+}
+
+/** True when a search rooted at `abs` (up to its first wildcard) can walk into /proc. */
+function reachesProc(abs: string): boolean {
+  const root = abs.replace(/[*?[{].*$/, '').replace(/(.)\/+$/, '$1') || '/';
+  return root === '/' || /^\/proc(\/|$)/.test(root);
 }
 
 export function denyReason(tool: string, input: Record<string, unknown>, cwd: string): string | null {
   if (WRITE_TOOLS.has(tool) || tool === 'Read' || tool === 'Grep' || tool === 'Glob') {
     for (const p of pathStrings(tool, input)) {
       const abs = resolve(cwd, p);
-      if ((tool === 'Grep' || tool === 'Glob') && (/^\/proc(\/|$)/.test(abs) || /environ(?![a-z])/i.test(p))) return SECRET_MSG;
+      // A search can reach /proc only from / or /proc; a glob ending in `environ` names the proc file itself.
+      if ((tool === 'Grep' || tool === 'Glob') && (reachesProc(abs) || /(^|\/)environ$/.test(p))) return SECRET_MSG;
       const flat = p.replace(/\/+/g, '/');
       if (SECRET_FILE.test(abs) || SECRET_FILE.test(flat) || PROC_ENV.test(abs) || PROC_ENV.test(flat)) return SECRET_MSG;
     }
