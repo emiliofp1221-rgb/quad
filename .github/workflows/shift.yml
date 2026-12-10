@@ -60,7 +60,8 @@ jobs:
         run: |
           set -euo pipefail
           # Quad's own locked version, read as data; pinned to an exact version before npx may fetch it.
-          PW="$(node -p "require('$WORK_DIR/package-lock.json').packages['node_modules/playwright'].version")"
+          # The lockfile is data: never require, import or source it.
+          PW="$(node -e 'const fs=require("fs"),p=process.argv[1];if(!fs.lstatSync(p).isFile())process.exit(1);console.log(JSON.parse(fs.readFileSync(p,"utf8")).packages["node_modules/playwright"].version)' "$WORK_DIR/package-lock.json")"
           [[ "$PW" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           cd "$RUNNER_TEMP" && sudo -n env PATH="$PATH" npx --yes "playwright@$PW" install-deps chromium
       - name: Throwaway local database
