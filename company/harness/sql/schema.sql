@@ -7,6 +7,8 @@ create table if not exists settings (
   fable_daily_tokens bigint not null default 1500000,
   auth_mode text not null default 'subscription' check (auth_mode in ('subscription','credits')),
   auth_retry_at timestamptz,
+  boost_cap real,
+  boost_until timestamptz,
   last_dispatch_at timestamptz,
   db_bytes bigint
 );

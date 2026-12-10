@@ -9,9 +9,14 @@ const HOUR = 3_600_000;
 export const normUtil = (u?: number | null) => (u == null ? null : u > 1 ? u / 100 : u);
 export const resetDate = (s?: number) => (s == null ? null : new Date(s > 1e12 ? s : s * 1000));
 
+const boosted = (s: Settings, now: Date) => s.boost_cap != null && s.boost_until != null && s.boost_until > now;
+export const effectiveCap = (s: Settings, now: Date): number => (boosted(s, now) ? s.boost_cap! : s.usage_cap);
+
 export function gate(now: Date, s: Settings, usage: UsageRow[], today: { total: number; fable: number }): Gate {
   const closed = (reason: string, retryAt: Date | null = null): Gate => ({ open: false, fableOpen: false, reason, retryAt });
   if (s.paused) return closed('paused by the owner');
+  const cap = effectiveCap(s, now);
+  const capText = `cap ${Math.round(cap * 100)}%${boosted(s, now) ? `, boosted until ${s.boost_until!.toISOString().slice(0, 10)}` : ''}`;
   const ignoreUsage = s.auth_mode === 'credits' && s.auth_retry_at != null && s.auth_retry_at > now;
   for (const u of ignoreUsage ? [] : usage) {
     if (u.resets_at && u.resets_at <= now) continue;
@@ -21,7 +26,7 @@ export function gate(now: Date, s: Settings, usage: UsageRow[], today: { total: 
     const util = normUtil(u.utilization);
     if (u.status === 'rejected') return closed(`${u.window_type} limit reached`, until);
     if (u.status === 'allowed_warning') return closed(`${u.window_type} near its limit`, until);
-    if (util != null && util >= s.usage_cap) return closed(`${u.window_type} at ${Math.round(util * 100)}% (cap ${Math.round(s.usage_cap * 100)}%)`, until);
+    if (util != null && util >= cap) return closed(`${u.window_type} at ${Math.round(util * 100)}% (${capText})`, until);
   }
   if (today.total >= s.daily_token_budget) return closed('daily token budget used', nextUtcMidnight(now));
   const fableOpen = today.fable < s.fable_daily_tokens;
@@ -33,7 +38,20 @@ const utcMidnight = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCM
 
 export async function getSettings(sql: Sql): Promise<Settings> {
   const [s] = await sql.q<Settings>('select * from settings where id = 1');
-  return { ...s, daily_token_budget: Number(s.daily_token_budget), fable_daily_tokens: Number(s.fable_daily_tokens) };
+  return { ...s, daily_token_budget: Number(s.daily_token_budget), fable_daily_tokens: Number(s.fable_daily_tokens),
+    boost_cap: s.boost_cap == null ? null : Number(s.boost_cap) };
+}
+
+export async function setBoost(sql: Sql, cap: number, days: number, now: Date): Promise<Date> {
+  if (!(cap >= 0.5 && cap <= 0.9)) throw new Error(`boost cap must be between 0.5 and 0.9, got ${cap}`);
+  if (!(days > 0 && days <= 30)) throw new Error(`boost days must be greater than 0 and at most 30, got ${days}`);
+  const until = new Date(now.getTime() + days * 86_400_000);
+  await sql.q('update settings set boost_cap = $1, boost_until = $2 where id = 1', [cap, until]);
+  return until;
+}
+
+export async function clearBoost(sql: Sql): Promise<void> {
+  await sql.q('update settings set boost_cap = null, boost_until = null where id = 1');
 }
 
 export async function readGate(sql: Sql, now: Date): Promise<Gate> {

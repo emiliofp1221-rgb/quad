@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { freshNotebook } from './helpers.js';
-import { gate, normUtil, resetDate, readGate, recordRateLimit, totalTokens } from '../src/governor.js';
+import { gate, normUtil, resetDate, readGate, recordRateLimit, totalTokens, effectiveCap, setBoost, clearBoost, getSettings } from '../src/governor.js';
 
 const now = new Date('2027-01-05T12:00:00Z');
 const later = new Date('2027-01-05T15:00:00Z');
-const settings = { paused: false, usage_cap: 0.5, max_concurrent: 6, daily_token_budget: 1000, fable_daily_tokens: 100, auth_mode: 'subscription' as const, auth_retry_at: null };
+const settings = { paused: false, usage_cap: 0.5, max_concurrent: 6, daily_token_budget: 1000, fable_daily_tokens: 100, auth_mode: 'subscription' as const, auth_retry_at: null, boost_cap: null as number | null, boost_until: null as Date | null };
 const row = (window_type: string, status: string, utilization: number | null, resets_at: Date | null = later, updated_at = now) => ({ window_type, status, utilization, resets_at, updated_at });
 const none = { total: 0, fable: 0 };
 
@@ -87,5 +87,50 @@ describe('governor', () => {
 
   it('counts tokens without cache reads', () => {
     expect(totalTokens({ opus: { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 1000, cacheCreationInputTokens: 20, webSearchRequests: 0, costUSD: 0, contextWindow: 0, maxOutputTokens: 0 } as never })).toBe(35);
+  });
+
+  describe('usage cap boost', () => {
+    const tomorrow = new Date('2027-01-06T12:00:00Z');
+    const yesterday = new Date('2027-01-04T12:00:00Z');
+    const hot = [row('five_hour', 'allowed', 0.6)];
+
+    it('an active boost opens the gate above the normal cap', () => {
+      const s = { ...settings, boost_cap: 0.75, boost_until: tomorrow };
+      expect(effectiveCap(s, now)).toBe(0.75);
+      expect(gate(now, s, hot, none).open).toBe(true);
+      const g = gate(now, s, [row('five_hour', 'allowed', 0.8)], none);
+      expect(g.open).toBe(false);
+      expect(g.reason).toBe('five_hour at 80% (cap 75%, boosted until 2027-01-06)');
+    });
+
+    it('an expired boost falls back to the normal cap', () => {
+      const s = { ...settings, boost_cap: 0.75, boost_until: yesterday };
+      expect(effectiveCap(s, now)).toBe(0.5);
+      const g = gate(now, s, hot, none);
+      expect(g.open).toBe(false);
+      expect(g.reason).toBe('five_hour at 60% (cap 50%)');
+    });
+
+    it('setBoost validates its inputs', async () => {
+      const sql = await freshNotebook();
+      await expect(setBoost(sql, 0.95, 7, now)).rejects.toThrow(/cap/);
+      await expect(setBoost(sql, 0.4, 7, now)).rejects.toThrow(/cap/);
+      await expect(setBoost(sql, 0.75, 0, now)).rejects.toThrow(/days/);
+      await expect(setBoost(sql, 0.75, 31, now)).rejects.toThrow(/days/);
+    });
+
+    it('setBoost round-trips and clearBoost restores the normal cap', async () => {
+      const sql = await freshNotebook();
+      const until = await setBoost(sql, 0.75, 7, now);
+      expect(until.getTime()).toBe(now.getTime() + 7 * 86_400_000);
+      const s = await getSettings(sql);
+      expect(s.boost_cap).toBeCloseTo(0.75);
+      expect(s.boost_until?.getTime()).toBe(until.getTime());
+      expect(gate(now, s, hot, none).open).toBe(true);
+      await clearBoost(sql);
+      const c = await getSettings(sql);
+      expect(c).toMatchObject({ boost_cap: null, boost_until: null });
+      expect(gate(now, c, hot, none).open).toBe(false);
+    });
   });
 });

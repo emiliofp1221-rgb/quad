@@ -26,6 +26,7 @@ export interface Settings {
   paused: boolean; usage_cap: number; max_concurrent: number;
   daily_token_budget: number; fable_daily_tokens: number;
   auth_mode: 'subscription' | 'credits'; auth_retry_at: Date | null;
+  boost_cap: number | null; boost_until: Date | null;
 }
 
 export interface ChangedFile { path: string; additions: number; deletions: number }
