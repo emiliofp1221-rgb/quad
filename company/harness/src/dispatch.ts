@@ -8,6 +8,7 @@ import { BOUND_KINDS } from './shift.js';
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const REAP_MS = 20 * 60_000;
+const LEASE_MS = 9 * 60_000;
 
 export function lastDue(every: string, now: Date): Date {
   const [kind, a, b] = every.split(' ');
@@ -20,31 +21,65 @@ export function lastDue(every: string, now: Date): Date {
     const t = at(Y, M, D - back);
     return t <= now ? t : at(Y, M, D - back - 7);
   }
-  const t = at(Y, M, Number(a));
-  return t <= now ? t : at(Y, M - 1, Number(a));
+  const clamp = (y: number, m: number) => Math.min(Number(a), new Date(Date.UTC(y, m + 1, 0)).getUTCDate());
+  const t = at(Y, M, clamp(Y, M));
+  return t <= now ? t : at(Y, M - 1, clamp(Y, M - 1));
 }
 
-export async function dispatch(d: { sql: Sql; gh: GitHubPort; roles: Map<string, Role>; roleErrors?: { file: string; error: string }[]; now?: () => Date }) {
-  const now = (d.now ?? (() => new Date()))();
-  const { sql } = d;
-  await sql.q('update settings set last_dispatch_at = $1 where id = 1', [now]);
+type Deps = { sql: Sql; gh: GitHubPort; roles: Map<string, Role>; roleErrors?: { file: string; error: string }[]; now?: () => Date };
 
-  for (const e of d.roleErrors ?? []) {
-    const body = `Role file ${e.file} is invalid and was skipped: ${e.error}`;
-    const seen = await sql.q("select 1 from messages where kind = 'alert' and body = $1 and created_at > now() - interval '7 days' limit 1", [body]);
-    if (!seen.length) await sql.q("insert into messages (author, kind, body) values ('engine','alert',$1)", [body]);
+async function alert(sql: Sql, body: string) {
+  const seen = await sql.q("select 1 from messages where kind = 'alert' and body = $1 and created_at > now() - interval '7 days' limit 1", [body]);
+  if (!seen.length) await sql.q("insert into messages (author, kind, body) values ('engine','alert',$1)", [body]);
+}
+
+/**
+ * Single dispatcher. Session advisory locks are unreliable here (pooled connections, and PGlite has one
+ * session), so settings.last_dispatch_at is a lease taken with one conditional update. It expires after
+ * 9 minutes if the holder dies, and is released (set to null) when the run ends.
+ */
+export async function dispatch(d: Deps) {
+  const now = (d.now ?? (() => new Date()))();
+  const got = await d.sql.q(
+    `update settings set last_dispatch_at = $1
+      where id = 1 and (last_dispatch_at is null or last_dispatch_at < $2) returning id`,
+    [now, new Date(now.getTime() - LEASE_MS)]);
+  if (!got.length) {
+    console.error('dispatch: another dispatcher holds the lease; skipping this run');
+    return { started: [] as number[], reaped: [] as number[], gate: 'locked' };
   }
+  try { return await run(d, now); }
+  finally { await d.sql.q('update settings set last_dispatch_at = null where id = 1'); }
+}
+
+// A running job is stale when its current attempt's shifts (started at or after the job) have no recent
+// heartbeat, or, with no such shift, the job itself started long ago.
+const STALE = `coalesce((select max(s.heartbeat_at) from shifts s where s.job = j.id and s.started_at >= j.started_at), j.started_at) < $1`;
+
+async function run(d: Deps, now: Date) {
+  const { sql } = d;
+  for (const e of d.roleErrors ?? []) await alert(sql, `Role file ${e.file} is invalid and was skipped: ${e.error}`);
 
   // 1. Reap shifts that stopped reporting.
-  const stale = await sql.q<Job & { shift: number | null }>(
-    `select j.*, s.id as shift from jobs j
-       left join lateral (select id, heartbeat_at from shifts where job = j.id order by id desc limit 1) s on true
-      where j.state = 'running' and coalesce(s.heartbeat_at, j.started_at) < $1`, [new Date(now.getTime() - REAP_MS)]);
+  const cutoff = new Date(now.getTime() - REAP_MS);
+  const stale = await sql.q<Job>(`select j.* from jobs j where j.state = 'running' and ${STALE}`, [cutoff]);
+  const reaped: number[] = [];
   for (const j of stale) {
-    if (j.shift) await sql.q("update shifts set ended_at = $2, outcome = 'lost' where id = $1 and ended_at is null", [j.shift, now]);
-    await sql.q("update employees set state = 'off', status_line = '', work_item = null where id = $1", [j.employee]);
-    await sql.q("update jobs set state = 'queued', started_at = null, employee = $2, note = 'The previous shift stopped reporting.' where id = $1",
-      [j.id, BOUND_KINDS.includes(j.kind) ? j.employee : null]);
+    const [cur] = await sql.q<{ id: number }>(
+      'select id from shifts where job = $1 and started_at >= $2 and ended_at is null order by id desc limit 1', [j.id, j.started_at]);
+    const [{ n }] = await sql.q<{ n: number }>("select count(*)::int as n from shifts where job = $1 and outcome = 'lost'", [j.id]);
+    // The shift bumps attempts itself when it starts; only a loss with no shift row is bumped here.
+    const strikes = cur ? n + 1 : j.attempts + 1;
+    const dead = strikes >= 2;
+    const row = await sql.q<{ id: number }>(
+      `update jobs j set state = $2, started_at = null, employee = $3, attempts = attempts + $4, note = 'The previous shift stopped reporting.'
+        where j.id = $1 and j.state = 'running' and ${STALE.replace('$1', '$5')} returning j.id`,
+      [j.id, dead ? 'failed' : 'queued', BOUND_KINDS.includes(j.kind) ? j.employee : null, cur ? 0 : 1, cutoff]);
+    if (!row.length) continue;
+    reaped.push(j.id);
+    if (cur) await sql.q("update shifts set ended_at = $2, outcome = 'lost' where id = $1 and ended_at is null", [cur.id, now]);
+    if (j.employee) await sql.q("update employees set state = 'off', status_line = '', work_item = null where id = $1", [j.employee]);
+    if (dead) await alert(sql, `Job ${j.id} (${j.kind}) failed: two shifts in a row stopped reporting.`);
   }
 
   // 2. Queue routines that have come due.
@@ -56,7 +91,7 @@ export async function dispatch(d: { sql: Sql; gh: GitHubPort; roles: Map<string,
 
   // 3. Start shifts while the gate is open.
   const gate = await readGate(sql, now);
-  const out = { started: [] as number[], reaped: stale.map(j => j.id), gate: gate.reason };
+  const out = { started: [] as number[], reaped, gate: gate.reason };
   if (!gate.open) return out;
   const settings = await getSettings(sql);
   const running = await sql.q<{ employee: string; role: string }>("select employee, role from jobs where state = 'running'");
@@ -74,17 +109,18 @@ export async function dispatch(d: { sql: Sql; gh: GitHubPort; roles: Map<string,
     if (r.max_concurrent && (perRole.get(r.id) ?? 0) >= r.max_concurrent) continue;
     const emp = j.employee ? (busy.has(j.employee) ? null : j.employee) : employeeIds(r).find(e => !busy.has(e)) ?? null;
     if (!emp) continue;
-    await sql.q("update jobs set state = 'running', employee = $2, started_at = $3 where id = $1 and state = 'queued'", [j.id, emp, now]);
+    const claimed = await sql.q("update jobs set state = 'running', employee = $2, started_at = $3 where id = $1 and state = 'queued' returning id", [j.id, emp, now]);
+    if (!claimed.length) continue;
     await sql.q(
       `insert into employees (id, role, state, work_item) values ($1,$2,'queued',$3)
        on conflict (id) do update set state = 'queued', work_item = excluded.work_item`, [emp, r.id, j.work_item]);
     try {
       await d.gh.dispatch('shift.yml', { job: String(j.id), needs: r.needs.join(',') });
     } catch (e) {
-      await sql.q("update jobs set state = 'queued', employee = $2, started_at = null where id = $1", [j.id, j.employee]);
-      await sql.q("update employees set state = 'off' where id = $1", [emp]);
+      const back = await sql.q("update jobs set state = 'queued', employee = $2, started_at = null where id = $1 and state = 'running' and started_at = $3 returning id", [j.id, j.employee, now]);
+      if (back.length) await sql.q("update employees set state = 'off' where id = $1 and state = 'queued'", [emp]);
       console.error(`could not start job ${j.id}: ${String(e).slice(0, 200)}`);
-      continue;
+      break; // GitHub is probably down; try again next run
     }
     out.started.push(j.id);
     busy.add(emp);

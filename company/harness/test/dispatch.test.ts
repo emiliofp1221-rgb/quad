@@ -50,13 +50,13 @@ describe('dispatch', () => {
   it('keeps bound jobs for their employee and waits while that employee is busy', async () => {
     await add('engineer', 'fix', 30, 'employee=engineer-2');
     await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('engineer','build',50,'running','engineer-2', $1)", [now]);
-    await sql.q("insert into shifts (job, employee, model, billing, heartbeat_at) values (2,'engineer-2','opus','subscription', $1)", [now]);
+    await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at) values (2,'engineer-2','opus','subscription', $1, $1)", [now]);
     expect((await run()).started).toEqual([]);
   });
 
   it('reaps shifts with no heartbeat for 20 minutes', async () => {
     await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('engineer','fix',30,'running','engineer-1', $1)", [new Date('2027-01-06T11:00:00Z')]);
-    await sql.q("insert into shifts (job, employee, model, billing, heartbeat_at) values (1,'engineer-1','opus','subscription', $1)", [new Date('2027-01-06T11:30:00Z')]);
+    await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at) values (1,'engineer-1','opus','subscription', $1, $1)", [new Date('2027-01-06T11:30:00Z')]);
     const r = await run();
     expect(r.reaped).toEqual([1]);
     const [s] = await sql.q<{ outcome: string }>('select outcome from shifts');
@@ -77,6 +77,75 @@ describe('dispatch', () => {
     const errs = [{ file: 'ceo.md', error: 'ceo.md: bad cadence' }];
     await dispatch({ sql, gh, roles, roleErrors: errs, now: () => now });
     await dispatch({ sql, gh, roles, roleErrors: errs, now: () => now });
+    expect(await sql.q("select 1 from messages where kind = 'alert'")).toHaveLength(1);
+  });
+
+  it('puts a job back and stops when gh.dispatch fails', async () => {
+    gh = fakeGitHub({ dispatch: async () => { throw new Error('github down'); } });
+    await add('engineer', 'build', 50); await add('engineer', 'build', 50);
+    const r = await run();
+    expect(r.started).toEqual([]);
+    const jobs = await sql.q<{ state: string; employee: string | null; started_at: Date | null }>('select state, employee, started_at from jobs order by id');
+    expect(jobs).toEqual([{ state: 'queued', employee: null, started_at: null }, { state: 'queued', employee: null, started_at: null }]);
+    expect(await sql.q("select 1 from employees where state <> 'off'")).toHaveLength(0);
+    expect(await sql.q('select 1 from employees')).toHaveLength(1); // stopped after the first failure
+  });
+
+  it('does not start a job whose not_before is in the future', async () => {
+    await sql.q("insert into jobs (role, kind, priority, not_before) values ('engineer','build',50,'2027-01-07')");
+    expect((await run()).started).toEqual([]);
+  });
+
+  it('holds the per-role max_concurrent', async () => {
+    const capped = new Map(roles); capped.set('engineer', role('engineer', { headcount: 2, max_concurrent: 1 }));
+    await add('engineer', 'build', 50); await add('engineer', 'build', 50);
+    expect((await run(capped)).started).toEqual([1]);
+  });
+
+  it('starts nothing while another dispatcher holds the lease', async () => {
+    await add('engineer', 'build', 50);
+    await sql.q('update settings set last_dispatch_at = $1', [new Date(now.getTime() - 60_000)]);
+    expect((await run()).started).toEqual([]);
+    await sql.q('update settings set last_dispatch_at = $1', [new Date(now.getTime() - 10 * 60_000)]); // expired
+    expect((await run()).started).toEqual([1]);
+  });
+
+  it('skips a job someone else claimed after the select', async () => {
+    await add('engineer', 'build', 50);
+    const racing: Sql = { ...sql, q: async (t: string, p?: unknown[]) => {
+      const rows = await sql.q(t, p);
+      if (t.startsWith("select * from jobs where state = 'queued'")) await sql.q("update jobs set state = 'running', employee = 'engineer-2', started_at = $1", [now]);
+      return rows as never;
+    } };
+    const r = await dispatch({ sql: racing, gh, roles, now: () => now });
+    expect(r.started).toEqual([]);
+    expect(gh.calls).toEqual([]);
+    expect(await sql.q('select 1 from employees')).toHaveLength(0);
+  });
+
+  it('does not requeue a done job', async () => {
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('engineer','fix',30,'done','engineer-1', $1)", [new Date('2027-01-06T10:00:00Z')]);
+    const r = await run();
+    expect(r.reaped).toEqual([]);
+    expect((await sql.q<{ state: string }>('select state from jobs'))[0].state).toBe('done');
+  });
+
+  it('does not reap a fresh claim because of an older attempt\'s shift', async () => {
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('engineer','fix',30,'running','engineer-1', $1)", [new Date('2027-01-06T11:58:00Z')]);
+    await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at, ended_at, outcome) values (1,'engineer-1','opus','subscription',$1,$1,$1,'lost')", [new Date('2027-01-06T10:00:00Z')]);
+    const r = await run();
+    expect(r.reaped).toEqual([]);
+    expect((await sql.q<{ state: string }>('select state from jobs'))[0].state).toBe('running');
+  });
+
+  it('fails a job after two lost shifts and alerts once', async () => {
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at, attempts) values ('engineer','fix',30,'running','engineer-1', $1, 2)", [new Date('2027-01-06T10:00:00Z')]);
+    await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at, ended_at, outcome) values (1,'engineer-1','opus','subscription',$1,$1,$1,'lost')", [new Date('2027-01-06T09:00:00Z')]);
+    await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at) values (1,'engineer-1','opus','subscription',$1,$1)", [new Date('2027-01-06T10:00:00Z')]);
+    const r = await run(); await run();
+    expect(r.reaped).toEqual([1]);
+    expect(r.started).toEqual([]);
+    expect((await sql.q<{ state: string }>('select state from jobs'))[0].state).toBe('failed');
     expect(await sql.q("select 1 from messages where kind = 'alert'")).toHaveLength(1);
   });
 });
