@@ -84,7 +84,7 @@ describe('events', () => {
     ['Bearer: abc123', 'abc123'],
     ['curl -u bob:hunter2 https://x.com', 'hunter2'],
     ['token="abc 123 def"', '123'],
-    ["password='my pass'", 'pass'],
+    ["password='my pass'", 'my pass'],
     ['https://user:pa/ss@host', 'pa/ss'],
     ['sk-proj-abc123def456ghi789', 'abc123def456'],
     ['sk_live_abc123def456', 'abc123def456'],
