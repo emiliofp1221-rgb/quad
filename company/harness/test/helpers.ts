@@ -10,11 +10,15 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     currentBranch: async () => 'w/1-test',
     localChanges: async () => ({ files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }], diff: '+const ok = 1;', dirty: false }),
     checkout: async (b, c) => { calls.push(`checkout ${b}${c ? ' new' : ''}`); },
-    pushBranch: async (b) => { calls.push(`push ${b}`); },
-    openOrUpdatePr: async () => { calls.push('pr'); return 7; },
+    pushBranch: async (b) => {
+      if (b === 'main') throw new Error('refusing to push main');
+      calls.push(`push ${b}`);
+    },
+    openOrUpdatePr: async (b) => { calls.push(`pr ${b}`); return 7; },
     prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] }),
+    checkoutPr: async (pr, sha) => { calls.push(`checkoutPr ${pr}@${sha}`); return '/tmp'; },
     ciGreen: async () => true,
-    merge: async (pr) => { calls.push(`merge ${pr}`); return 'merged1'; },
+    merge: async (pr, sha) => { calls.push(`merge ${pr}@${sha}`); return 'merged1'; },
     revert: async (s) => { calls.push(`revert ${s}`); },
     productionStatus: async () => 'success',
     dispatch: async (w) => { calls.push(`dispatch ${w}`); },
