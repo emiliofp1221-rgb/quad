@@ -5,6 +5,9 @@ import { join, basename } from 'node:path';
 import type { ModelAlias } from './types.js';
 
 export const FABLE_ROLES = ['security-reviewer', 'architect'];
+/** Roles that hold the release tool (office.ts gives `release` to these; roles don't declare tools themselves). Such a
+ *  role may not have a local database: from it, a worker could reach the migration sandbox the release vets on. */
+export const RELEASE_ROLES = ['release-manager'];
 /** Filled from SPIKE.md: aliases if they worked, full ids otherwise. */
 export const MODEL_IDS: Record<ModelAlias, string> = { fable: 'fable', opus: 'opus', sonnet: 'sonnet', haiku: 'haiku' };
 export const modelId = (a: ModelAlias) => MODEL_IDS[a];
@@ -35,6 +38,8 @@ export function parseRole(file: string, text: string): Role {
   if (front.model === 'fable' && !FABLE_ROLES.includes(front.id))
     throw new Error(`${file}: only ${FABLE_ROLES.join(' and ')} may use fable`);
   if (basename(file, '.md') !== front.id) throw new Error(`${file}: file name must be ${front.id}.md`);
+  if (RELEASE_ROLES.includes(front.id) && front.needs.includes('local-db'))
+    throw new Error(`${file}: a role that releases may not need local-db (its local database could reach the migration sandbox)`);
   const prompt = m[2].trim();
   if (!prompt) throw new Error(`${file}: empty job description`);
   return { ...front, prompt, file };

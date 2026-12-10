@@ -24,6 +24,14 @@ describe('roles', () => {
     expect(() => parseRole('other.md', file(`id: ceo\n${base}`))).toThrow(/file name/);
   });
 
+  it('refuses local-db for a role that holds the release tool', () => {
+    const rm = (needs: string) => file(`id: release-manager\n${base.replace('Code reviewer', 'Release manager')}\nneeds: [${needs}]`);
+    expect(() => parseRole('release-manager.md', rm('local-db'))).toThrow(/releases may not need local-db/);
+    expect(() => parseRole('release-manager.md', rm('browser, local-db'))).toThrow(/releases may not need local-db/);
+    expect(parseRole('release-manager.md', rm('browser')).needs).toEqual(['browser']);
+    expect(parseRole('engineer.md', file(`id: engineer\n${base}\nneeds: [local-db]`)).needs).toEqual(['local-db']);
+  });
+
   it('loads a folder, collecting errors instead of throwing', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'roles-'));
     await writeFile(join(dir, 'engineer.md'), file(`id: engineer\n${base}\nheadcount: 3`));

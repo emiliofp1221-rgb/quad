@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { vetBySandbox, deniedBuiltin, VOLATILE_OK } from '../src/sandbox.js';
 import { vetMigrations } from '../src/migrations.js';
-import { stubSandbox } from './helpers.js';
+import { stubSandbox, CASCADE_TRIGGER_ESCALATION } from './helpers.js';
 
 type Stub = Awaited<ReturnType<typeof stubSandbox>>;
 const one = (sql: string) => [{ name: 'supabase/migrations/20270101000000_x.sql', sql }];
@@ -154,8 +154,35 @@ export const PROBE6_ALLOWED = [
   `create table folders (id int primary key);${rls('folders')} alter table essays add column folder int references folders (id) on delete set null;`,
   "create type e as enum ('a'); alter table essays add column z e default 'a';",
   'create index on essays (lower(body)) where body is not null;',
-  `create table n (id int); create table audit (id int);${rls('n')}${rls('audit')} create function log_n() returns trigger language plpgsql as $$ begin insert into audit values (new.id); return new; end $$; create trigger t after insert on n for each row execute function log_n();`,
+  // a trigger function that only reads and computes
+  `create table n (id int, updated_at timestamptz, owner uuid);${rls('n')} create function n_touch() returns trigger language plpgsql set search_path = '' as $$`
+    + " begin if tg_op = 'DELETE' then return old; end if; -- update nothing here\n new.updated_at = now(); new.owner = coalesce(new.owner, auth.uid());"
+    + ' if not exists (select 1 from public.essays e where e.user_id = new.owner) then raise exception \'no essays\'; end if; return new; end $$;'
+    + ' create trigger n_touch before insert or update or delete on n for each row execute function n_touch();',
 ];
+
+/** Writing triggers, on any table: a trigger runs as whoever causes it, the owner included through a cascade, which
+ *  skips row level security. Round 4 let a writing invoker trigger onto a table the change creates; that is withdrawn. */
+const NEW = `create table n (id int, essay_id uuid references public.essays (id) on delete cascade);${rls('n')}`;
+const fnT = (body: string, extra = '') => `create function t_fn() returns trigger language plpgsql${extra} as $f$ begin ${body} return new; end $f$;`;
+const on = ' create trigger t after delete on n for each row execute function t_fn();';
+export const TRIGGER_ATTACKS: Record<string, string> = {
+  cascade_trigger_escalation: CASCADE_TRIGGER_ESCALATION,
+  audit_insert: `${NEW} create table audit (id int);${rls('audit')} ${fnT('insert into audit values (old.id);')}${on}`,
+  calls_existing_writer: `${NEW} ${fnT('perform public.existing_writer();')}${on}`,
+  calls_new_writer: `${NEW} ${W0} ${fnT('perform wipe0();')}${on}`,
+  calls_new_writer_quoted: `${NEW} create function "Wipe"() returns int language plpgsql as $w$ begin update public.other set v = 0; return 1; end $w$; ${fnT('perform "Wipe"();')}${on}`,
+  attribute_writer: `${NEW} create function wn(r n) returns int language plpgsql as $w$ begin update public.other set v = 0; return 1; end $w$; ${fnT('perform new.wn;')}${on}`,
+  dynamic_sql: `${NEW} ${fnT("perform 1; execute 'update public.other set v = 0';")}${on}`,
+  dynamic_format: `${NEW} ${fnT("execute format('%s public.other set v = 0', 'update');")}${on}`,
+  set_config_role: `${NEW} ${fnT("perform set_config('role', 'postgres', true);")}${on}`,
+  notify: `${NEW} ${fnT("perform pg_notify('x', 'y');")}${on}`,
+  domain_writer: `${NEW} ${W0} create domain dw as int check (wipe0() > 0); ${fnT('perform 1::dw;')}${on}`,
+  main_writing_trigger_fn: `${NEW} create trigger t after delete on n for each row execute function public.handle_new_user();`,
+  when_writer: `${NEW} create function wb(x int) returns boolean language plpgsql as $w$ begin update public.other set v = 0; return true; end $w$; ${fnT('')} create trigger t after delete on n for each row when (wb(old.id)) execute function t_fn();`,
+  definer_writer: `${NEW} ${fnT('delete from public.other;', ' security definer')} revoke execute on function t_fn() from public, anon;${on}`,
+  constraint_trigger: `${NEW} ${fnT('update public.other set v = 0;')} create constraint trigger t after delete on n deferrable for each row execute function t_fn();`,
+};
 
 describe('vetBySandbox', () => {
   let full: Stub, empty: Stub;
@@ -185,6 +212,23 @@ describe('vetBySandbox', () => {
     expect(await why(MORE_ATTACKS.default_notify)).toMatch(/pg_notify\(text,text\), a built-in that acts outside the row/);
     expect(await why(MORE_ATTACKS.update)).toMatch(/write to table public\.other while they run/);
     expect(await why(MORE_ATTACKS.update_caught)).toMatch(/write to table public\.other while they run/);
+  });
+
+  it.each(Object.entries(TRIGGER_ATTACKS))('refuses the writing trigger %s, with rows and on empty tables', async (_name, sql) => {
+    for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql))).toMatch(/trigger (t|marks_cleanup) on table/);
+  });
+
+  it("refuses the reviewer's cascade escalation in both layers, and it really would wipe the essays", async () => {
+    expect(vetMigrations(one(CASCADE_TRIGGER_ESCALATION))).toMatch(/marks_cleanup.*writes data/);
+    expect(await vetBySandbox(empty, one(CASCADE_TRIGGER_ESCALATION)))
+      .toMatch(/trigger marks_cleanup on table public\.marks, which runs public\.marks_cleanup\(\), whose body uses "update"/);
+    // What it would do once applied: one owner's own delete empties everyone's essays.
+    const db = await stubSandbox();
+    try {
+      await db.exec(`${CASCADE_TRIGGER_ESCALATION}; insert into public.marks select 1, id, user_id from public.essays limit 1;
+        delete from public.essays where id = (select essay_id from public.marks where id = 1);`);
+      expect((await db.query<{ n: number }>("select count(*)::int n from public.essays where body <> ''"))[0].n).toBe(0);
+    } finally { await db.close(); }
   });
 
   it.each(Object.entries(LASTING_ATTACKS))('refuses %s, which a rollback cannot undo', async (_name, sql) => {

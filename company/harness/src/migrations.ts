@@ -123,6 +123,8 @@ const FORMS = 'create table/index/view/type/sequence/policy/trigger/function, al
 const FORBIDDEN = /\b(drop|rename|disable|execute|inherits|dblink\w*|query_to_xml\w*|set_config|pg_read_\w+|pg_terminate_backend|lo_(import|export|unlink|put|from_bytea)|http_\w+)\b/;
 /** Supabase schemas that reach outside the database or hold secrets. */
 const OUTSIDE = /\b(net|vault|pgsodium|cron|supabase_functions|extensions|graphql|realtime|supabase_migrations|http) ?\./;
+/** Built-in trigger functions a trigger may run without a function of the change's own. */
+const BUILTIN_TRIGGERS = new Set(['suppress_redundant_updates_trigger', 'tsvector_update_trigger', 'tsvector_update_trigger_column']);
 /** Writes. Allowed only inside the body of a security-invoker function, which runs later as its caller. */
 const WRITES = /\b(insert|update|delete|merge|truncate)\b/;
 
@@ -291,10 +293,9 @@ function vetStatement(p: Parsed, c: Change): string | null {
     const name = bare(/^create (or replace )?function ([a-z0-9_$.]+)/.exec(t)![2]);
     if (c.writers.has(name)) return `is a security definer function that calls a function that writes; a security definer body may only read`;
   }
-  // A function whose body writes may be named only by its own create, grant, revoke and comment statements, and by a
-  // trigger on a table the change creates (that table is empty and nothing in the migration inserts into it).
-  const trig = /^create trigger\b/.test(t) ? new RegExp(`^create trigger \\S+ (before|after|instead of) .*? on (only )?${NAME}`).exec(t) : null;
-  if (/^(create (table|(unique )?index|(or replace )?view|policy|trigger)|alter table)\b/.test(t) && !(trig && c.tables.has(bare(trig[3]))))
+  // A function whose body writes may be named only by its own create, grant, revoke and comment statements. Not by a
+  // trigger either, on any table: a trigger runs as whoever causes it, the owner included through a cascade.
+  if (/^(create (table|(unique )?index|(or replace )?view|policy|trigger)|alter table)\b/.test(t))
     for (const wr of c.writers) if (mentions(scan, wr)) return `uses ${wr}, which writes data; nothing that runs in a column, index, policy, view or trigger may write`;
 
   const replace = /^create or replace (function|view) ([a-z0-9_$.]+)/.exec(t);
@@ -348,6 +349,12 @@ function vetStatement(p: Parsed, c: Change): string | null {
     const m = new RegExp(`^create trigger \\S+ (before|after|instead of) .*? on (only )?${NAME}`).exec(t);
     if (!m) return 'is a trigger that could not be read';
     if (!c.tables.has(bare(m[3]))) return `adds a trigger to ${bare(m[3])}, which this change does not create`;
+    const f = /\bexecute (function|procedure) ([a-z0-9_$.]+) ?\(/.exec(t);
+    if (!f) return 'is a trigger whose function could not be read';
+    const fn = bare(f[2]);
+    if (c.writers.has(fn)) return `runs ${fn}, which writes data; a trigger runs as whoever causes it (the owner too, through a cascade), so a trigger function may only read`;
+    if (!c.functions.has(fn) && !BUILTIN_TRIGGERS.has(fn))
+      return `runs ${fn}, which this change does not create; a trigger may run only a function the change creates (and that only reads) or a built-in trigger function`;
   }
   if (t.startsWith('alter table')) {
     const m = new RegExp(`^alter table (if exists )?(only )?${NAME} (.+)$`).exec(t);

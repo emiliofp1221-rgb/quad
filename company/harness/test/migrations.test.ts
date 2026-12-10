@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { vetMigration, vetMigrations } from '../src/migrations.js';
+import { CASCADE_TRIGGER_ESCALATION } from './helpers.js';
 
 /** Row level security and an owner policy for a new table, which every new table needs. */
 const rls = (t: string) => ` alter table ${t} enable row level security; create policy ${t}_own on ${t} for select to authenticated using (true);`;
@@ -198,6 +199,17 @@ describe('vetMigration', () => {
     'create policy p on essays as restrictive for select using (body in (select body from essays));',
     'create policy no_guests on essays as restrictive for insert to authenticated with check ((select auth.uid()) is not null);',
     'create policy "no_guest_delete" on public.essays as restrictive for delete to authenticated using ((select auth.uid()) is not null);',
+    // post-breaker: no trigger function may write, on any table (round 4's relaxation withdrawn): a trigger runs as
+    // whoever causes it, the owner included through a cascade, which skips row level security.
+    CASCADE_TRIGGER_ESCALATION,
+    `${W0} create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function wipe0();`,
+    'create table n (id int); create table audit (id int);' + rls('n') + rls('audit')
+      + ' create function log_n() returns trigger language plpgsql as $$ begin insert into audit values (new.id); return new; end $$;'
+      + ' create trigger t after insert on n for each row execute function log_n();',
+    `${W0} create function t_fn() returns trigger language plpgsql as $$ begin perform wipe0(); return new; end $$; create table n (a int);${rls('n')}`
+      + ' create trigger t before insert on n for each row execute function t_fn();',
+    `create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function existing_writer();`,
+    `create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function public.handle_new_user();`,
     // round 5: a volatile default rewrites every existing row (the sandbox refuses the rewrite too)
     'alter table essays add column z uuid default gen_random_uuid();',
     'alter table public.essays add column z uuid not null default extensions.uuid_generate_v4();',
@@ -261,11 +273,10 @@ describe('vetMigration', () => {
     'create function f(p_id uuid) returns boolean language sql stable as $$ select exists(select 1 from public.essays e where e.id = p_id and e.user_id = auth.uid()) $$;',
     '-- just a comment\n',
     STUDY_GOALS,
-    // round 4: a writing invoker trigger function on a table the change creates
-    `${W0} create table n (a int);${rls('n')} create trigger t before insert on n for each row execute function wipe0();`,
-    'create table n (id int); create table audit (id int);' + rls('n') + rls('audit')
-      + ' create function log_n() returns trigger language plpgsql as $$ begin insert into audit values (new.id); return new; end $$;'
-      + ' create trigger t after insert on n for each row execute function log_n();',
+    // a trigger function that only reads and computes, with the usual tg_op test
+    "create table n (id int, updated_at timestamptz);" + rls('n') + " create function n_touch() returns trigger language plpgsql as $$ begin"
+      + " if tg_op = 'DELETE' then return old; end if; new.updated_at = now(); return new; end $$;"
+      + ' create trigger n_touch before insert or update or delete on n for each row execute function n_touch();',
     // round 4: on delete set null on an existing table; qualified types and casts are not attribute notation
     'create table folders (id int primary key);' + rls('folders') + ' alter table essays add column folder int references public.folders(id) on delete set null;',
     "create type public.mood as enum ('a', 'b'); alter table public.essays add column mood public.mood default 'a'::public.mood;",

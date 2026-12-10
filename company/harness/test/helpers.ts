@@ -103,6 +103,11 @@ create function public.delete_account() returns void language plpgsql security d
   $$ begin delete from auth.users where id = auth.uid(); end $$;
 revoke execute on function public.delete_account() from public, anon;
 create type public.ct as (a int);
+-- Quad's own sign-up trigger: a writing trigger function main already has.
+create function public.handle_new_user() returns trigger language plpgsql security definer set search_path = '' as
+  $$ begin insert into public.profiles (id) values (new.id); return new; end $$;
+revoke execute on function public.handle_new_user() from public, anon;
+create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user();
 `;
 
 const ROWS = `
@@ -117,3 +122,7 @@ export async function stubSandbox(o: { empty?: boolean; main?: string } = {}): P
   await pg.exec(SUPABASE_STUB + (o.main ?? QUAD_MAIN) + (o.empty ? '' : ROWS));
   return { pg, query: async (t) => (await pg.query(t)).rows as never, exec: async (t) => { await pg.exec(t); }, close: () => pg.close() };
 }
+
+/** The reviewer's probe18: a user's delete of their own essay cascades to marks, whose writing trigger then runs as the
+ *  owner (row level security skipped) and empties every essay. */
+export const CASCADE_TRIGGER_ESCALATION = "create table public.marks (id int primary key, essay_id uuid not null references public.essays (id) on delete cascade, owner_id uuid not null default auth.uid());\nalter table public.marks enable row level security;\ncreate policy marks_own on public.marks for all to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());\ncreate function public.marks_cleanup() returns trigger language plpgsql as $$ begin update public.essays set body = ''; return old; end $$;\ncreate trigger marks_cleanup after delete on public.marks for each row execute function public.marks_cleanup();";

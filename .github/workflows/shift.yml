@@ -70,6 +70,14 @@ jobs:
           done
           # Containers' bridge addresses, asked for directly.
           rule iptables -m owner --uid-owner "$WORKER_USER" -m conntrack --ctorigdst 172.16.0.0/12 -j REJECT
+          # Nor may a container (the worker's local database through dblink, say) reach the sandbox: forwarded to it
+          # through a published port (DOCKER-USER, which Docker jumps to from FORWARD and never rewrites; dockerd is
+          # already running on the runner, and if the chain is missing it is created here and Docker adopts it on start),
+          # or through the host's own address (INPUT from anything but loopback; the harness connects over 127.0.0.1).
+          sudo iptables -n -L DOCKER-USER >/dev/null 2>&1 || sudo iptables -N DOCKER-USER
+          rule_in() { local c="$1"; shift; sudo iptables -C "$c" "$@" 2>/dev/null || sudo iptables -I "$c" "$@"; }
+          rule_in DOCKER-USER -p tcp -m conntrack --ctorigdstport 55000:59999 -j REJECT
+          rule_in INPUT ! -i lo -p tcp -m conntrack --ctorigdstport 55000:59999 -j REJECT
           as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
           # Nor may it drive Docker, which would reach every container.
           if as_worker docker ps >/dev/null 2>&1; then

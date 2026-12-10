@@ -306,7 +306,51 @@ function checker(db: SandboxDb, oldFunctions: Set<string>) {
   }
 
   const attached = async (o: Attached) => (await tree(o.tree, !!o.view)) ?? (await depends(o));
-  return { fn, triggerFn, operator, type, attached };
+  return { fn, triggerFn, operator, type, attached, tree };
+}
+
+/** Words that make a plpgsql body do more than read and compute: writes, run-time SQL, transaction and session control. */
+const NOT_READ_ONLY = new Set(['insert', 'update', 'delete', 'merge', 'truncate', 'copy', 'execute', 'call', 'lock', 'notify', 'listen',
+  'unlisten', 'grant', 'revoke', 'create', 'drop', 'alter', 'commit', 'rollback', 'savepoint', 'release', 'refresh', 'vacuum', 'analyze',
+  'cluster', 'reindex', 'comment', 'discard', 'load', 'import', 'security', 'set', 'reset', 'prepare', 'deallocate', 'checkpoint', 'reassign',
+  'open', 'fetch', 'move', 'cursor']);
+
+/**
+ * Why a user trigger function can't be shown read-only, or null. It must be plpgsql, and its body, with comments and
+ * string literals removed (a string only runs through execute, which is refused), may contain none of NOT_READ_ONLY,
+ * no name of a function that is not a built-in (whatever the syntax: a call, attribute notation, a quoted name), no
+ * denylisted built-in, and no user type that is not made of built-ins (a domain check could call anything).
+ */
+async function readOnlyTrigger(db: SandboxDb, oid: string, check: ReturnType<typeof checker>): Promise<string | null> {
+  const [f] = await db.query<{ lang: string; src: string; name: string; d: string }>(`select l.lanname::text lang, p.prosrc src, p.proname::text name,
+    p.oid::pg_catalog.regprocedure::text d from pg_catalog.pg_proc p join pg_catalog.pg_language l on l.oid = p.prolang
+    where p.oid = ${Number(oid)}`);
+  if (!f) return `function ${oid}, which does not exist`;
+  if (f.lang !== 'plpgsql') return `${f.d}, a ${f.lang} trigger function; only plpgsql trigger functions that only read are allowed`;
+  const quoted: string[] = [];
+  const code = f.src
+    .replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\$([a-zA-Z_]*)\$[\s\S]*?\$\1\$/g, ' ').replace(/[eE]?'(?:[^'\\]|''|\\.)*'/g, ' ')
+    .replace(/"((?:[^"]|"")+)"/g, (_m, q: string) => { quoted.push(q.replace(/""/g, '"')); return ' '; });
+  if (/['"$]/.test(code)) return `${f.d}, whose body could not be read as plpgsql`;
+  const words = new Set([...(code.toLowerCase().match(/[a-z_][a-z0-9_$]*/g) ?? []), ...quoted]);
+  for (const w of words) if (NOT_READ_ONLY.has(w)) return `${f.d}, whose body uses "${w}"; a trigger function may only read and compute, never write`;
+  const names = [...words];
+  const lits = names.map(n => `'${n.replace(/'/g, "''")}'`).join(',');
+  if (!lits) return null;
+  const fns = await db.query<{ oid: string; name: string; nsp: string; d: string }>(`select p.oid::text oid, p.proname::text name, n.nspname::text nsp,
+    p.oid::pg_catalog.regprocedure::text d from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+    where p.proname in (${lits}) and p.oid <> ${Number(oid)}`);
+  for (const g of fns) {
+    if (g.nsp === 'auth' && AUTH_FUNCTIONS.has(g.name) && !(await check.fn(g.oid))) continue; // the existing auth.uid() and the like
+    if (Number(g.oid) >= FIRST_USER_OID || g.nsp !== 'pg_catalog') return `${f.d}, whose body names ${g.d}, which is not a built-in; a trigger function may call only built-ins`;
+    if (deniedBuiltin(g.name)) return `${f.d}, whose body names ${g.d}, a built-in that acts outside the row`;
+  }
+  for (const t of await db.query<{ oid: string }>(`select t.oid::text oid from pg_catalog.pg_type t where t.typname in (${lits}) and t.oid >= ${FIRST_USER_OID}`)) {
+    const why = await check.type(t.oid);
+    if (why) return `${f.d}, whose body ${why}`;
+  }
+  return null;
 }
 
 /** Rules 2 to 4, and the other places new objects can reach existing ones. */
@@ -407,6 +451,17 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
     if (p.permissive) return `add ${p.d}, a permissive policy on an existing table, which widens who can reach it; only restrictive policies may be added there`;
     if ((why = await check.attached({ cls: 'pg_policy', oid: p.oid, what: p.d, tree: p.tree, rels: new Set([p.rel]) })))
       return `add ${p.d}, which ${why}`;
+  }
+
+  // Every new trigger, on any table: triggers fire as whoever causes them, the owner included (through a cascade, say),
+  // so a trigger function may not write and its condition may use only built-ins.
+  for (const t of await db.query<{ oid: string; fn: string; internal: boolean; tree: string; d: string }>(`select t.oid::text oid,
+      t.tgfoid::text fn, t.tgisinternal internal, coalesce(t.tgqual::text, '') tree, ${describe('pg_trigger', 't.oid')} d
+      from pg_catalog.pg_trigger t where ${user('t.oid')}`)) {
+    if (!isNew('trigger')(t.oid) || t.internal) continue;
+    if (Number(t.fn) >= FIRST_USER_OID && (why = await readOnlyTrigger(db, t.fn, check))) return `add ${t.d}, which runs ${why}`;
+    if (Number(t.fn) < FIRST_USER_OID && (why = await check.triggerFn(t.fn))) return `add ${t.d}, which ${why}`;
+    if ((why = await check.tree(t.tree, false))) return `add ${t.d}, whose condition ${why}`;
   }
 
   // Triggers on existing tables: a new foreign key's own triggers, or a built-in trigger function.
