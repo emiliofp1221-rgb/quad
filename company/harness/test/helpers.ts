@@ -14,6 +14,7 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     checkout: async (b, c) => { calls.push(`checkout ${b}${c ? ' new' : ''}`); return 'sha1'; },
     pushBranch: async (b) => {
       if (b === 'main') throw new Error('refusing to push main');
+      if (!b.startsWith('w/')) throw new Error(`refusing to push ${b}`);
       calls.push(`push ${b}`);
     },
     openOrUpdatePr: async (b) => { calls.push(`pr ${b}`); return 7; },

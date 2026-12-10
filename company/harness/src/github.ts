@@ -1,12 +1,12 @@
 import { createSign } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { constants } from 'node:fs';
+import { mkdir, mkdtemp, lstat, open, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { ChangedFile } from './types.js';
 import { SAFE_PATH, sudoArgv } from './isolate.js';
-
-const exec = promisify(execFile);
 
 export interface GitHubPort {
   /** The branch checked out in the employee's clone. */
@@ -16,8 +16,8 @@ export interface GitHubPort {
   /** Shift start, before the employee runs. create=true: new branch from origin/main. create=false: the existing remote branch.
    *  Returns the commit checked out, read from the harness clone. */
   checkout(branch: string, create: boolean): Promise<string>;
-  /** Pushes the commit the last localChanges() inspected. Never main. */
-  pushBranch(branch: string): Promise<void>;
+  /** Pushes the commit the last localChanges() inspected. Never main; only to a `w/` branch or `recordedBranch` (the work item's branch). */
+  pushBranch(branch: string, recordedBranch?: string): Promise<void>;
   openOrUpdatePr(branch: string, title: string, body: string): Promise<number>;
   /** files lists both sides of a rename. */
   prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[] }>;
@@ -38,8 +38,12 @@ export interface GitHubOptions {
   appId: string; privateKey: string; repo: string;
   /** The harness-owned clone. Diffs, pushes, reverts and release checkouts happen only here. */
   harnessGitDir: string;
-  /** The employee's clone. The harness reads it only with `git fetch`, and runs git in it only as `isolateAs`. */
+  /** The employee's clone. The harness never runs git against it: only `isolateAs` does, and the harness reads a bundle file the worker writes. */
   workDir: string;
+  /** Worker-writable folder for the snapshot bundle. Default: a `drop` folder beside workDir. */
+  bundleDir?: string;
+  /** Largest snapshot bundle the harness will read. Default 200 MB. */
+  maxBundleBytes?: number;
   /** The Unix user the employee runs as. Unset (local runs, tests): git in workDir runs as the current user. */
   isolateAs?: string;
   /** Where git fetches and pushes. Default https://github.com/<repo>.git; tests use a local bare repo. */
@@ -48,8 +52,11 @@ export interface GitHubOptions {
   httpTimeoutMs?: number; gitTimeoutMs?: number;
 }
 
-const GIT_SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
-const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_LAZY_FETCH: '1', LANG: 'C' };
+const GIT_SAFE = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.attributesFile=/dev/null'];
+const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1', LANG: 'C' };
+/** Diff flags that no attribute (-diff, diff drivers, textconv) can turn off. */
+const DIFF = ['--text', '--no-renames', '--no-ext-diff', '--no-textconv'];
+const MIN_GIT = [2, 45, 1];
 const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[A-Za-z0-9._/-]{1,100}$/;
 const SHA = /^[0-9a-f]{7,40}$/;
 
@@ -78,18 +85,56 @@ function withConfig(env: Record<string, string>, pairs: [string, string][]): Rec
   return out;
 }
 
-async function runGit(cmd: string, argv: string[], env: Record<string, string>, timeoutMs: number, secrets: () => string[]): Promise<string> {
-  try {
-    return (await exec(cmd, argv, { env, maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL' })).stdout;
-  } catch (e) {
-    throw new Error(redact(`git failed: ${(e as Error).message}`, secrets()));
-  }
+/** Runs a command in its own process group. On timeout the whole group gets SIGTERM, then SIGKILL 5 s later. */
+function runGit(cmd: string, argv: string[], env: Record<string, string>, timeoutMs: number, secrets: () => string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, argv, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '', done = false;
+    let hard: NodeJS.Timeout | undefined;
+    const killGroup = (sig: NodeJS.Signals) => { try { if (child.pid) process.kill(-child.pid, sig); } catch { /* already gone */ } };
+    const finish = (fn: () => void) => { if (done) return; done = true; clearTimeout(timer); fn(); };
+    const fail = (msg: string) => finish(() => reject(new Error(redact(`git failed: ${msg}`, secrets()))));
+    const timer = setTimeout(() => {
+      killGroup('SIGTERM');
+      hard = setTimeout(() => killGroup('SIGKILL'), 5000);
+      hard.unref();
+      fail(`timed out after ${timeoutMs} ms: ${cmd} ${argv.join(' ')}`);
+    }, timeoutMs);
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      out += d;
+      if (out.length > 64 * 1024 * 1024) { killGroup('SIGKILL'); fail('output too large'); }
+    });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => { if (err.length < 65536) err += d; });
+    child.on('error', e => fail(e.message));
+    child.on('close', (code, sig) => {
+      if (hard && done) { clearTimeout(hard); }
+      if (code === 0) finish(() => resolve(out));
+      else fail(`${sig ?? `exit ${code}`}: ${cmd} ${argv.join(' ')}\n${err}`);
+    });
+  });
+}
+
+export function gitVersionOk(text: string): boolean {
+  const m = /git version (\d+)\.(\d+)\.(\d+)/.exec(text);
+  if (!m) return false;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i++) if (v[i] !== MIN_GIT[i]) return v[i] > MIN_GIT[i];
+  return true;
+}
+
+/** Asserts once, on first use, that git is new enough to have the config-parsing fixes (2.45.1). */
+function gitCheck(secrets: () => string[]): () => Promise<void> {
+  let ready: Promise<void> | null = null;
+  return () => ready ??= runGit('git', ['--version'], { PATH: process.env.PATH ?? SAFE_PATH, LANG: 'C' }, 10_000, secrets).then(v => {
+    if (!gitVersionOk(v)) throw new Error(`git ${MIN_GIT.join('.')} or newer is required, found: ${v.trim().slice(0, 60)}`);
+  });
 }
 
 /** git in the employee's clone: as `isolateAs` through sudo with an empty environment, or as the current user when unset. */
-function workGit(workDir: string, isolateAs: string | undefined, timeoutMs: number, secrets: () => string[]) {
+function workGit(workDir: string, isolateAs: string | undefined, timeoutMs: number, secrets: () => string[], check: () => Promise<void>) {
   const cfg = withConfig(GIT_ENV, [['safe.directory', '*']]);
-  return (args: string[]) => {
+  return async (args: string[]) => {
+    await check();
     const argv = ['-C', workDir, ...GIT_SAFE, ...args];
     return isolateAs
       ? runGit('/usr/bin/sudo', sudoArgv(isolateAs, 'git', argv, [], cfg), { PATH: SAFE_PATH }, timeoutMs, secrets)
@@ -115,6 +160,9 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
   let minting: Promise<string> | null = null;
   const basic = (t: string) => Buffer.from(`x-access-token:${t}`).toString('base64');
   const secrets = () => (token ? [token.value, basic(token.value)] : []);
+  const check = gitCheck(secrets);
+  const bundleDir = o.bundleDir ?? join(dirname(o.workDir), 'drop');
+  const bundle = join(bundleDir, 'work.bundle');
   const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
   const jwt = () => {
@@ -158,18 +206,62 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
     return minting;
   }
 
-  /** git in the harness-owned clone. auth=true hands git the token through the environment. */
-  const hgit = async (args: string[], auth = false, extra: [string, string][] = []) => {
+  /** git in a harness-owned clone. auth=true hands git the token through the environment. */
+  const gitIn = (dir: string) => async (args: string[], auth = false, extra: [string, string][] = []) => {
+    await check();
     const pairs: [string, string][] = [...extra];
     if (auth) pairs.push(['http.https://github.com/.extraheader', `AUTHORIZATION: basic ${basic(await tok())}`]);
-    return runGit('git', ['-C', o.harnessGitDir, ...GIT_SAFE, ...args],
+    return runGit('git', ['-C', dir, ...GIT_SAFE, ...args],
       withConfig({ PATH: process.env.PATH ?? SAFE_PATH, ...GIT_ENV }, pairs), gitTimeout, secrets);
   };
-  const wgit = workGit(o.workDir, o.isolateAs, gitTimeout, secrets);
+  const hgit = gitIn(o.harnessGitDir);
+  const prDir = `${o.harnessGitDir}-pr`;
+  const wgit = workGit(o.workDir, o.isolateAs, gitTimeout, secrets, check);
   const fetchMain = () => hgit(['fetch', '--quiet', '--no-tags', remote, '+refs/heads/main:refs/remotes/origin/main'], true);
-  /** Copy the employee's HEAD into the harness clone. upload-pack runs no hooks of the repo it reads. */
-  const snapshotWork = () => hgit(['-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--no-tags', o.workDir, '+HEAD:refs/company/work'],
-    false, [['safe.directory', o.workDir]]);
+  /**
+   * Copy the employee's HEAD into the harness clone without running git against workDir: the worker writes a
+   * bundle file, and the harness copies it (the worker controls the drop folder: a symlink, FIFO or huge file
+   * there must not stall or probe the harness), verifies the copy and fetches from the copy only.
+   */
+  const maxBundle = o.maxBundleBytes ?? 200 * 1024 * 1024;
+  const copyBundle = async (dest: string) => {
+    const st = await lstat(bundle);
+    if (!st.isFile()) throw new Error('Refusing the work bundle: not a regular file.');
+    if (st.size > maxBundle) throw new Error(`Refusing the work bundle: ${st.size} bytes is over the limit.`);
+    const src = await open(bundle, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const fst = await src.stat();
+      if (!fst.isFile() || fst.size > maxBundle) throw new Error('Refusing the work bundle: not a regular file within the size limit.');
+      const out = await open(dest, 'w', 0o600);
+      try {
+        const buf = Buffer.allocUnsafe(1024 * 1024);
+        let total = 0;
+        for (;;) {
+          const { bytesRead } = await src.read(buf, 0, buf.length, null);
+          if (!bytesRead) break;
+          total += bytesRead;
+          if (total > maxBundle) throw new Error('Refusing the work bundle: it grew past the size limit.');
+          await out.write(buf, 0, bytesRead);
+        }
+      } finally { await out.close(); }
+    } finally { await src.close(); }
+  };
+  const snapshotWork = async () => {
+    await mkdir(bundleDir, { recursive: true }).catch(() => {});
+    await rm(bundle, { force: true });
+    await wgit(['bundle', 'create', '--quiet', bundle, 'HEAD']);
+    const tmp = await mkdtemp(join(tmpdir(), 'company-bundle-'));
+    const copy = join(tmp, 'work.bundle');
+    try {
+      await copyBundle(copy);
+      await rm(bundle, { force: true }).catch(() => {});
+      await hgit(['bundle', 'verify', '--quiet', copy]);
+      await hgit(['-c', 'transfer.fsckObjects=true', 'fetch', '--quiet', '--no-tags', copy, '+HEAD:refs/company/work']);
+    } finally {
+      await rm(bundle, { force: true }).catch(() => {});
+      await rm(tmp, { recursive: true, force: true }).catch(() => {});
+    }
+  };
 
   return {
     async currentBranch() {
@@ -182,8 +274,8 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       await snapshotWork();
       const range = 'origin/main...refs/company/work';
       return {
-        files: parseNumstatZ(await hgit(['diff', '--numstat', '--no-renames', '--no-ext-diff', '-z', range])),
-        diff: await hgit(['diff', '--no-renames', '--no-ext-diff', '--no-textconv', range]),
+        files: parseNumstatZ(await hgit(['diff', '--numstat', ...DIFF, '-z', range])),
+        diff: await hgit(['diff', ...DIFF, range]),
         dirty,
       };
     },
@@ -197,8 +289,9 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       await wgit(['checkout', '--quiet', '--force', '-B', branch, `origin/${create ? 'main' : branch}`, '--']);
       return (await hgit(['rev-parse', '--verify', `refs/remotes/origin/${create ? 'main' : branch}^{commit}`])).trim();
     },
-    async pushBranch(branch) {
+    async pushBranch(branch, recordedBranch) {
       if (checkBranch(branch) === 'main') throw new Error('refusing to push main');
+      if (!branch.startsWith('w/') && branch !== recordedBranch) throw new Error(`refusing to push ${branch}: only w/ branches or the work item's branch`);
       await hgit(['rev-parse', '--verify', '--quiet', 'refs/company/work'])
         .catch(() => { throw new Error('Nothing to push: the work has not been inspected yet.'); });
       await hgit(['push', '--quiet', '--force', remote, `refs/company/work:refs/heads/${branch}`], true);
@@ -233,17 +326,24 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
     },
     async checkoutPr(pr, headSha) {
       if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error(`Bad commit id: ${headSha.slice(0, 50)}`);
-      await hgit(['fetch', '--quiet', '--no-tags', remote, `+refs/pull/${pr}/head:refs/company/pr`], true);
-      const got = (await hgit(['rev-parse', 'refs/company/pr'])).trim();
+      // A separate clone: a PR head's .gitattributes must never sit in the worktree that diffs and pushes run in.
+      if (!existsSync(join(prDir, '.git'))) {
+        await mkdir(prDir, { recursive: true });
+        await check();
+        await runGit('git', ['init', '--quiet', prDir], { PATH: process.env.PATH ?? SAFE_PATH, ...GIT_ENV }, gitTimeout, secrets);
+      }
+      const pgit = gitIn(prDir);
+      await pgit(['fetch', '--quiet', '--no-tags', remote, `+refs/pull/${pr}/head:refs/company/pr`], true);
+      const got = (await pgit(['rev-parse', 'refs/company/pr'])).trim();
       if (got !== headSha) throw new Error(`PR #${pr} moved to ${got.slice(0, 7)} during the release.`);
-      await hgit(['checkout', '--quiet', '--force', '--detach', headSha, '--']);
-      await hgit(['clean', '-ffdxq']);
-      return o.harnessGitDir;
+      await pgit(['checkout', '--quiet', '--force', '--detach', headSha, '--']);
+      await pgit(['clean', '-ffdxq']);
+      return prDir;
     },
     async changedSinceMain(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
       await fetchMain();
-      return (await hgit(['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', 'refs/remotes/origin/main', sha, '--'])).split('\0').filter(Boolean);
+      return (await hgit(['diff', '--name-only', ...DIFF, '-z', 'refs/remotes/origin/main', sha, '--'])).split('\0').filter(Boolean);
     },
     async ciGreen(sha) {
       const r = await api<{ check_runs: Array<{ status: string; conclusion: string | null }> }>(`${R}/commits/${sha}/check-runs?check_name=ci`);
@@ -271,8 +371,8 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       await hgit(['push', '--quiet', remote, 'HEAD:refs/heads/main'], true);
     },
     async productionStatus(sha, timeoutMs) {
-      const until = Date.now() + timeoutMs;
-      while (Date.now() < until) {
+      const until = now() + timeoutMs;
+      while (now() < until) {
         try {
           const deps = await api<Array<{ id: number }>>(`${R}/deployments?sha=${sha}&environment=Production`);
           if (deps[0]) {
@@ -293,14 +393,14 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
 
 /** Local runs: git reads in the work clone, as the current user. Anything that needs GitHub throws, except dispatch, which logs. */
 export function noGitHub(workDir: string): GitHubPort {
-  const git = workGit(workDir, undefined, 120_000, () => []);
+  const git = workGit(workDir, undefined, 120_000, () => [], gitCheck(() => []));
   const off = async (): Promise<never> => { throw new Error('GitHub is not configured in local mode'); };
   return {
     currentBranch: async () => (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).trim(),
     async localChanges() {
       return {
-        files: parseNumstatZ(await git(['diff', '--numstat', '--no-renames', '--no-ext-diff', '-z', 'origin/main...HEAD'])),
-        diff: await git(['diff', '--no-renames', '--no-ext-diff', '--no-textconv', 'origin/main...HEAD']),
+        files: parseNumstatZ(await git(['diff', '--numstat', ...DIFF, '-z', 'origin/main...HEAD'])),
+        diff: await git(['diff', ...DIFF, 'origin/main...HEAD']),
         dirty: (await git(['status', '--porcelain'])).trim().length > 0,
       };
     },

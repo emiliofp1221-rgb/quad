@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, chmod, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { realGitHub, redact } from '../src/github.js';
-import { sudoArgv } from '../src/isolate.js';
+import { realGitHub, redact, gitVersionOk } from '../src/github.js';
+import { sudoArgv, claudeSpawn, type SpawnFn } from '../src/isolate.js';
+import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { fakeGitHub } from './helpers.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -198,6 +199,176 @@ describe('realGitHub git', () => {
     await expect(gh.revert(two)).rejects.toThrow(/git failed/);
     expect(g(r.harness, 'status', '--porcelain').trim()).toBe('');
     expect(existsSync(join(r.harness, '.git/REVERT_HEAD'))).toBe(false);
+  });
+});
+
+describe('timeouts and clocks', () => {
+  it('aborts an API call that outlives httpTimeoutMs', async () => {
+    const hang = ((_u: string, init?: RequestInit) => new Promise((_r, rej) => {
+      init?.signal?.addEventListener('abort', () => rej(init.signal?.reason));
+    })) as typeof fetch;
+    const gh = realGitHub({ ...opts, fetchFn: hang, httpTimeoutMs: 50 });
+    await expect(gh.ciGreen('abc')).rejects.toThrow(/timeout/i);
+  });
+
+  it('kills a git that outlives gitTimeoutMs, with its whole process group', async () => {
+    const r = await repos();
+    const shim = await mkdtemp(join(tmpdir(), 'shim-'));
+    const pidFile = join(shim, 'pid');
+    const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+    await writeFile(join(shim, 'git'), `#!/bin/sh\n[ "$1" = "--version" ] && exec ${real} "$@"\necho $$ > ${pidFile}\nexec sleep 60\n`, { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${shim}:${PATH}`;
+    try {
+      const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn, gitTimeoutMs: 300 });
+      const t = Date.now();
+      await expect(gh.localChanges()).rejects.toThrow(/timed out/);
+      expect(Date.now() - t).toBeLessThan(5000);
+      await new Promise(res => setTimeout(res, 300));
+      const pid = Number((await readFile(pidFile, 'utf8')).trim());
+      expect(() => process.kill(pid, 0)).toThrow();
+    } finally { process.env.PATH = PATH; }
+  });
+
+  it('refuses a git older than 2.45.1', async () => {
+    expect(gitVersionOk('git version 2.45.1')).toBe(true);
+    expect(gitVersionOk('git version 2.54.0 (Apple Git-157)')).toBe(true);
+    expect(gitVersionOk('git version 2.45.0')).toBe(false);
+    expect(gitVersionOk('git version 1.99.9')).toBe(false);
+    const r = await repos();
+    const shim = await mkdtemp(join(tmpdir(), 'shim-'));
+    await writeFile(join(shim, 'git'), '#!/bin/sh\necho "git version 2.39.0"\n', { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${shim}:${PATH}`;
+    try {
+      const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+      await expect(gh.localChanges()).rejects.toThrow(/2\.45\.1/);
+    } finally { process.env.PATH = PATH; }
+  });
+
+  it('productionStatus keeps polling through API errors and follows the injected clock', async () => {
+    let clock = Date.parse('2027-01-01T00:00:00Z');
+    const api = fakeApi({ clock: () => clock });
+    const fetchFn = ((u: string, i?: RequestInit) => { clock += 10_000; return api.fetchFn(u, i); }) as typeof fetch;
+    const gh = realGitHub({ ...opts, fetchFn, now: () => clock, pollMs: 1 });
+    expect(await gh.productionStatus('abc', 60_000)).toBe('timeout');
+    expect(api.seen.filter(s => s.includes('/deployments')).length).toBeGreaterThan(1);
+  });
+});
+
+describe('git safety', () => {
+  it('never puts the token in git argv', async () => {
+    const r = await repos();
+    const shim = await mkdtemp(join(tmpdir(), 'shim-'));
+    const log = join(shim, 'argv.log');
+    const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+    await writeFile(join(shim, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${log}\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${shim}:${PATH}`;
+    try {
+      const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi({ token: LONG_TOKEN }).fetchFn });
+      g(r.work, 'checkout', '--quiet', '-b', 'w/3-x');
+      await writeFile(join(r.work, 'z.ts'), 'export const z = 1;\n');
+      g(r.work, 'add', '-A'); g(r.work, 'commit', '--quiet', '-m', 'z');
+      await gh.localChanges();
+      await gh.pushBranch('w/3-x');
+    } finally { process.env.PATH = PATH; }
+    const argv = await readFile(log, 'utf8');
+    expect(argv).toMatch(/push/);
+    const basic = Buffer.from(`x-access-token:${LONG_TOKEN}`).toString('base64');
+    for (const bad of [LONG_TOKEN, 'ghs_', basic, 'AUTHORIZATION']) expect(argv).not.toContain(bad);
+  });
+
+  it('the diff shows secrets even when the branch adds .gitattributes with -diff', async () => {
+    const r = await repos();
+    g(r.work, 'checkout', '--quiet', '-b', 'w/4-attr');
+    await writeFile(join(r.work, '.gitattributes'), '* -diff\n*.ts binary\n');
+    await writeFile(join(r.work, 'k.ts'), 'export const k = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";\n');
+    g(r.work, 'add', '-A'); g(r.work, 'commit', '--quiet', '-m', 'sneaky');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    await writeFile(join(r.harness, '.gitattributes'), '* -diff\n*.ts binary\n'); // even one in the harness worktree must not blank the diff
+    const local = await gh.localChanges();
+    expect(local.diff).toContain('ghp_abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(local.files.map(f => f.path).sort()).toEqual(['.gitattributes', 'k.ts']);
+  });
+
+  it('checks a PR out in its own clone, apart from the diff and push clone', async () => {
+    const r = await repos();
+    g(r.work, 'checkout', '--quiet', '-b', 'w/5-pr');
+    await writeFile(join(r.work, '.gitattributes'), '* -diff\n');
+    g(r.work, 'add', '-A'); g(r.work, 'commit', '--quiet', '-m', 'pr');
+    const sha = g(r.work, 'rev-parse', 'HEAD').trim();
+    g(r.work, 'push', '--quiet', r.origin, `HEAD:refs/pull/5/head`);
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    const dir = await gh.checkoutPr(5, sha);
+    expect(dir).not.toBe(r.harness);
+    expect(existsSync(join(dir, '.gitattributes'))).toBe(true);
+    expect(existsSync(join(r.harness, '.gitattributes'))).toBe(false);
+    await expect(gh.checkoutPr(5, 'a'.repeat(40))).rejects.toThrow(/moved/);
+  });
+
+  it('pushes only w/ branches or the recorded branch', async () => {
+    const r = await repos();
+    g(r.work, 'checkout', '--quiet', '-b', 'feature/odd');
+    await writeFile(join(r.work, 'q.ts'), 'export const q = 1;\n');
+    g(r.work, 'add', '-A'); g(r.work, 'commit', '--quiet', '-m', 'q');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    await gh.localChanges();
+    await expect(gh.pushBranch('feature/odd')).rejects.toThrow(/w\//);
+    await gh.pushBranch('feature/odd', 'feature/odd');
+    expect(g(r.origin, 'rev-parse', 'refs/heads/feature/odd').trim()).toBe(g(r.work, 'rev-parse', 'HEAD').trim());
+  });
+});
+
+describe('work bundle handling', () => {
+  /** A git shim that, instead of making the bundle, plants `plant` (shell) at the bundle path. */
+  async function planted(plant: string, extra: { maxBundleBytes?: number } = {}) {
+    const r = await repos();
+    const shim = await mkdtemp(join(tmpdir(), 'shim-'));
+    const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+    const bundle = join(r.root, 'drop/work.bundle');
+    await writeFile(join(shim, 'git'), `#!/bin/sh\ncase "$*" in *"bundle create"*) mkdir -p ${join(r.root, 'drop')}; ${plant.replace('$B', bundle)}; exit 0;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${shim}:${PATH}`;
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn, ...extra });
+    return { gh, bundle, done: () => { process.env.PATH = PATH; } };
+  }
+
+  it('refuses a symlink in the drop folder', async () => {
+    const p = await planted('ln -s /dev/zero $B');
+    try { await expect(p.gh.localChanges()).rejects.toThrow(/not a regular file/); expect(existsSync(p.bundle)).toBe(false); } finally { p.done(); }
+  });
+
+  it('refuses a FIFO in the drop folder without blocking', async () => {
+    const p = await planted('mkfifo $B');
+    try { await expect(p.gh.localChanges()).rejects.toThrow(/not a regular file/); expect(existsSync(p.bundle)).toBe(false); } finally { p.done(); }
+  });
+
+  it('refuses an oversized bundle', async () => {
+    const r = await repos();
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn, maxBundleBytes: 10 });
+    await expect(gh.localChanges()).rejects.toThrow(/over the limit/);
+    expect(existsSync(join(r.root, 'drop/work.bundle'))).toBe(false);
+  });
+});
+
+describe('claudeSpawn', () => {
+  it('passes only Claude variables, never secrets, and keeps values off argv', () => {
+    const seen: Array<{ cmd: string; args: string[]; env: Record<string, string> }> = [];
+    const spawnFn: SpawnFn = (cmd, args, options) => { seen.push({ cmd, args, env: options.env }); return {} as ReturnType<SpawnFn>; };
+    const env = {
+      GH_APP_PRIVATE_KEY: 'PRIVKEY', NOTEBOOK_URL: 'postgres://nb', QUAD_DB_URL: 'postgres://db', PATH: '/x',
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth-secret', ANTHROPIC_API_KEY: 'sk-secret', DISABLE_AUTOUPDATER: '1',
+    };
+    claudeSpawn('worker', spawnFn)({ command: 'node', args: ['cli.js'], cwd: '/w', env, signal: new AbortController().signal } as unknown as SpawnOptions);
+    const s = seen[0];
+    expect(s.cmd).toBe('/usr/bin/sudo');
+    expect(Object.keys(s.env).sort()).toEqual(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DISABLE_AUTOUPDATER']);
+    for (const bad of ['PRIVKEY', 'postgres://', 'oauth-secret', 'sk-secret', 'GH_APP', 'NOTEBOOK', 'QUAD_DB']) expect(s.args.join(' ')).not.toContain(bad);
+    expect(s.args).toContain('--preserve-env=CLAUDE_CODE_OAUTH_TOKEN,ANTHROPIC_API_KEY,DISABLE_AUTOUPDATER');
+    expect(s.args).toContain('CI=1');
+    expect(s.args).toContain('HOME=/home/worker');
+    expect(s.args.slice(-2)).toEqual(['node', 'cli.js']);
   });
 });
 
