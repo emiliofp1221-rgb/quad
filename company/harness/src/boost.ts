@@ -13,8 +13,10 @@ export async function boostCommand(sql: Sql, args: string[], now: Date): Promise
     await clearBoost(sql);
     return 'Boost cleared. The usage cap is back to normal.';
   }
-  const cap = args[0] === undefined ? 0.75 : Number(args[0]);
-  if (!Number.isFinite(cap)) throw new Error(`boost cap "${args[0]}" is not a number`);
+  const given = args[0] === undefined ? 0.75 : Number(args[0]);
+  if (!Number.isFinite(given)) throw new Error(`boost cap "${args[0]}" is not a number`);
+  // 50 to 90 reads as a percent, 0.5 to 0.9 as a fraction. Anything else goes to setBoost to be refused.
+  const cap = given >= 50 && given <= 90 ? given / 100 : given;
   const until = await setBoost(sql, cap, now);
   const [known] = await sql.q<{ resets_at: Date | null }>("select resets_at from usage where window_type = 'seven_day'");
   const why = known?.resets_at && known.resets_at.getTime() === until.getTime()

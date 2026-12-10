@@ -6,7 +6,9 @@ export const TABLES = ['settings', 'employees', 'work_items', 'messages', 'revie
   'events', 'usage', 'notebooks', 'roadmap', 'daily_summaries'];
 
 export async function compactEvents(sql: Sql, now: Date): Promise<number> {
-  const cutoff = new Date(now.getTime() - 30 * 86_400_000);
+  // Whole UTC days only: a day is summarised and pruned once, after all of it is older than 30 days.
+  const back = new Date(now.getTime() - 30 * 86_400_000);
+  const cutoff = new Date(Date.UTC(back.getUTCFullYear(), back.getUTCMonth(), back.getUTCDate()));
   await sql.q(
     `insert into daily_summaries (day, employee, shifts, tokens, tools)
      select s.started_at::date, s.employee, count(*)::int, coalesce(sum(s.total_tokens),0), coalesce(sum(e.tools),0)::int

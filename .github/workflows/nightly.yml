@@ -5,39 +5,53 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: read
+concurrency:
+  group: nightly
+  cancel-in-progress: false
 jobs:
   nightly:
     if: github.repository == 'emiliofp1221-rgb/quad'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/create-github-app-token@v1
+      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         id: app
         with:
           app-id: ${{ secrets.GH_APP_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           repositories: quad-company-backups
-      - uses: actions/checkout@v4
+          permission-contents: write
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: emiliofp1221-rgb/quad-company-backups
           token: ${{ steps.app.outputs.token }}
           path: backups
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: company/harness/package-lock.json
-      - working-directory: company/harness
-        run: npm ci && npm run company -- nightly "$GITHUB_WORKSPACE/backups/latest"
+      - name: Install the engine
+        working-directory: company/harness
+        run: npm ci
+      - name: Export the notebook
+        working-directory: company/harness
+        run: npm run company -- nightly "$GITHUB_WORKSPACE/backups/latest"
         env:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
-      - working-directory: backups
+      - name: Push the backup
+        working-directory: backups
         run: |
           git config user.name "Quad Company"
           git config user.email "quad-company@users.noreply.github.com"
           git add -A
           git diff --cached --quiet || git commit -m "Backup $(date -u +%F)"
           git push
+      - name: Prune old events
+        working-directory: company/harness
+        run: npm run company -- compact
+        env:
+          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}

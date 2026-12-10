@@ -18,6 +18,13 @@ describe('boost command', () => {
     expect(await boostCommand(sql, ['0.6'], now)).toBe('Boost to 60% until Thu 17 Dec 12:00 UTC (7 days from now; no weekly reset known yet)');
   });
 
+  it('accepts a percent from 50 to 90', async () => {
+    const sql = await freshNotebook();
+    expect(await boostCommand(sql, ['80'], now)).toMatch(/^Boost to 80% /);
+    await expect(boostCommand(sql, ['95'], now)).rejects.toThrow(/between 0.5 and 0.9/);
+    await expect(boostCommand(sql, ['40'], now)).rejects.toThrow(/between 0.5 and 0.9/);
+  });
+
   it('turns off', async () => {
     const sql = await freshNotebook();
     await boostCommand(sql, ['0.8'], now);

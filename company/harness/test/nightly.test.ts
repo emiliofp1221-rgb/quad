@@ -17,6 +17,18 @@ describe('nightly', () => {
     expect(await sql.q('select 1 from events')).toHaveLength(1);
   });
 
+  it('counts a whole day even when nightly runs on two consecutive nights', async () => {
+    const sql = await freshNotebook();
+    await sql.q("insert into jobs (role, kind, priority) values ('hello','x',1)");
+    await sql.q("insert into shifts (job, employee, model, billing, total_tokens, started_at) values (1,'hello','sonnet','subscription',100,'2026-11-01T02:00:00Z'),(1,'hello','sonnet','subscription',250,'2026-11-01T20:00:00Z')");
+    await sql.q("insert into events (shift, employee, kind, tool, at) values (1,'hello','tool','Read','2026-11-01T02:00:00Z'),(2,'hello','tool','Bash','2026-11-01T20:00:00Z')");
+    await compactEvents(sql, new Date('2026-12-01T04:17:00Z'));
+    await compactEvents(sql, new Date('2026-12-02T04:17:00Z'));
+    expect(await sql.q('select day::text, shifts, tokens::int, tools from daily_summaries'))
+      .toEqual([{ day: '2026-11-01', shifts: 2, tokens: 350, tools: 2 }]);
+    expect(await sql.q('select 1 from events')).toHaveLength(0);
+  });
+
   it('exports every table as JSON', async () => {
     const sql = await freshNotebook();
     const dir = await mkdtemp(join(tmpdir(), 'bk-'));

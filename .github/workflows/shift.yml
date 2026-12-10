@@ -12,6 +12,9 @@ on:
         default: ''
 permissions:
   contents: read
+concurrency:
+  group: shift-job-${{ inputs.job }}
+  cancel-in-progress: false
 env:
   WORKER_USER: worker
   WORK_DIR: /srv/company/work
@@ -23,11 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -39,20 +42,37 @@ jobs:
         run: |
           set -euo pipefail
           sudo useradd --create-home --shell /bin/bash "$WORKER_USER"
+          sudo chmod 0750 /home/runner
           sudo install -d -o "$(id -un)" -m 0755 /srv/company
+          # Where the GitHub port reads the worker's git bundle from.
+          sudo install -d -o "$WORKER_USER" -g "$WORKER_USER" -m 0755 /srv/company/drop
           git -c core.hooksPath=/dev/null clone --quiet --no-local "$GITHUB_WORKSPACE" "$HARNESS_GIT_DIR"
           git -c core.hooksPath=/dev/null clone --quiet --no-local "$HARNESS_GIT_DIR" "$WORK_DIR"
           # The SDK's bundled claude sits under /home/runner, which worker may not be able to reach. Give worker its own copy.
           sudo install -m 0755 "$GITHUB_WORKSPACE/company/harness/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude" "$CLAUDE_BIN"
+          # The worker must not be able to read the harness checkout or its secrets' home.
+          if sudo -n -u "$WORKER_USER" test -r "$GITHUB_WORKSPACE"; then
+            echo "worker can read the harness checkout; refusing to start" >&2
+            exit 1
+          fi
       - name: Browser system libraries
         if: contains(inputs.needs, 'browser')
-        run: cd "$RUNNER_TEMP" && sudo -n env PATH="$PATH" npx --yes playwright install-deps chromium
+        run: cd "$RUNNER_TEMP" && sudo -n env PATH="$PATH" npx playwright@1.66.0 install-deps chromium
       - name: Throwaway local database
         if: contains(inputs.needs, 'local-db')
         run: |
-          cd "$WORK_DIR"
-          npx --yes supabase@2 start -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
-          npx --yes supabase@2 status -o env --override-name api.url=VITE_SUPABASE_URL --override-name auth.anon_key=VITE_SUPABASE_ANON_KEY | grep '^VITE_' > .env.local
+          set -euo pipefail
+          # The harness's pinned supabase binary, a project folder the harness writes itself, and only
+          # migrations/*.sql and seed.sql copied from the employee's clone. Employee config is never read.
+          SUPABASE="$GITHUB_WORKSPACE/company/harness/node_modules/.bin/supabase"
+          DB="$RUNNER_TEMP/localdb"
+          mkdir -p "$DB/supabase/migrations"
+          printf '%s\n' 'project_id = "quad-local"' '[api]' 'enabled = true' '[db]' 'port = 54322' > "$DB/supabase/config.toml"
+          find "$WORK_DIR/supabase/migrations" -maxdepth 1 -type f -name '*.sql' ! -type l -exec cp {} "$DB/supabase/migrations/" \; 2>/dev/null || true
+          if [ -f "$WORK_DIR/supabase/seed.sql" ] && [ ! -L "$WORK_DIR/supabase/seed.sql" ]; then cp "$WORK_DIR/supabase/seed.sql" "$DB/supabase/seed.sql"; fi
+          cd "$GITHUB_WORKSPACE/company/harness"
+          "$SUPABASE" start --workdir "$DB" -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
+          "$SUPABASE" status --workdir "$DB" -o env --override-name api.url=VITE_SUPABASE_URL --override-name auth.anon_key=VITE_SUPABASE_ANON_KEY | grep '^VITE_' > "$RUNNER_TEMP/env.local"
       - name: Hand the work clone to the worker
         run: |
           set -euo pipefail
@@ -60,9 +80,10 @@ jobs:
           as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
           as_worker git config --global user.name "Quad Company"
           as_worker git config --global user.email "quad-company@users.noreply.github.com"
+          if [ -f "$RUNNER_TEMP/env.local" ]; then sudo install -o "$WORKER_USER" -g "$WORKER_USER" -m 0600 "$RUNNER_TEMP/env.local" "$WORK_DIR/.env.local"; fi
           cd "$WORK_DIR"
           as_worker npm ci
-          if [[ "$NEEDS" == *browser* ]]; then as_worker npx playwright install chromium; fi
+          if [[ "$NEEDS" == *browser* ]]; then as_worker npx playwright@1.66.0 install chromium; fi
         env:
           NEEDS: ${{ inputs.needs }}
       - name: Run the shift

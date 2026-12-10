@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { openSql } from './db.js';
 import { loadRoles, employeeIds } from './roles.js';
 import { loadChecks } from './checks.js';
+import { Refusal } from './actions.js';
 import { realGitHub, noGitHub } from './github.js';
 import { dispatch } from './dispatch.js';
 import { runShift } from './shift.js';
@@ -50,29 +51,43 @@ try {
     case 'shift': {
       await ensureClone(workDir);
       await ensureClone(harnessGitDir);
-      const release = makeRelease({
-        sql, gh, cfg, liveUrl: env.LIVE_URL ?? 'https://quad-rouge-two.vercel.app',
+      const liveUrl = env.LIVE_URL || '';
+      const real = makeRelease({
+        sql, gh, cfg, liveUrl,
         applyMigrations: async (dir) => {
           if (!env.QUAD_DB_URL) throw new Error('QUAD_DB_URL is not set, so migrations cannot be applied');
-          // The password travels in PGPASSWORD, never in argv. cwd is the harness checkout, so the PR's .npmrc can't steer npx.
+          // The password travels in PGPASSWORD, never in argv. The pinned supabase binary runs with the harness's own
+          // package folder as cwd, so a .npmrc or config in the PR is never read next to the secret. No npx.
           const url = new URL(env.QUAD_DB_URL);
           const password = decodeURIComponent(url.password);
           url.password = '';
-          await exec('npx', ['--yes', 'supabase@2', 'db', 'push', '--workdir', dir, '--db-url', url.toString(), '--yes'],
-            { cwd: harnessDir, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', PGPASSWORD: password }, timeout: 10 * 60_000 });
+          const pkg = join(harnessDir, 'company/harness');
+          await exec(join(pkg, 'node_modules/.bin/supabase'), ['db', 'push', '--workdir', dir, '--db-url', url.toString(), '--yes'],
+            { cwd: pkg, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', PGPASSWORD: password }, timeout: 10 * 60_000 });
         },
       });
+      // An empty LIVE_URL must not look like a failed deploy and trigger a revert: refuse, and say why.
+      const release: typeof real = liveUrl
+        ? real
+        : async (w, by) => {
+          const body = 'LIVE_URL is not set, so the release was refused before anything merged. Set the LIVE_URL variable and try again.';
+          await sql.q("insert into messages (work_item, author, kind, body) values ($1,$2,'alert',$3)", [w.id, by, body]);
+          throw new Refusal(body);
+        };
       const outcome = await runShift({
         sql, gh, cfg, roles, workDir, release, isolateAs, claudeBin: env.CLAUDE_BIN || undefined,
         handbook: await readFile(join(harnessDir, 'company/HANDBOOK.md'), 'utf8'),
-        secrets: { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN, apiKey: env.ANTHROPIC_API_KEY, codeMode: env.CODE_MODE },
+        secrets: { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN, apiKey: env.ANTHROPIC_API_KEY, codeMode: env.CODE_MODE || undefined },
       }, Number(args[0]));
       console.log(`shift for job ${args[0]}: ${outcome}`);
       break;
     }
     case 'nightly':
-      console.log(`compacted ${await compactEvents(sql, new Date())} events`);
+      // Export first: the workflow pushes the backup before anything is pruned, so compaction never loses data.
       console.log(`exported ${(await exportTables(sql, resolve(args[0] ?? 'backup'))).length} tables`);
+      break;
+    case 'compact':
+      console.log(`compacted ${await compactEvents(sql, new Date())} events`);
       break;
     case 'seed':
       for (const r of roles.values()) for (const id of employeeIds(r))
@@ -103,7 +118,7 @@ try {
       break;
     }
     default:
-      console.error('usage: company dispatch | shift <job> | nightly <dir> | seed | enqueue <role> [kind] [note] | show [shift] | boost [cap|off]');
+      console.error('usage: company dispatch | shift <job> | nightly <dir> | compact | seed | enqueue <role> [kind] [note] | show [shift] | boost [cap|off]');
       process.exitCode = 1;
   }
 } finally {
