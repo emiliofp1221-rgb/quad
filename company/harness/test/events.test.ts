@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { freshNotebook } from './helpers.js';
-import { eventsFrom, EventSink } from '../src/events.js';
+import { eventsFrom, EventSink, scrub } from '../src/events.js';
 
 const assistant = (content: unknown[]) => ({ type: 'assistant', message: { content }, parent_tool_use_id: null, uuid: 'u', session_id: 's' }) as never;
 
@@ -32,5 +32,33 @@ describe('events', () => {
     expect(rows).toEqual([{ kind: 'tool', target: 'a' }, { kind: 'say', target: null }]);
     const [s] = await sql.q<{ fresh: boolean }>("select heartbeat_at > now() - interval '1 minute' as fresh from shifts");
     expect(s.fresh).toBe(true);
+  });
+
+  it('scrubs secrets but leaves ordinary text alone', () => {
+    const secrets = ['sk-ant-api03-abcDEF_123', 'ghp_abc123XYZ', 'github_pat_11AAAB', 'eyJhbGci.eyJzdWIi.sig_na-ture',
+      'hunter2pass', 'a'.repeat(40), 'AbCd0123+/'.repeat(5), 'supersecretvalue'];
+    const cmd = `curl -H "Authorization: Bearer ${secrets[0]}" https://bob:${secrets[4]}@x.com/a?token=${secrets[7]} ${secrets[1]} ${secrets[2]} ${secrets[3]} ${secrets[5]} ${secrets[6]}`;
+    const ev = eventsFrom(assistant([
+      { type: 'tool_use', id: '1', name: 'Bash', input: { command: cmd } },
+      { type: 'text', text: `key is ${secrets[0]} and password=${secrets[4]}` },
+    ]));
+    const all = JSON.stringify(ev);
+    for (const s of secrets) expect(all).not.toContain(s);
+    expect(all).toContain('token=[redacted]');
+    expect(scrub('npm test')).toBe('npm test');
+    expect(scrub('cat vercel.json')).toBe('cat vercel.json');
+  });
+
+  it('keeps events when a flush fails and retries them', async () => {
+    const calls: unknown[][] = [];
+    let n = 0;
+    const stub = { q: async (...a: unknown[]) => { calls.push(a); if (n++ === 0) throw new Error('boom'); return []; } } as never;
+    const sink = new EventSink(stub, 1, 'hello', 60_000);
+    sink.push({ kind: 'say', text: 'a' });
+    await expect(sink.flush()).rejects.toThrow('boom');
+    await sink.close();
+    const inserts = calls.filter((c) => String(c[0]).includes('insert into events'));
+    expect(inserts).toHaveLength(2);
+    expect(JSON.parse((inserts[1][1] as string[])[2])).toEqual([{ kind: 'say', text: 'a' }]);
   });
 });
