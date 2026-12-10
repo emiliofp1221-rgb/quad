@@ -2,6 +2,7 @@
 // scope here: process isolation (separate Unix user, own clone) covers it.
 import picomatch from 'picomatch';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { LOCKED_GLOBS } from './checks.js';
 
@@ -441,7 +442,12 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
   return null;
 }
 
-export function guardHooks(cwd: string, onDeny?: (tool: string, reason: string, input: Record<string, unknown>, toolUseId: string) => void): Options['hooks'] {
+export function guardHooks(workDir: string, onDeny?: (tool: string, reason: string, input: Record<string, unknown>, toolUseId: string) => void): Options['hooks'] {
+  // The CLI runs in the real path of the work dir (on macOS /var/folders/… is /private/var/folders/…), and so do the paths the
+  // model writes. Judge against that, or every write in the checkout reads as outside it. A file tool given the other spelling reads as
+  // outside and is refused; a shell command is checked against both spellings, since it has no outside rule to catch it.
+  let cwd = workDir;
+  try { cwd = realpathSync(workDir); } catch { /* not made yet (tests): keep it as given */ }
   return {
     PreToolUse: [{
       hooks: [async (input) => {
@@ -451,7 +457,8 @@ export function guardHooks(cwd: string, onDeny?: (tool: string, reason: string, 
         try {
           if (input.hook_event_name !== 'PreToolUse') return {};
           const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
-          const reason = denyReason(input.tool_name, toolInput, cwd);
+          const reason = denyReason(input.tool_name, toolInput, cwd)
+            ?? (input.tool_name === 'Bash' && cwd !== workDir ? denyReason('Bash', toolInput, workDir) : null);
           if (!reason) return {};
           onDeny?.(input.tool_name, reason, toolInput, input.tool_use_id);
           return deny(reason);

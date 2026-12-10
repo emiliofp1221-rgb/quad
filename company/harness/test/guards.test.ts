@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { denyReason, guardHooks } from '../src/guards.js';
 
 const cwd = '/work/quad';
@@ -38,6 +41,27 @@ describe('guards', () => {
     expect(denyReason('Write', { file_path: '/tmp/work/dashboard/engine-test.md' }, tmp)).toMatch(/locked/);
     expect(denyReason('Write', { file_path: '/tmp/work/src/app/x.ts' }, tmp)).toBeNull();
     expect(denyReason('Write', { file_path: '/tmp/scratch.txt' }, tmp)).toBeNull();
+  });
+
+  it('judges paths against the real checkout when the work dir is reached through a symlink', async () => {
+    // macOS: TMPDIR is /var/folders/…, and the CLI reports its cwd as /private/var/folders/….
+    const base = mkdtempSync(join(tmpdir(), 'guard-link-'));
+    try {
+      const real = join(base, 'real');
+      const link = join(base, 'link');
+      mkdirSync(real);
+      symlinkSync(real, link);
+      const fn = guardHooks(link)!.PreToolUse![0].hooks[0];
+      const call = (file_path: string) => fn({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path }, tool_use_id: 't',
+        session_id: 's', transcript_path: '', cwd: link } as never, 't', { signal: new AbortController().signal });
+      const r = realpathSync(real);
+      expect(await call(`${r}/src/a.ts`)).toEqual({});
+      expect(JSON.stringify(await call(`${r}/dashboard/engine-test.md`))).toMatch(/dashboard\/engine-test\.md is locked/);
+      const sh = (command: string) => fn({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, tool_use_id: 't',
+        session_id: 's', transcript_path: '', cwd: link } as never, 't', { signal: new AbortController().signal });
+      for (const d of [r, link]) expect(await sh(`echo x > ${d}/dashboard/a.md`), d).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+      expect(await sh(`echo x > ${r}/src/a.ts`)).toEqual({});
+    } finally { rmSync(base, { recursive: true, force: true }); }
   });
 
   it('returns a deny decision from the hook', async () => {
