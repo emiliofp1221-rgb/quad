@@ -93,6 +93,11 @@ describe('events', () => {
     ['glpat-abcdefghij1234567890', 'abcdefghij'],
     ['npm_abcdefghijklmnopqrstuvwxyz0123456789', 'abcdefghij'],
     ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx', 'eyJzdWIi'],
+    ['curl --user bob:hunter2 x', 'hunter2'],
+    ['curl -H "Cookie: session=abc123sess" x', 'abc123sess'],
+    ['mysql -pSuperSecret1 -u root', 'SuperSecret1'],
+    ['Passphrase: correct horse', 'correct'],
+    ['credentials: abc123', 'abc123'],
   ])('scrubs %s', (input, secret) => {
     expect(scrub(input)).not.toContain(secret);
   });
@@ -109,6 +114,27 @@ describe('events', () => {
     expect(buf.length).toBeLessThanOrEqual(2000);
     expect(buf[0].text).toMatch(/^dropped \d+ events/);
     expect(buf.at(-1)!.text).toBe('2499');
+    clearInterval((sink as unknown as { timer: NodeJS.Timeout }).timer);
+  });
+
+  it('scrub is fast on pathological input', () => {
+    for (const input of ['key'.repeat(7000), 'a'.repeat(50000)]) {
+      const t0 = performance.now();
+      scrub(input);
+      expect(performance.now() - t0).toBeLessThan(200);
+    }
+  });
+
+  it('adds up earlier dropped counts', async () => {
+    const stub = { q: async () => { throw new Error('down'); } } as never;
+    const sink = new EventSink(stub, 1, 'hello', 60_000);
+    for (let i = 0; i < 2500; i++) sink.push({ kind: 'say', text: String(i) });
+    await expect(sink.flush()).rejects.toThrow();
+    for (let i = 0; i < 1000; i++) sink.push({ kind: 'say', text: 'x' });
+    await expect(sink.flush()).rejects.toThrow();
+    const buf = (sink as unknown as { buf: { text?: string }[] }).buf;
+    expect(buf.length).toBeLessThanOrEqual(2000);
+    expect(buf[0].text).toBe('dropped 1501 events (database unavailable)');
     clearInterval((sink as unknown as { timer: NodeJS.Timeout }).timer);
   });
 });

@@ -7,12 +7,13 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
 export function scrub(s: string): string {
   const R = '[redacted]';
   return s
-    .replace(/\/\/[^\s@]+:[^\s@]+@/g, '//[redacted]@')
+    .replace(/\/\/[^\s@]{1,200}:[^\s@]{1,200}@/g, '//[redacted]@')
     .replace(/Authorization:\s*\S+(?:\s+\S+)?/gi, `Authorization: ${R}`)
     .replace(/\bBasic\s+[A-Za-z0-9+/=]{8,}/g, R)
     .replace(/Bearer:?\s+\S+/g, R)
-    .replace(/(^|\s)-u\s+\S+:\S+/g, `$1-u ${R}`)
-    .replace(/(-{0,2}[\w-]*(?:token|key|secret|password|passwd|pwd|auth)[\w-]*)(["']?\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|\S+)/gi,
+    .replace(/(^|\s)(-u|--user)\s+\S+:\S+/g, `$1$2 ${R}`)
+    .replace(/(\bmysql(?:dump)?\b[^\n]*?\s)-p\S+/g, `$1-p${R}`)
+    .replace(/(-{0,2}[\w-]{0,64}(?:token|key|secret|password|passwd|pwd|auth|cookie|session|passphrase|credential)[\w-]{0,64})(["']?\s*[:=]\s*|\s+)("[^"]*"|'[^']*'|\S+)/gi,
       (m, name: string, sep: string, _v: string) => {
         if (/^\s+$/.test(sep) && !name.startsWith('-')) return m;
         return `${name}${sep}${R}`;
@@ -30,13 +31,14 @@ export function scrub(s: string): string {
     .replace(/[A-Za-z0-9+/=]{40,}/g, R);
 }
 const MAX_BUF = 2000;
+const MAX_IN = 4000;
 const shortTool = (n: string) => n.replace(/^mcp__office__/, 'office.');
 
 export function describeTarget(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const i = input as Record<string, unknown>;
   const v = i.file_path ?? i.notebook_path ?? i.command ?? i.pattern ?? i.url ?? i.query ?? i.work_item ?? i.title ?? i.text ?? i.description;
-  return v == null ? '' : clip(scrub(String(v).replace(/\s+/g, ' ').trim()), 160);
+  return v == null ? '' : clip(scrub(String(v).slice(0, MAX_IN).replace(/\s+/g, ' ').trim()), 160);
 }
 
 export function eventsFrom(m: SDKMessage): EventIn[] {
@@ -44,7 +46,7 @@ export function eventsFrom(m: SDKMessage): EventIn[] {
     const out: EventIn[] = [];
     for (const b of m.message.content as Array<{ type: string; text?: string; name?: string; input?: unknown }>) {
       if (b.type === 'tool_use') out.push({ kind: 'tool', tool: shortTool(b.name!), target: describeTarget(b.input) });
-      else if (b.type === 'text' && b.text?.trim()) out.push({ kind: 'say', text: clip(scrub(b.text.trim()), 300) });
+      else if (b.type === 'text' && b.text?.trim()) out.push({ kind: 'say', text: clip(scrub(b.text.slice(0, MAX_IN).trim()), 300) });
     }
     return out;
   }
@@ -80,8 +82,9 @@ export class EventSink {
         this.buf.unshift(...batch); err = e;
         const over = this.buf.length - MAX_BUF;
         if (over > 0) {
-          this.buf.splice(0, over + 1);
-          this.buf.unshift({ kind: 'say', text: `dropped ${over + 1} events (database unavailable)` });
+          let n = 0;
+          for (const d of this.buf.splice(0, over + 1)) n += Number(/^dropped (\d+) events/.exec(d.text ?? '')?.[1] ?? 1);
+          this.buf.unshift({ kind: 'say', text: `dropped ${n} events (database unavailable)` });
         }
       }
     }
