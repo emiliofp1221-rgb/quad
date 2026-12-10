@@ -41,6 +41,10 @@ describe('runShift', () => {
     expect(e.state).toBe('off');
     expect(await sql.q("select 1 from events where tool = 'office.set_status'")).toHaveLength(1);
     expect(sawOptions).toMatchObject({ model: 'sonnet', permissionMode: 'bypassPermissions', maxTurns: 30, cwd: '/srv/work' });
+    // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces the default permission mode, so every tool the employee may use is granted by name.
+    expect(sawOptions.allowedTools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep',
+      'mcp__office__set_status', 'mcp__office__post', 'mcp__office__end_shift']));
+    expect(sawOptions.allowedTools).not.toContain('mcp__office__release');
     expect(sawOptions.spawnClaudeCodeProcess).toBeUndefined();
     expect((sawOptions.env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
     expect((sawOptions.env as Record<string, string>).NOTEBOOK_URL).toBeUndefined();

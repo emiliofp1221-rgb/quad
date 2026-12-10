@@ -36,6 +36,8 @@ export const BOUND_KINDS = ['fix', 'rebuttal', 'look-back'];
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'billing_error', 'account_on_hold', 'verification_required', 'cloud_credential_error']);
 const LIMIT_ERRORS = new Set(['rate_limit', 'overloaded']);
+/** The built-in tools an employee is granted. ToolSearch loads the deferred office tools. */
+const EMPLOYEE_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'ToolSearch'];
 /** The non-secret variables the macOS keychain needs for claude's login; on Actions the token env is used instead. */
 const keychainEnv = () => Object.fromEntries((['USER', 'LOGNAME', 'SHELL'] as const)
   .flatMap(k => (process.env[k] ? [[k, process.env[k]!]] : [])));
@@ -173,6 +175,9 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       allowDangerouslySkipPermissions: true,
       hooks,
       mcpServers: { office: createSdkMcpServer({ name: 'office', version: '1.0.0', tools }) },
+      // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB makes the CLI force the default permission mode, where a tool not granted
+      // here is refused (the dry run's office calls were). The guards still run first as PreToolUse hooks.
+      allowedTools: [...EMPLOYEE_TOOLS, ...tools.map(t => `mcp__office__${t.name}`)],
       disallowedTools: ['Agent', 'Task', 'WebSearch', 'WebFetch'],
       maxTurns: role.max_turns,
       abortController: abort,
