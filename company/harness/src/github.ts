@@ -216,6 +216,15 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
   };
   const hgit = gitIn(o.harnessGitDir);
   const prDir = `${o.harnessGitDir}-pr`;
+  /** The separate clone for PR heads; created on first use. */
+  const prClone = async () => {
+    if (!existsSync(join(prDir, '.git'))) {
+      await mkdir(prDir, { recursive: true });
+      await check();
+      await runGit('git', ['init', '--quiet', prDir], { PATH: process.env.PATH ?? SAFE_PATH, ...GIT_ENV }, gitTimeout, secrets);
+    }
+    return gitIn(prDir);
+  };
   const wgit = workGit(o.workDir, o.isolateAs, gitTimeout, secrets, check);
   const fetchMain = () => hgit(['fetch', '--quiet', '--no-tags', remote, '+refs/heads/main:refs/remotes/origin/main'], true);
   /**
@@ -247,18 +256,18 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
     } finally { await src.close(); }
   };
   const snapshotWork = async () => {
+    // The drop folder belongs to the worker: the harness never deletes in it. `git bundle create` replaces the file atomically.
     await mkdir(bundleDir, { recursive: true }).catch(() => {});
-    await rm(bundle, { force: true });
     await wgit(['bundle', 'create', '--quiet', bundle, 'HEAD']);
     const tmp = await mkdtemp(join(tmpdir(), 'company-bundle-'));
     const copy = join(tmp, 'work.bundle');
     try {
       await copyBundle(copy);
-      await rm(bundle, { force: true }).catch(() => {});
       await hgit(['bundle', 'verify', '--quiet', copy]);
       await hgit(['-c', 'transfer.fsckObjects=true', 'fetch', '--quiet', '--no-tags', copy, '+HEAD:refs/company/work']);
+      await hgit(['rev-parse', '--verify', '--quiet', 'refs/company/work^{commit}'])
+        .catch(() => { throw new Error('Refusing the work bundle: its HEAD is not a commit.'); });
     } finally {
-      await rm(bundle, { force: true }).catch(() => {});
       await rm(tmp, { recursive: true, force: true }).catch(() => {});
     }
   };
@@ -327,12 +336,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
     async checkoutPr(pr, headSha) {
       if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error(`Bad commit id: ${headSha.slice(0, 50)}`);
       // A separate clone: a PR head's .gitattributes must never sit in the worktree that diffs and pushes run in.
-      if (!existsSync(join(prDir, '.git'))) {
-        await mkdir(prDir, { recursive: true });
-        await check();
-        await runGit('git', ['init', '--quiet', prDir], { PATH: process.env.PATH ?? SAFE_PATH, ...GIT_ENV }, gitTimeout, secrets);
-      }
-      const pgit = gitIn(prDir);
+      const pgit = await prClone();
       await pgit(['fetch', '--quiet', '--no-tags', remote, `+refs/pull/${pr}/head:refs/company/pr`], true);
       const got = (await pgit(['rev-parse', 'refs/company/pr'])).trim();
       if (got !== headSha) throw new Error(`PR #${pr} moved to ${got.slice(0, 7)} during the release.`);
@@ -342,8 +346,10 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
     },
     async changedSinceMain(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
-      await fetchMain();
-      return (await hgit(['diff', '--name-only', ...DIFF, '-z', 'refs/remotes/origin/main', sha, '--'])).split('\0').filter(Boolean);
+      // In the PR clone, where checkoutPr fetched and pinned `sha`.
+      const pgit = await prClone();
+      await pgit(['fetch', '--quiet', '--no-tags', remote, '+refs/heads/main:refs/remotes/origin/main'], true);
+      return (await pgit(['diff', '--name-only', ...DIFF, '-z', 'refs/remotes/origin/main', sha, '--'])).split('\0').filter(Boolean);
     },
     async ciGreen(sha) {
       const r = await api<{ check_runs: Array<{ status: string; conclusion: string | null }> }>(`${R}/commits/${sha}/check-runs?check_name=ci`);

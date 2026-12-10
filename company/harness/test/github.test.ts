@@ -152,7 +152,10 @@ describe('realGitHub git', () => {
     expect(local.diff).toMatch(/\+\+\+ b\/company\/other\/x\.ts/);
     await gh.pushBranch('w/1-move');
     expect(g(r.origin, 'rev-parse', 'refs/heads/w/1-move').trim()).toBe(g(r.work, 'rev-parse', 'HEAD').trim());
-    expect((await gh.changedSinceMain(g(r.work, 'rev-parse', 'HEAD').trim())).sort()).toEqual(['company/harness/src/x.ts', 'company/other/x.ts']);
+    const head = g(r.work, 'rev-parse', 'HEAD').trim();
+    g(r.origin, 'update-ref', 'refs/pull/1/head', head);
+    await gh.checkoutPr(1, head);
+    expect((await gh.changedSinceMain(head)).sort()).toEqual(['company/harness/src/x.ts', 'company/other/x.ts']);
     await expect(gh.pushBranch('main')).rejects.toThrow(/main/);
   });
 
@@ -336,19 +339,77 @@ describe('work bundle handling', () => {
 
   it('refuses a symlink in the drop folder', async () => {
     const p = await planted('ln -s /dev/zero $B');
-    try { await expect(p.gh.localChanges()).rejects.toThrow(/not a regular file/); expect(existsSync(p.bundle)).toBe(false); } finally { p.done(); }
+    try { await expect(p.gh.localChanges()).rejects.toThrow(/not a regular file/); } finally { p.done(); }
   });
 
   it('refuses a FIFO in the drop folder without blocking', async () => {
     const p = await planted('mkfifo $B');
-    try { await expect(p.gh.localChanges()).rejects.toThrow(/not a regular file/); expect(existsSync(p.bundle)).toBe(false); } finally { p.done(); }
+    try { await expect(p.gh.localChanges()).rejects.toThrow(/not a regular file/); } finally { p.done(); }
   });
 
   it('refuses an oversized bundle', async () => {
     const r = await repos();
     const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn, maxBundleBytes: 10 });
     await expect(gh.localChanges()).rejects.toThrow(/over the limit/);
-    expect(existsSync(join(r.root, 'drop/work.bundle'))).toBe(false);
+  });
+});
+
+describe('fix round 2', () => {
+  it('changedSinceMain works on a fresh port after checkoutPr, with a main clone that never ran localChanges', async () => {
+    const r = await repos();
+    g(r.work, 'checkout', '--quiet', '-b', 'w/6-mig');
+    await mkdir(join(r.work, 'supabase'), { recursive: true });
+    await writeFile(join(r.work, 'supabase/m.sql'), 'select 1;\n');
+    g(r.work, 'add', '-A'); g(r.work, 'commit', '--quiet', '-m', 'm');
+    const sha = g(r.work, 'rev-parse', 'HEAD').trim();
+    g(r.work, 'push', '--quiet', r.origin, 'HEAD:refs/pull/6/head');
+    const fresh = await mkdtemp(join(tmpdir(), 'fresh-'));
+    g(fresh, 'init', '--quiet', 'h');
+    const gh = realGitHub({ ...opts, harnessGitDir: join(fresh, 'h'), workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    await gh.checkoutPr(6, sha);
+    expect(await gh.changedSinceMain(sha)).toEqual(['supabase/m.sql']);
+  });
+
+  it('never deletes in the drop folder, so a read-only drop folder still allows repeated snapshots', async () => {
+    const r = await repos();
+    const drop = join(r.root, 'drop');
+    await mkdir(drop);
+    const shim = await mkdtemp(join(tmpdir(), 'shim-'));
+    const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+    // Stand in for the worker, who owns the folder: writable only while the worker's git runs.
+    await writeFile(join(shim, 'git'), `#!/bin/sh\ncase "$*" in *"bundle create"*) chmod 0755 ${drop}; ${real} "$@"; rc=$?; chmod 0555 ${drop}; exit $rc;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${shim}:${PATH}`;
+    try {
+      const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+      await gh.localChanges();
+      await gh.localChanges();
+    } finally { process.env.PATH = PATH; execFileSync('chmod', ['0755', drop]); }
+  });
+
+  it('refuses a work bundle whose only ref is a blob', async () => {
+    const r = await repos();
+    const blob = g(r.work, 'hash-object', '-w', '--stdin').toString();
+    expect(blob).toBeDefined();
+    const b = execFileSync('git', ['-C', r.work, 'hash-object', '-w', '--stdin'], { input: 'x' }).toString().trim();
+    g(r.work, 'tag', 'blobtag', b);
+    const shim = await mkdtemp(join(tmpdir(), 'shim-'));
+    const real = execFileSync('sh', ['-c', 'command -v git']).toString().trim();
+    await mkdir(join(r.root, 'drop'));
+    await writeFile(join(shim, 'git'), `#!/bin/sh\ncase "$*" in *"bundle create"*) exec ${real} -C ${r.work} bundle create --quiet ${join(r.root, 'drop/work.bundle')} refs/tags/blobtag;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${shim}:${PATH}`;
+    try {
+      const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+      await expect(gh.localChanges()).rejects.toThrow(/git failed|not a commit/);
+    } finally { process.env.PATH = PATH; }
+  });
+
+  it('the fake honours recordedBranch like the real port', async () => {
+    const gh = fakeGitHub();
+    await expect(gh.pushBranch('feature/odd')).rejects.toThrow();
+    await gh.pushBranch('feature/odd', 'feature/odd');
+    expect(gh.calls).toEqual(['push feature/odd']);
   });
 });
 

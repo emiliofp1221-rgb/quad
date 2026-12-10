@@ -12,9 +12,9 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     currentBranch: async () => 'w/1-test',
     localChanges: async () => ({ files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }], diff: '+const ok = 1;', dirty: false }),
     checkout: async (b, c) => { calls.push(`checkout ${b}${c ? ' new' : ''}`); return 'sha1'; },
-    pushBranch: async (b) => {
+    pushBranch: async (b, recorded) => {
       if (b === 'main') throw new Error('refusing to push main');
-      if (!b.startsWith('w/')) throw new Error(`refusing to push ${b}`);
+      if (!b.startsWith('w/') && b !== recorded) throw new Error(`refusing to push ${b}`);
       calls.push(`push ${b}`);
     },
     openOrUpdatePr: async (b) => { calls.push(`pr ${b}`); return 7; },
