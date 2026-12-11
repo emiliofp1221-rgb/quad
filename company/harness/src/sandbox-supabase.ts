@@ -8,7 +8,7 @@ import { vetBySandbox, type MigrationFile, type SandboxDb } from './sandbox.js';
 
 /** Production's Postgres major version. Quad's supabase/config.toml records none, so this is Supabase's long-standing
  *  default for hosted projects; change it with production. */
-export const PROD_MAJOR_VERSION = 15;
+export const PROD_MAJOR_VERSION = 17;
 /** The sandbox's ports: shift.yml rejects the worker's connections to this range. */
 export const SANDBOX_PORTS = [55_000, 60_000] as const;
 

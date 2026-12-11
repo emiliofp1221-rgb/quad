@@ -51,8 +51,13 @@ async function quadCheck() {
     console.log(`server_version_num ${v.v} -> PROD_MAJOR_VERSION ${Math.floor(v.v / 10000)}`);
     const [u] = await sql`select count(*)::int as n from auth.users`;
     console.log(`auth.users: ${u.n}`);
-    const tables = await sql`select relname, n_live_tup::int as rows from pg_stat_user_tables where schemaname = 'public' order by relname`;
-    console.log('public tables (approx rows): ' + tables.map((t) => `${t.relname}=${t.rows}`).join(', '));
+    const names = await sql`select tablename from pg_tables where schemaname = 'public' order by tablename`;
+    const counts = [];
+    for (const { tablename } of names) {
+      const [c] = await sql`select count(*)::int as n from ${sql('public.' + tablename)}`;
+      if (c.n > 0) counts.push(`${tablename}=${c.n}`);
+    }
+    console.log(`public tables with rows (exact, ${names.length} tables): ` + (counts.join(', ') || 'none'));
     const local = readdirSync(join(harness, '../../supabase/migrations')).filter((f) => /^\d+_.*\.sql$/.test(f)).map((f) => f.split('_')[0]);
     const remote = (await sql`select version from supabase_migrations.schema_migrations`).map((r) => r.version);
     const missing = local.filter((x) => !remote.includes(x));
