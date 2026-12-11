@@ -1,0 +1,164 @@
+/**
+ * #9: sign-in and invite-link errors must reach screen readers.
+ *
+ * The auth error lives in an always-present role="alert" region so a screen
+ * reader speaks it, and repeating the same error is announced again. The email
+ * and password inputs point at it with aria-describedby while it shows.
+ * The onboarding paste-invite error is an alert too, wired to its input.
+ *
+ * Supabase is stubbed with page.route throughout, so no real account is touched
+ * and the spec runs without a backend.
+ */
+import { test, expect, type Page } from '@playwright/test'
+const PASSWORD = 'quadtest123'
+
+/** Count text added inside the alert region, so a repeat announcement is visible to the test. */
+async function watchAlert(page: Page) {
+  await page.evaluate(() => {
+    const el = document.querySelector('form [role="alert"]')!
+    const w = window as unknown as { __alertAdds: number }
+    w.__alertAdds = 0
+    new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of Array.from(r.addedNodes)) if (n.textContent?.trim()) w.__alertAdds++
+        if (r.type === 'characterData' && r.target.textContent?.trim()) w.__alertAdds++
+      }
+    }).observe(el, { childList: true, subtree: true, characterData: true })
+  })
+}
+const alertAdds = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __alertAdds: number }).__alertAdds)
+
+test('login: a wrong password is announced, again on repeat, and described on the inputs', async ({ page }) => {
+  await page.route('**/auth/v1/token**', (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 400,
+        error: 'invalid_grant',
+        error_code: 'invalid_credentials',
+        msg: 'Invalid login credentials',
+        error_description: 'Invalid login credentials',
+      }),
+    }),
+  )
+  await page.goto('/login')
+
+  // The live region exists before any error, so the first message is announced reliably.
+  const alert = page.locator('form [role="alert"]')
+  await expect(alert).toHaveCount(1)
+  await expect(alert).toHaveText('')
+  const emailInput = page.getByPlaceholder('you@example.com')
+  const pwInput = page.getByPlaceholder('••••••••')
+  await expect(emailInput).not.toHaveAttribute('aria-describedby', /.+/)
+  await expect(pwInput).not.toHaveAttribute('aria-describedby', /.+/)
+  // Nothing new shows on screen while there is no error.
+  await expect(page.locator('form .auth-error')).toHaveCount(0)
+
+  await watchAlert(page)
+  await emailInput.fill('someone@quadtest.dev')
+  await pwInput.fill('wrong-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+
+  await expect(alert).toHaveText(/Invalid login credentials/)
+  await expect(alert).toHaveClass(/auth-error/)
+  await expect(alert).toBeVisible()
+  const id = await alert.getAttribute('id')
+  expect(id).toBeTruthy()
+  await expect(emailInput).toHaveAttribute('aria-describedby', id!)
+  await expect(pwInput).toHaveAttribute('aria-describedby', id!)
+  await expect.poll(() => alertAdds(page)).toBe(1)
+
+  // Same wrong password again: the same text must be announced again.
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect.poll(() => alertAdds(page)).toBe(2)
+  await expect(alert).toHaveText(/Invalid login credentials/)
+})
+
+test('signup: the 13+ age-gate error is announced each time', async ({ page }) => {
+  await page.goto('/signup')
+  const alert = page.locator('form [role="alert"]')
+  await expect(alert).toHaveCount(1)
+  // "Continue with Google" stays disabled until the box is ticked, and the box is
+  // `required`. Skip native validation so the app's own age gate is what answers.
+  await page.locator('form').evaluate((f) => ((f as HTMLFormElement).noValidate = true))
+  await watchAlert(page)
+
+  const create = page.getByRole('button', { name: 'Create account' })
+  await create.click()
+  await expect(alert).toHaveText('Please confirm you are 13 or older to continue.')
+  await expect.poll(() => alertAdds(page)).toBe(1)
+  const id = await alert.getAttribute('id')
+  await expect(page.getByPlaceholder('you@example.com')).toHaveAttribute('aria-describedby', id!)
+  await expect(page.getByPlaceholder('At least 8 characters')).toHaveAttribute('aria-describedby', id!)
+
+  // The same message again is announced again.
+  await create.click()
+  await expect.poll(() => alertAdds(page)).toBe(2)
+})
+
+/** A signed-in guest (parent) with no workspace yet, served entirely by stubs. */
+async function stubParentSession(page: Page) {
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const userId = '00000000-0000-4000-8000-00000000a119'
+  const exp = Math.floor(Date.now() / 1000) + 3600
+  const user = {
+    id: userId,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email: 'parent@quadtest.dev',
+    app_metadata: { provider: 'email' },
+    user_metadata: { name: 'Pat Parent' },
+    created_at: new Date().toISOString(),
+  }
+  const jwt = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: userId, exp, role: 'authenticated', aud: 'authenticated' })}.sig`
+  await page.route('**/auth/v1/token**', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ access_token: jwt, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r', user }),
+    }),
+  )
+  await page.route('**/auth/v1/user**', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(user) }),
+  )
+  await page.route('**/rest/v1/**', (route) => {
+    const req = route.request()
+    const url = req.url()
+    const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
+    if (url.includes('/rest/v1/profiles') && req.method() === 'GET') {
+      const profile = { id: userId, name: 'Pat Parent', role_hint: 'parent', onboarded: false }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(single ? profile : [profile]) })
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: single ? 'null' : '[]' })
+  })
+}
+
+test('onboarding: a bad invite link is announced and wired to its input', async ({ page }) => {
+  await stubParentSession(page)
+  await page.goto('/login')
+  await page.getByPlaceholder('you@example.com').fill('parent@quadtest.dev')
+  await page.getByPlaceholder('••••••••').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'))
+  await page.goto('/onboarding')
+  await expect(page.getByRole('heading', { name: 'Join your student' })).toBeVisible()
+
+  const input = page.getByPlaceholder('https://…/join/abc123')
+  await input.fill('not a link')
+  await page.getByRole('button', { name: 'Use invite link' }).click()
+
+  const err = page.locator('#paste-error')
+  await expect(err).toHaveAttribute('role', 'alert')
+  await expect(err).toHaveText('That doesn’t look like a Quad invite link.')
+  await expect(err).toHaveClass(/field-error/)
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+  await expect(input).toHaveAttribute('aria-describedby', 'paste-error')
+
+  // Editing clears the error and both attributes.
+  await input.fill('not a link!')
+  await expect(err).toHaveCount(0)
+  await expect(input).not.toHaveAttribute('aria-invalid', /.*/)
+  await expect(input).not.toHaveAttribute('aria-describedby', /.*/)
+})

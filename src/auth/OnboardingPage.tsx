@@ -318,8 +318,13 @@ export default function OnboardingPage() {
                   }}
                   placeholder="https://…/join/abc123"
                   aria-invalid={pasteError ? 'true' : undefined}
+                  aria-describedby={pasteError ? 'paste-error' : undefined}
                 />
-                {pasteError && <span className="field-error">{pasteError}</span>}
+                {pasteError && (
+                  <span id="paste-error" role="alert" className="field-error">
+                    {pasteError}
+                  </span>
+                )}
               </label>
               <button className="btn btn-primary btn-lg" onClick={joinByPaste} disabled={!pasted.trim()}>
                 <Link2 /> Use invite link
