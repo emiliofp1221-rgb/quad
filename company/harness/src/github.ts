@@ -35,6 +35,10 @@ export interface GitHubPort {
   revert(sha: string): Promise<void>;
   productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout'>;
   dispatch(workflow: string, inputs: Record<string, string>): Promise<void>;
+  /** Re-enables a workflow (PUT …/enable). GitHub disables scheduled workflows after 60 days without repository activity. */
+  enableWorkflow(workflow: string): Promise<void>;
+  /** When main's newest commit was made, or null if unknown. */
+  lastMainCommit(): Promise<Date | null>;
 }
 
 export interface GitHubOptions {
@@ -417,6 +421,15 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
     async dispatch(workflow, inputs) {
       await api(`${R}/actions/workflows/${workflow}/dispatches`, { method: 'POST', body: JSON.stringify({ ref: 'main', inputs }) });
     },
+    async enableWorkflow(workflow) {
+      if (!/^[a-z0-9_.-]+\.ya?ml$/i.test(workflow)) throw new Error(`Bad workflow name: ${workflow.slice(0, 60)}`);
+      await api(`${R}/actions/workflows/${workflow}/enable`, { method: 'PUT' });
+    },
+    async lastMainCommit() {
+      const c = await api<{ commit?: { committer?: { date?: string } } }>(`${R}/commits/main`);
+      const at = c.commit?.committer?.date;
+      return at ? new Date(at) : null;
+    },
   };
 }
 
@@ -440,5 +453,7 @@ export function noGitHub(workDir: string): GitHubPort {
     },
     pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, productionStatus: off,
     async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
+    async enableWorkflow(workflow) { console.log(`[local] would enable ${workflow}`); },
+    lastMainCommit: async () => null,
   };
 }

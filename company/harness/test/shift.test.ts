@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES, msg, callTool } from './helpers.js';
-import { runShift, type ShiftDeps } from '../src/shift.js';
+import { runShift, MAX_INFRA, type ShiftDeps } from '../src/shift.js';
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { loadChecks } from '../src/checks.js';
 import type { SpawnFn } from '../src/isolate.js';
@@ -225,8 +225,70 @@ describe('runShift', () => {
     });
 
     it('does not call an is_error result done', async () => {
-      expect(await runShift(await deps(async function* () { yield reject(msg.result()); }), 1)).toBe('error');
+      expect(await runShift(await deps(async function* () { yield msg.say('working'); yield reject(msg.result()); }), 1)).toBe('error');
       expect((await job()).state).toBe('queued');
+    });
+
+    it('I3: a failure before the first turn is infrastructure: retried with backoff, no attempt used, the error kept', async () => {
+      const cases: [string, ShiftDeps['run'], Partial<ShiftDeps>][] = [
+        ['is_error before any turn', async function* () { yield reject(msg.result()); }, {}],
+        ['the CLI dies before any turn', async function* () { throw new Error('spawn claude ENOENT'); }, {}],
+        ['model not found', async function* () { yield msg.say('', 1, 'model_not_found'); yield reject(msg.result()); }, {}],
+        ['API server error', async function* () { yield msg.say('', 1, 'server_error'); yield reject(msg.result()); }, {}],
+      ];
+      for (const [name, run] of cases) {
+        for (const t of ['delete from events', 'delete from shifts', "update jobs set state = 'running', started_at = now(), attempts = 0, not_before = now() where id = 1"]) await sql.q(t);
+        expect(await runShift(await deps(run), 1), name).toBe('infra');
+        const j = await job();
+        expect(j, name).toMatchObject({ state: 'queued', attempts: 0, note: expect.stringMatching(/^Infrastructure failure, retrying in 10 min/) });
+        expect(await notBefore(), name).toBeGreaterThan(Date.now() + 9 * 60_000);
+        expect((await shift()).summary, name).toBeTruthy();
+      }
+      expect((await shift()).summary).toMatch(/server_error/);
+    });
+
+    it('I3: setup failures (GitHub down at checkout) are infrastructure, and back off further each time', async () => {
+      gh = fakeGitHub({ checkout: async () => { throw new Error('GitHub 503'); } });
+      await sql.q("insert into work_items (kind, title, stage, author, branch) values ('change','x','build','ceo','w/1-x')");
+      await sql.q("update jobs set role = 'engineer', kind = 'fix', work_item = 1, employee = 'engineer-1' where id = 1");
+      await sql.q("insert into shifts (job, employee, model, billing, outcome, ended_at) values (1,'engineer-1','opus','subscription','infra', now())");
+      expect(await runShift(await deps(async function* () { throw new Error('must not run'); }), 1)).toBe('infra');
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 0, note: expect.stringMatching(/retrying in 20 min: setup error: Error: GitHub 503/) });
+    });
+
+    it(`I3: a job fails, with one alert, after ${MAX_INFRA} infrastructure failures in a row`, async () => {
+      for (let i = 0; i < MAX_INFRA - 1; i++)
+        await sql.q("insert into shifts (job, employee, model, billing, outcome, ended_at) values (1,'hello','sonnet','subscription','infra', now())");
+      expect(await runShift(await deps(async function* () { throw new Error('boom'); }), 1)).toBe('infra');
+      expect(await job()).toMatchObject({ state: 'failed' });
+      expect(await sql.q("select 1 from messages where kind = 'alert'")).toHaveLength(1);
+    });
+
+    it('I3: the auth alert is posted once, not once per job, and says which billing was refused', async () => {
+      await sql.q("update settings set auth_mode = 'credits', auth_retry_at = now() + interval '1 day'");
+      for (let i = 0; i < 3; i++) {
+        for (const t of ['delete from events', 'delete from shifts', "update jobs set state = 'running', started_at = now(), attempts = 0 where id = 1"]) await sql.q(t);
+        expect(await runShift(await deps(async function* () { yield msg.say('', 1, 'authentication_failed'); }, { secrets: { oauthToken: 'tok', apiKey: 'key' } }), 1)).toBe('auth');
+      }
+      const alerts = await sql.q<{ body: string }>("select body from messages where kind = 'alert'");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].body).toMatch(/Both the subscription token and the API credits were refused/);
+      await sql.q("update jobs set role = 'hr-lead', employee = 'hr-lead', state = 'running', started_at = now() where id = 1");
+      expect(await runShift(await deps(async function* () { yield msg.say('', 1, 'authentication_failed'); }, { secrets: { oauthToken: 'tok', apiKey: 'key' } }), 1)).toBe('auth');
+      expect((await sql.q<{ body: string }>("select body from messages where kind = 'alert' order by id desc limit 1"))[0].body)
+        .toMatch(/API credits were refused for hr-lead, which bills to credits/);
+    });
+
+    it('I3: credits billing with no API key waits and says so once, instead of running with no credentials', async () => {
+      await sql.q("update settings set auth_mode = 'credits', auth_retry_at = now() + interval '1 day'");
+      for (let i = 0; i < 2; i++) {
+        await sql.q("update jobs set state = 'running', started_at = now() where id = 1");
+        expect(await runShift(await deps(async function* () { throw new Error('must not run'); }), 1)).toBe('gated');
+      }
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 0 });
+      expect(await notBefore()).toBeGreaterThan(Date.now() + 23 * 3600_000);
+      expect(await sql.q("select 1 from messages where kind = 'alert' and body like '%ANTHROPIC_API_KEY is not set%'")).toHaveLength(1);
+      expect(await sql.q('select 1 from shifts')).toHaveLength(0);
     });
 
     it('turns an overloaded or rate-limited API error into rate_limited and gives the attempt back', async () => {

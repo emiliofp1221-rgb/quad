@@ -145,3 +145,7 @@ create table if not exists daily_summaries (
 -- this file stays safe to re-run (then re-run supabase.sql, as its header says).
 alter table settings add column if not exists shift_util_estimate real not null default 0.05;
 alter table settings add column if not exists util_sample jsonb;
+-- When each periodic chore of the dispatcher last ran, by name (keep-alive, breaker, sweep).
+alter table settings add column if not exists chores jsonb not null default '{}';
+-- Why the company paused itself (the breaker); null when the owner paused it or it runs.
+alter table settings add column if not exists paused_reason text;

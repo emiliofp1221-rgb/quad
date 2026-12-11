@@ -30,6 +30,8 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     revert: async (s) => { calls.push(`revert ${s}`); },
     productionStatus: async () => 'success',
     dispatch: async (w) => { calls.push(`dispatch ${w}`); },
+    enableWorkflow: async (w) => { calls.push(`enable ${w}`); },
+    lastMainCommit: async () => null,
   };
   return Object.assign(base, o, { calls });
 }

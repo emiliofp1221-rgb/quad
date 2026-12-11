@@ -14,7 +14,7 @@ import { dispatch } from './dispatch.js';
 import { runShift } from './shift.js';
 import { makeRelease } from './release.js';
 import { supabaseSandbox } from './sandbox-supabase.js';
-import { compactEvents, exportTables } from './nightly.js';
+import { compactAfterBackup, exportTables } from './nightly.js';
 import { enqueue, PRIORITY } from './jobs.js';
 import { boostCommand } from './boost.js';
 
@@ -107,11 +107,14 @@ try {
     }
     case 'nightly':
       // Export first: the workflow pushes the backup before anything is pruned, so compaction never loses data.
-      console.log(`exported ${(await exportTables(sql, resolve(args[0] ?? 'backup'))).length} tables`);
+      console.log(`exported ${(await exportTables(sql, resolve(args[0] ?? 'backup'))).length} files`);
       break;
-    case 'compact':
-      console.log(`compacted ${await compactEvents(sql, new Date())} events`);
+    case 'compact': {
+      // nightly.yml says whether tonight's backup was pushed. Without one, old events are kept unless the notebook is filling up.
+      const n = await compactAfterBackup(sql, new Date(), env.BACKUP_OK === 'true');
+      console.log(n == null ? 'kept old events: the backup did not go through and the notebook has room' : `compacted ${n} events`);
       break;
+    }
     case 'seed':
       for (const r of roles.values()) for (const id of employeeIds(r))
         await sql.q("insert into employees (id, role) values ($1,$2) on conflict (id) do update set role = excluded.role", [id, r.id]);

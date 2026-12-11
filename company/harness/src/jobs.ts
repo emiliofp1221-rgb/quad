@@ -25,3 +25,11 @@ export async function getJob(sql: Sql, id: number): Promise<Job> {
   if (!j) throw new Error(`job ${id} not found`);
   return j;
 }
+
+/** An engine alert, unless the same text was already posted in the last 7 days: an outage must not post one per job. */
+export async function alertOnce(sql: Sql, body: string, workItem: number | null = null): Promise<boolean> {
+  const seen = await sql.q("select 1 from messages where kind = 'alert' and body = $1 and created_at > now() - interval '7 days' limit 1", [body]);
+  if (seen.length) return false;
+  await sql.q("insert into messages (work_item, author, kind, body) values ($1,'engine','alert',$2)", [workItem, body]);
+  return true;
+}

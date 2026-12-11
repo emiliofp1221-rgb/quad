@@ -4,7 +4,7 @@ import type { GitHubPort } from './github.js';
 import type { ChecksConfig } from './checks.js';
 import { type Role, employeeIds, modelId } from './roles.js';
 import type { Job, WorkItem } from './types.js';
-import { getJob } from './jobs.js';
+import { getJob, alertOnce } from './jobs.js';
 import { readGate, getSettings, recordRateLimit, learnShiftEstimate, totalTokens, weightedTokens, tokensToday, nextUtcMidnight } from './governor.js';
 import { guardHooks } from './guards.js';
 import { EventSink, eventsFrom, describeTarget } from './events.js';
@@ -30,12 +30,19 @@ export interface ShiftDeps {
   now?: () => Date;
 }
 
-export type Outcome = 'done' | 'max_turns' | 'budget' | 'stalled' | 'timeout' | 'error' | 'rate_limited' | 'auth' | 'gated' | 'no_role';
+/** `infra`: the shift could not do its job for reasons outside it (GitHub or the API down, a model not found, setup that
+ *  failed before the first turn). It is retried with backoff and costs the job no attempt; the dispatcher's breaker
+ *  watches for it across jobs. */
+export type Outcome = 'done' | 'max_turns' | 'budget' | 'stalled' | 'timeout' | 'error' | 'rate_limited' | 'auth' | 'gated' | 'no_role' | 'infra';
 export const BOUND_KINDS = ['fix', 'rebuttal', 'look-back'];
 
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'billing_error', 'account_on_hold', 'verification_required', 'cloud_credential_error']);
 const LIMIT_ERRORS = new Set(['rate_limit', 'overloaded']);
+/** API errors that are not the job's fault: the service failing, or the model gone (retired: the engine needs updating). */
+const INFRA_ERRORS = new Set(['server_error', 'model_not_found']);
+/** A job's infra failures in a row before it fails for good; retries wait 10 min, 20, 40… up to 6 hours. */
+export const MAX_INFRA = 6;
 /** The only built-in tools an employee has: the ones the guards check, plus bookkeeping. ToolSearch loads the deferred office tools.
  *  Monitor and Workflow are left out because they run shell commands the Bash guard never sees. */
 const EMPLOYEE_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'ToolSearch', 'TodoWrite', 'TaskStop'];
@@ -93,6 +100,16 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   const settings = await getSettings(d.sql);
   const credits = role.billing === 'credits' || (settings.auth_mode === 'credits' && !!settings.auth_retry_at && settings.auth_retry_at > now());
   const billing = credits ? 'credits' : 'subscription';
+  // Credits with no API key: the CLI would run with no credentials at all. A configuration problem, said once.
+  if (credits && !d.secrets.apiKey && (d.isolateAs || d.secrets.oauthToken)) {
+    await releaseEmployee(d.sql, own, employee);
+    const until = role.billing === 'credits' ? new Date(now().getTime() + 6 * 3600_000) : settings.auth_retry_at!;
+    await alertOnce(d.sql, role.billing === 'credits'
+      ? `${role.id} bills to API credits, but ANTHROPIC_API_KEY is not set, so its jobs wait. Set the secret or change the role's billing.`
+      : 'The subscription token was refused and ANTHROPIC_API_KEY is not set, so the company waits for the token to work again. Renew CLAUDE_CODE_OAUTH_TOKEN or set ANTHROPIC_API_KEY.');
+    await requeue(d.sql, own, job, until, 'Waited: no API key for credits billing.', false);
+    return 'gated';
+  }
   const authEnv: Record<string, string> = {};
   if (credits && d.secrets.apiKey) authEnv.ANTHROPIC_API_KEY = d.secrets.apiKey;
   if (!credits && d.secrets.oauthToken) authEnv.CLAUDE_CODE_OAUTH_TOKEN = d.secrets.oauthToken;
@@ -122,6 +139,8 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   const usageById = new Map<string, number>(); // the last usage seen per assistant message id: one message streams as several blocks
   let anon = 0;
   let lastErr: string | null = null;
+  let errText: string | null = null; // what went wrong, kept in the shift's summary for the breaker and the dashboard
+  let turnsSeen = 0; // assistant messages: before the first, a failure is the setup's or the service's, not the job's
   let modelUsage: Record<string, ModelUsage> = {};
   let resetAt: Date | null = null;
   const abort = new AbortController();
@@ -237,13 +256,15 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
           if (m.type === 'user' && Array.isArray(m.message.content) && m.message.content.some(b => (b as { type?: string }).type === 'tool_result'))
             lastActivity = Date.now(); // a tool call finished: the shift is alive, whatever it was
           if (m.type === 'assistant') {
+            turnsSeen++;
             const u = m.message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number } | undefined;
             const id = (m.message as { id?: string }).id ?? `anon-${anon++}`;
             const n = weightedTokens({ input: u?.input_tokens, output: u?.output_tokens, cacheWrite: u?.cache_creation_input_tokens, cacheRead: u?.cache_read_input_tokens });
             liveTokens += n - (usageById.get(id) ?? 0);
             usageById.set(id, n);
-            if (m.error) lastErr = m.error;
+            if (m.error) { lastErr = m.error; errText = `API error: ${m.error}`; }
             if (m.error && AUTH_ERRORS.has(m.error)) stop('auth');
+            if (m.error && INFRA_ERRORS.has(m.error)) stop('infra');
             for (const b of m.message.content as Array<{ type: string; name?: string; input?: { command?: string } }>)
               if (b.type === 'tool_use' && b.name === 'Bash' && /\bgit\s+commit\b/.test(b.input?.command ?? '')) progressed();
             if (liveTokens > role.shift_token_budget) stop('budget');
@@ -266,7 +287,9 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
               sink.push({ kind: 'deny', tool: p.tool_name.replace(/^mcp__office__/, 'office.'), target: describeTarget(p.tool_input), text: 'Refused by the CLI.' });
             if (!abort.signal.aborted && !st.ended) {
               if (m.subtype === 'error_max_turns') outcome = 'max_turns';
-              else if (m.is_error) outcome = lastErr && LIMIT_ERRORS.has(lastErr) ? 'rate_limited' : 'error';
+              else if (m.is_error && lastErr && LIMIT_ERRORS.has(lastErr)) outcome = 'rate_limited';
+              // An error before any turn: the CLI could not start the work (a refused start, a sandbox that can't run).
+              else if (m.is_error) { outcome = turnsSeen ? 'error' : 'infra'; errText ??= `${m.subtype}: ${resultText}`.slice(0, 300); }
               // A run that finished without end_shift did not do its job (the dry run's refused office calls): retry it once.
               else outcome = 'error';
             }
@@ -275,13 +298,19 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
           if (abort.signal.aborted) break;
         }
       } catch (e) {
-        if (!abort.signal.aborted) sink.push({ kind: 'end', text: `error: ${String(e).slice(0, 200)}` });
+        if (!abort.signal.aborted) {
+          sink.push({ kind: 'end', text: `error: ${String(e).slice(0, 200)}` });
+          errText = `stream error: ${String(e).slice(0, 300)}`;
+          if (!turnsSeen) outcome = 'infra'; // the CLI died before the first turn: not the job's fault
+        }
       }
     };
     await Promise.race([consume(), settled]);
   } catch (e) {
+    // Checkout, the briefing or the GitHub API failed before the employee started: infrastructure, retried with backoff.
     sink.push({ kind: 'end', text: `setup error: ${String(e).slice(0, 200)}` });
-    outcome = 'error';
+    errText = `setup error: ${String(e).slice(0, 300)}`;
+    outcome = 'infra';
   } finally {
     st.finished = true;
     clearInterval(timer);
@@ -292,7 +321,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   // Finalise. A failing sink must not stop the shift, job and employee rows from being written.
   try { await sink.close(); } catch { /* events are best effort */ }
   const ended = st.ended;
-  const summary = ended ? `${ended.summary}\nNext: ${ended.next}` : resultText.slice(0, 1000) || null;
+  const summary = ended ? `${ended.summary}\nNext: ${ended.next}` : [resultText.slice(0, 1000), errText].filter(Boolean).join('\n') || null;
   const total = Object.keys(modelUsage).length ? totalTokens(modelUsage) : liveTokens;
   await d.sql.q(
     `update shifts set ended_at = now(), outcome = $2, turns = $3, tokens = $4::jsonb, total_tokens = $5, cost_usd = $6, summary = $7 where id = $1`,
@@ -311,12 +340,25 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   } else if (outcome === 'gated') {
     const g = gated as { reason: string; until: Date | null } | null; // set by checkGate, which TypeScript can't see
     await requeue(d.sql, own, fresh, g?.until ?? new Date(Date.now() + 30 * 60_000), `Stopped mid-shift: ${g?.reason ?? 'the gate closed'}.`, true);
+  } else if (outcome === 'infra') {
+    const [{ n }] = await d.sql.q<{ n: number }>("select count(*)::int as n from shifts where job = $1 and outcome = 'infra'", [job.id]);
+    if (n >= MAX_INFRA) {
+      const r = await d.sql.q(`update jobs set state = 'failed', note = $3 where ${OWNS} returning id`, [own.id, own.tok, `Failed: ${n} infrastructure failures in a row.`]);
+      if (r.length) await alertOnce(d.sql, `Job #${job.id} (${job.kind} for ${job.role}) failed after ${n} infrastructure failures. Last: ${(errText ?? 'unknown').slice(0, 200)}`, job.work_item);
+    } else {
+      const wait = Math.min(10 * 60_000 * 2 ** (n - 1), 6 * 3600_000);
+      await requeue(d.sql, own, fresh, new Date(Date.now() + wait), `Infrastructure failure, retrying in ${Math.round(wait / 60_000)} min: ${(errText ?? '').slice(0, 200)}`, true);
+    }
   } else if (outcome === 'auth') {
     if (billing === 'subscription') {
       if (await requeue(d.sql, own, fresh, new Date(), 'The subscription token was refused; retrying on API credits.', true))
         await d.sql.q("update settings set auth_mode = 'credits', auth_retry_at = now() + interval '24 hours' where id = 1");
-    } else if (await requeue(d.sql, own, fresh, new Date(Date.now() + 6 * 3600_000), 'Both the subscription and the API credits were refused.', true)) {
-      await d.sql.q("insert into messages (author, kind, body) values ('engine','alert','Both the subscription token and the API credits were refused. The company is waiting.')");
+    } else if (await requeue(d.sql, own, fresh, new Date(Date.now() + 6 * 3600_000),
+      role.billing === 'credits' ? 'The API credits were refused.' : 'Both the subscription and the API credits were refused.', true)) {
+      // One alert a week, not one per job every 6 hours. A credits-billed role's refusal says nothing about the subscription.
+      await alertOnce(d.sql, role.billing === 'credits'
+        ? `The API credits were refused for ${role.id}, which bills to credits. Check ANTHROPIC_API_KEY and the console's balance. Its jobs are waiting.`
+        : 'Both the subscription token and the API credits were refused. The company is waiting. Renew CLAUDE_CODE_OAUTH_TOKEN or the API credits.');
     }
   } else if (st.fableStop) {
     await requeue(d.sql, own, fresh, nextUtcMidnight(now()), "Stopped: the company's daily Fable share ran out.", true);

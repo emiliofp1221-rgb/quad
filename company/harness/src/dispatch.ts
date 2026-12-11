@@ -3,7 +3,7 @@ import type { GitHubPort } from './github.js';
 import { type Role, employeeIds } from './roles.js';
 import type { Job } from './types.js';
 import { readGate, getSettings, readUsage, hasHeadroom, tokensToday } from './governor.js';
-import { enqueue, PRIORITY } from './jobs.js';
+import { enqueue, PRIORITY, alertOnce } from './jobs.js';
 import { BOUND_KINDS } from './shift.js';
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
@@ -28,9 +28,90 @@ export function lastDue(every: string, now: Date): Date {
 
 type Deps = { sql: Sql; gh: GitHubPort; roles: Map<string, Role>; roleErrors?: { file: string; error: string }[]; now?: () => Date };
 
-async function alert(sql: Sql, body: string) {
-  const seen = await sql.q("select 1 from messages where kind = 'alert' and body = $1 and created_at > now() - interval '7 days' limit 1", [body]);
-  if (!seen.length) await sql.q("insert into messages (author, kind, body) values ('engine','alert',$1)", [body]);
+const alert = (sql: Sql, body: string) => alertOnce(sql, body);
+const DAY = 86_400_000;
+/** The workflows GitHub would disable after 60 days without repository activity. */
+export const SCHEDULED = ['dispatch.yml', 'nightly.yml', 'shift.yml'];
+/** Notebook size that raises an alert: the free tier stops writes at 500 MB. */
+export const DB_ALERT_BYTES = 350 * 1024 * 1024;
+/** Breaker: this many ended shifts in a row, over at least BREAKER_JOBS jobs, all failed. */
+export const BREAKER_SHIFTS = 6, BREAKER_JOBS = 3;
+
+/** True, and stamped now, if the chore `name` last ran over `everyMs` ago (or never). One conditional update: two
+ *  dispatchers can't both run it. */
+export async function due(sql: Sql, name: string, everyMs: number, now: Date): Promise<boolean> {
+  const r = await sql.q(
+    `update settings set chores = jsonb_set(chores, array[$1::text], to_jsonb($2::text))
+      where id = 1 and (chores->>$1 is null or (chores->>$1)::timestamptz <= $3) returning id`,
+    [name, now.toISOString(), new Date(now.getTime() - everyMs)]);
+  return r.length > 0;
+}
+
+/** The likely cause of a run of failed shifts, from their outcomes and what they recorded. */
+function likelyCause(rows: { outcome: string; summary: string | null }[]): { text: string; pause: boolean } {
+  const all = rows.map(r => r.summary ?? '').join('\n');
+  if (/model_not_found|not_found_error|model\W.{0,40}(not found|does not exist|retired|deprecated)/i.test(all))
+    return { text: 'update the engine: the model was not found (retired?). Bump the Agent SDK and CLI pin in company/harness', pause: true };
+  if (rows.some(r => r.outcome === 'auth') || /authentication|oauth|unauthori[sz]ed|\b401\b|billing/i.test(all))
+    return { text: 'renew CLAUDE_CODE_OAUTH_TOKEN (or the API credits)', pause: true };
+  if (rows.every(r => r.outcome === 'infra'))
+    return { text: 'GitHub, the Anthropic API or the runner is failing; shifts retry with backoff', pause: false };
+  return { text: 'read the last shifts on the dashboard; the engine may need updating', pause: true };
+}
+
+/**
+ * I3 breaker. When the last BREAKER_SHIFTS ended shifts (limits and the gate aside), over at least BREAKER_JOBS jobs,
+ * all failed, the cause is the company's, not a job's: one alert naming it, and for anything but a passing outage, a
+ * pause the owner lifts (with the reason in settings.paused_reason). Only shifts since the last trip count, so lifting
+ * the pause doesn't trip it again at once.
+ */
+async function breaker(sql: Sql, now: Date) {
+  const [s] = await sql.q<{ at: string | null; paused: boolean }>("select chores->>'breaker' as at, paused from settings where id = 1");
+  const rows = await sql.q<{ job: number; outcome: string; summary: string | null }>(
+    `select job, outcome, summary from shifts where ended_at is not null and outcome not in ('gated','rate_limited','lost')
+       and ($1::timestamptz is null or ended_at > $1) order by ended_at desc, id desc limit ${BREAKER_SHIFTS}`, [s.at]);
+  if (rows.length < BREAKER_SHIFTS || !rows.every(r => ['error', 'auth', 'infra'].includes(r.outcome))) return;
+  if (new Set(rows.map(r => r.job)).size < BREAKER_JOBS) return;
+  const cause = likelyCause(rows);
+  await sql.q("update settings set chores = jsonb_set(chores, '{breaker}', to_jsonb($1::text)) where id = 1", [now.toISOString()]);
+  if (cause.pause && !s.paused) await sql.q('update settings set paused = true, paused_reason = $1 where id = 1', [cause.text]);
+  await alert(sql, cause.pause
+    ? `The company paused itself: the last ${BREAKER_SHIFTS} shifts, over several jobs, all failed. Likely cause: ${cause.text}. Unpause from the dashboard once it is fixed.`
+    : `The last ${BREAKER_SHIFTS} shifts, over several jobs, failed before they could start. Likely cause: ${cause.text}.`);
+}
+
+/** M6: queued jobs that can never run (their role is gone, or the employee they are bound to no longer exists) fail,
+ *  with one alert, instead of filling the queue forever. A role whose file is only broken keeps its jobs. */
+async function failOrphans(d: Deps) {
+  const broken = new Set((d.roleErrors ?? []).map(e => e.file.replace(/\.md$/, '')));
+  const orphans = (await d.sql.q<{ id: number; role: string; employee: string | null }>("select id, role, employee from jobs where state = 'queued'"))
+    .filter(j => {
+      const r = d.roles.get(j.role);
+      if (!r) return !broken.has(j.role);
+      return j.employee != null && !employeeIds(r).includes(j.employee);
+    });
+  const failed: string[] = [];
+  for (const j of orphans) {
+    const r = await d.sql.q("update jobs set state = 'failed', note = $2 where id = $1 and state = 'queued' returning id",
+      [j.id, `No such ${d.roles.has(j.role) ? `employee ${j.employee}` : `role ${j.role}`}.`]);
+    if (r.length) failed.push(`#${j.id} (${j.role}${j.employee ? `/${j.employee}` : ''})`);
+  }
+  if (failed.length) await alert(d.sql, `Failed ${failed.length} queued job(s) whose role or employee no longer exists: ${failed.join(', ').slice(0, 500)}.`);
+}
+
+/** I5 and I6: once a day, re-enable the scheduled workflows (GitHub disables them after 60 days without repository
+ *  activity, and the nightly backup's pushes go to another repo), warn when main has been quiet for 45 days, and warn
+ *  when the notebook nears the free tier's limit. */
+async function daily(d: Deps, now: Date) {
+  if (!(await due(d.sql, 'daily', DAY, now))) return;
+  for (const w of SCHEDULED) await d.gh.enableWorkflow(w).catch(e => console.error(`could not enable ${w}: ${String(e).slice(0, 200)}`));
+  const last = await d.gh.lastMainCommit().catch(() => null);
+  if (last && now.getTime() - last.getTime() > 45 * DAY)
+    await alert(d.sql, `main has had no commit since ${last.toISOString().slice(0, 10)}. GitHub disables scheduled workflows after 60 days `
+      + 'without activity; the engine re-enables them daily, but check the Actions tab if the company has gone quiet.');
+  const [{ bytes }] = await d.sql.q<{ bytes: string | null }>('select db_bytes as bytes from settings where id = 1');
+  if (bytes != null && Number(bytes) > DB_ALERT_BYTES)
+    await alert(d.sql, `The notebook is ${Math.round(Number(bytes) / 1024 / 1024)} MB; the free tier stops writes at 500 MB. Check the nightly backup and compaction.`);
 }
 
 /**
@@ -53,12 +134,16 @@ export async function dispatch(d: Deps) {
 }
 
 // A running job is stale when its current attempt's shifts (started at or after the job) have no recent
-// heartbeat, or, with no such shift, the job itself started long ago.
-const STALE = `coalesce((select max(s.heartbeat_at) from shifts s where s.job = j.id and s.started_at >= j.started_at), j.started_at) < $1`;
+// heartbeat, or, with no such shift, the job itself started long ago. A job with no shift row yet gets 25 more minutes
+// (45 in all): its runner may be queued, or still in setup (npm ci, images for a local database, browser libraries).
+const STALE = `coalesce((select max(s.heartbeat_at) from shifts s where s.job = j.id and s.started_at >= j.started_at), j.started_at + interval '25 minutes') < $1`;
 
 async function run(d: Deps, now: Date) {
   const { sql } = d;
   for (const e of d.roleErrors ?? []) await alert(sql, `Role file ${e.file} is invalid and was skipped: ${e.error}`);
+  await breaker(sql, now);
+  await failOrphans(d);
+  await daily(d, now);
 
   // 1. Reap shifts that stopped reporting.
   const cutoff = new Date(now.getTime() - REAP_MS);

@@ -19,6 +19,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: company/harness/package-lock.json
+      # Before any token exists: npm ci runs install scripts, which must never see the backups token (M11).
+      - name: Install the engine
+        working-directory: company/harness
+        run: npm ci
       - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         id: app
         with:
@@ -31,20 +40,13 @@ jobs:
           repository: emiliofp1221-rgb/quad-company-backups
           token: ${{ steps.app.outputs.token }}
           path: backups
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: company/harness/package-lock.json
-      - name: Install the engine
-        working-directory: company/harness
-        run: npm ci
       - name: Export the notebook
         working-directory: company/harness
         run: npm run company -- nightly "$GITHUB_WORKSPACE/backups/latest"
         env:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
       - name: Push the backup
+        id: push
         working-directory: backups
         run: |
           git config user.name "Quad Company"
@@ -52,8 +54,12 @@ jobs:
           git add -A
           git diff --cached --quiet || git commit -m "Backup $(date -u +%F)"
           git push
+      # Runs even when the export or the push failed (I6): it then keeps old events unless the notebook is filling up,
+      # so a broken backup can never grow the notebook to the free tier's limit and stop the company.
       - name: Prune old events
+        if: always()
         working-directory: company/harness
         run: npm run company -- compact
         env:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          BACKUP_OK: ${{ steps.push.outcome == 'success' }}

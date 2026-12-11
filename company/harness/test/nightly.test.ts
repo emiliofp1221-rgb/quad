@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freshNotebook } from './helpers.js';
-import { compactEvents, exportTables } from '../src/nightly.js';
+import { compactEvents, exportTables, compactAfterBackup, PAGE } from '../src/nightly.js';
 
 describe('nightly', () => {
   it('summarises and deletes old events, keeping recent ones', async () => {
@@ -39,11 +39,49 @@ describe('nightly', () => {
       .toEqual([{ day: '2026-11-01', shifts: 2, tokens: 350 }]);
   });
 
-  it('exports every table as JSON', async () => {
+  it('exports every table as NDJSON: small tables whole, growing ones by month, events by day for the days pruned tonight', async () => {
     const sql = await freshNotebook();
     const dir = await mkdtemp(join(tmpdir(), 'bk-'));
-    const files = await exportTables(sql, dir);
-    expect(files).toContain('settings.json');
-    expect(JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'))[0].usage_cap).toBe(0.5);
+    await writeFile(join(dir, 'messages.json'), '[]'); // the old format goes
+    await sql.q("insert into jobs (role, kind, priority, created_at) values ('hello','x',1,'2026-10-03'),('hello','x',1,'2026-11-20')");
+    await sql.q("insert into shifts (job, employee, model, billing, started_at) values (1,'hello','sonnet','subscription','2026-10-03')");
+    await sql.q("insert into events (shift, employee, kind, at) values (1,'hello','tool','2026-10-03T05:00:00Z'),(1,'hello','say','2026-10-03T06:00:00Z'),(1,'hello','tool','2026-11-29T05:00:00Z')");
+    const now = new Date('2026-12-01T04:17:00Z');
+    const files = await exportTables(sql, dir, now);
+    expect(files).toEqual(expect.arrayContaining(['settings.ndjson', 'usage.ndjson', 'jobs/2026-10.ndjson', 'jobs/2026-11.ndjson',
+      'shifts/2026-10.ndjson', 'events/2026-10-03.ndjson']));
+    expect(files.some(f => f.startsWith('events/2026-11'))).toBe(false); // recent events stay in the notebook, not yet in a backup
+    expect(JSON.parse((await readFile(join(dir, 'settings.ndjson'), 'utf8')).trim()).usage_cap).toBe(0.5);
+    expect((await readFile(join(dir, 'events/2026-10-03.ndjson'), 'utf8')).trim().split('\n')).toHaveLength(2);
+    expect(await readdir(dir)).not.toContain('messages.json');
+    // A second night rewrites the same files with the same bytes, never appending duplicates.
+    const before = await readFile(join(dir, 'jobs/2026-10.ndjson'), 'utf8');
+    await exportTables(sql, dir, now);
+    expect(await readFile(join(dir, 'jobs/2026-10.ndjson'), 'utf8')).toBe(before);
+  });
+
+  it('pages through a large table instead of reading it whole', async () => {
+    const sql = await freshNotebook();
+    const dir = await mkdtemp(join(tmpdir(), 'bk-'));
+    await sql.q(`insert into messages (author, body, created_at) select 'x', 'm' || g, '2026-11-01'::timestamptz + (g || ' minutes')::interval from generate_series(1, ${PAGE * 2 + 5}) g`);
+    const seen: string[] = [];
+    const spy = { ...sql, q: (t: string, p?: unknown[]) => { if (t.includes('from messages')) seen.push(t); return sql.q(t, p); } };
+    await exportTables(spy as typeof sql, dir, new Date('2026-12-01'));
+    expect(seen).toHaveLength(3);
+    expect(seen.every(t => t.includes(`limit ${PAGE}`))).toBe(true);
+    expect((await readFile(join(dir, 'messages/2026-11.ndjson'), 'utf8')).trim().split('\n')).toHaveLength(PAGE * 2 + 5);
+  });
+
+  it('after a failed backup, keeps old events unless the notebook is getting full', async () => {
+    const sql = await freshNotebook();
+    await sql.q("insert into jobs (role, kind, priority) values ('hello','x',1)");
+    await sql.q("insert into shifts (job, employee, model, billing, started_at) values (1,'hello','sonnet','subscription','2026-10-01')");
+    await sql.q("insert into events (shift, employee, kind, at) values (1,'hello','tool','2026-10-01')");
+    const now = new Date('2026-12-01T04:17:00Z');
+    expect(await compactAfterBackup(sql, now, false)).toBeNull();
+    expect(await sql.q('select 1 from events')).toHaveLength(1);
+    expect(await compactAfterBackup(sql, now, false, 1)).toBe(1); // over the size limit: prune anyway
+    await sql.q("insert into events (shift, employee, kind, at) values (1,'hello','tool','2026-10-01')");
+    expect(await compactAfterBackup(sql, now, true)).toBe(1);
   });
 });

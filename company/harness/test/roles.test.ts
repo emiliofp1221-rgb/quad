@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseRole, loadRoles, employeeIds, roleIdOf } from '../src/roles.js';
+import { parseRole, loadRoles, employeeIds, roleIdOf, roleProblems, ENGINE_ROLES } from '../src/roles.js';
+import { readFile } from 'node:fs/promises';
 
 const file = (front: string, body = 'You are a test.') => `---\n${front}\n---\n${body}\n`;
 const base = 'title: Code reviewer\nteam: review-board\nmodel: opus\nmax_turns: 60\nshift_token_budget: 400000';
@@ -47,5 +48,34 @@ describe('roles', () => {
   it('every role file in the repo is valid', async () => {
     const { errors } = await loadRoles(new URL('../../roles/', import.meta.url).pathname);
     expect(errors).toEqual([]);
+  });
+
+  describe('I10: the roster, the engine and checks.json agree', () => {
+    const r = (id: string, checks: string[] = []) => parseRole(`${id}.md`, file(`id: ${id}\n${base}\nowns_checks: [${checks.join(', ')}]`));
+    const full = () => new Map(ENGINE_ROLES.map(id => [id, r(id)]));
+
+    it('says nothing before any engine role is hired', () => {
+      expect(roleProblems(new Map([['hello', r('hello')]]), { tests: { owner: 'qa-tester' } })).toEqual([]);
+    });
+
+    it('names a missing engine role, an unowned check, and a check its owner does not list', () => {
+      const roles = full(); roles.delete('site-watcher');
+      roles.set('code-reviewer', r('code-reviewer', ['code-review', 'tests']));
+      const p = roleProblems(roles, { 'code-review': { owner: 'code-reviewer' }, tests: { owner: 'qa-tester' }, legal: { owner: 'counsel' } });
+      expect(p).toEqual(expect.arrayContaining([
+        'the engine needs a role file for site-watcher',
+        'check tests is owned by qa-tester, which has no role file',
+        'check legal is owned by counsel, whose role file does not list it in owns_checks',
+        'code-reviewer lists tests in owns_checks, but checks.json gives it to qa-tester',
+      ]));
+      expect(p).toHaveLength(4);
+    });
+
+    it("holds for the repository's own roster", async () => {
+      const { roles, errors } = await loadRoles(new URL('../../roles/', import.meta.url).pathname);
+      expect(errors).toEqual([]);
+      const { checks } = JSON.parse(await readFile(new URL('../../checks.json', import.meta.url).pathname, 'utf8'));
+      expect(roleProblems(roles, checks)).toEqual([]);
+    });
   });
 });

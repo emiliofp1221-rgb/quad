@@ -29,6 +29,18 @@ describe('workflows', () => {
     expect(run).toMatch(/sudo chown -R -P -h /);
   });
 
+  it('nightly installs the engine before any token exists, and prunes even after a failed backup', async () => {
+    const steps = (await job('nightly.yml')).steps;
+    const install = steps.findIndex(s => s.name === 'Install the engine');
+    const token = steps.findIndex(s => s.uses?.startsWith('actions/create-github-app-token'));
+    expect(install).toBeGreaterThan(-1);
+    expect(token).toBeGreaterThan(install);
+    const prune = steps.find(s => s.name === 'Prune old events')!;
+    expect(prune.if).toBe('always()');
+    expect(prune.env?.BACKUP_OK).toBe("${{ steps.push.outcome == 'success' }}");
+    expect(steps.find(s => s.name === 'Push the backup')!.id).toBe('push');
+  });
+
   it("CI retries the engine's own tests once", async () => {
     expect((await step('ci.yml', 'Test the company engine')).run).toMatch(/npm test -- --retry=1/);
   });

@@ -119,7 +119,7 @@ describe('dispatch', () => {
     } };
     const r = await dispatch({ sql: racing, gh, roles, now: () => now });
     expect(r.started).toEqual([]);
-    expect(gh.calls).toEqual([]);
+    expect(gh.calls.filter(c => c.startsWith('dispatch'))).toEqual([]);
     expect(await sql.q('select 1 from employees')).toHaveLength(0);
   });
 
@@ -158,6 +158,82 @@ describe('dispatch', () => {
     await sql.q("update jobs set state = 'done'");
     await add('security-reviewer', 'check:security', 20); await add('architect', 'tech-plan', 20);
     expect((await run()).started).toEqual([5]); // the first fable shift's reservation leaves no room for the second
+  });
+
+  it('I3: gives a job with no shift row yet 45 minutes before reaping it (runner queued or still in setup)', async () => {
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('engineer','fix',30,'running','engineer-1', $1)", [new Date('2027-01-06T11:25:00Z')]);
+    expect((await run()).reaped).toEqual([]); // 35 minutes
+    await sql.q("update jobs set started_at = '2027-01-06T11:10:00Z'");
+    expect((await run()).reaped).toEqual([1]); // 50 minutes
+  });
+
+  describe('I3 breaker', () => {
+    const ended = async (job: number, outcome: string, summary = '') => {
+      await sql.q("insert into jobs (id, role, kind, priority, state) values ($1,'engineer','build',50,'done') on conflict (id) do nothing", [job]);
+      await sql.q("insert into shifts (job, employee, model, billing, ended_at, outcome, summary) values ($1,'engineer-1','opus','subscription', now(), $2, $3)", [job, outcome, summary]);
+    };
+    const settings = async () => (await sql.q<{ paused: boolean; paused_reason: string | null }>('select paused, paused_reason from settings'))[0];
+
+    it('pauses the company with one alert when shifts across several jobs keep failing, naming the likely cause', async () => {
+      for (let i = 0; i < 6; i++) await ended(100 + (i % 3), 'infra', 'API error: model_not_found');
+      await run(); await run();
+      expect(await settings()).toEqual({ paused: true, paused_reason: expect.stringMatching(/model was not found/) });
+      const alerts = await sql.q<{ body: string }>("select body from messages where kind = 'alert'");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].body).toMatch(/paused itself.*update the engine/);
+    });
+
+    it('does not trip again on the same shifts once the owner unpauses, nor for one job failing alone', async () => {
+      for (let i = 0; i < 6; i++) await ended(100 + (i % 3), 'error', 'something broke');
+      await run();
+      expect((await settings()).paused).toBe(true);
+      await sql.q('update settings set paused = false, paused_reason = null');
+      await run();
+      expect((await settings()).paused).toBe(false);
+      for (let i = 0; i < 6; i++) await ended(200, 'error');
+      await run();
+      expect((await settings()).paused).toBe(false);
+    });
+
+    it('only alerts, without pausing, for a passing outage (infra failures before the shifts started)', async () => {
+      for (let i = 0; i < 6; i++) await ended(100 + (i % 3), 'infra', 'setup error: GitHub 503');
+      await run();
+      expect((await settings()).paused).toBe(false);
+      expect((await sql.q<{ body: string }>("select body from messages where kind = 'alert'"))[0].body).toMatch(/failed before they could start/);
+    });
+
+    it('is not tripped while a done shift is among the last six', async () => {
+      for (let i = 0; i < 5; i++) await ended(100 + (i % 3), 'auth');
+      await ended(103, 'done');
+      await run();
+      expect((await settings()).paused).toBe(false);
+    });
+  });
+
+  it('M6: fails queued jobs whose role or bound employee is gone, with one alert, and keeps jobs of a broken role file', async () => {
+    await add('ghost', 'build', 50); await add('engineer', 'fix', 30, 'employee=engineer-9'); await add('ceo', 'decide', 40);
+    await add('engineer', 'build', 50);
+    const noCeo = new Map(roles); noCeo.delete('ceo'); // ceo.md is there but invalid this run
+    const r = await dispatch({ sql, gh, roles: noCeo, roleErrors: [{ file: 'ceo.md', error: 'bad' }], now: () => now });
+    const jobs = await sql.q<{ id: number; state: string }>('select id, state from jobs order by id');
+    expect(jobs.slice(0, 3)).toEqual([{ id: 1, state: 'failed' }, { id: 2, state: 'failed' }, { id: 3, state: 'queued' }]);
+    expect(r.started).toContain(4);
+    expect(await sql.q("select 1 from messages where kind = 'alert' and body like 'Failed 2 queued job(s)%'")).toHaveLength(1);
+  });
+
+  it('I5: re-enables the scheduled workflows once a day, and warns when main has been quiet for 45 days', async () => {
+    gh = fakeGitHub({ lastMainCommit: async () => new Date('2026-11-01T00:00:00Z') });
+    await run(); await run();
+    expect(gh.calls.filter(c => c.startsWith('enable '))).toEqual(['enable dispatch.yml', 'enable nightly.yml', 'enable shift.yml']);
+    expect(await sql.q("select 1 from messages where kind = 'alert' and body like 'main has had no commit since 2026-11-01%'")).toHaveLength(1);
+    await dispatch({ sql, gh, roles, now: () => new Date(now.getTime() + 86_400_000 + 1000) });
+    expect(gh.calls.filter(c => c.startsWith('enable '))).toHaveLength(6);
+  });
+
+  it('I6: warns when the notebook nears the free tier limit', async () => {
+    await sql.q('update settings set db_bytes = $1', [400 * 1024 * 1024]);
+    await run();
+    expect(await sql.q("select 1 from messages where kind = 'alert' and body like 'The notebook is 400 MB%'")).toHaveLength(1);
   });
 
   it('fails a job after two lost shifts and alerts once', async () => {

@@ -1,14 +1,27 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, appendFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Sql } from './db.js';
 
 export const TABLES = ['settings', 'employees', 'work_items', 'messages', 'reviews', 'decisions', 'jobs', 'shifts',
   'events', 'usage', 'notebooks', 'roadmap', 'daily_summaries'];
+/** Tables that only grow: exported a page at a time, one NDJSON file per month of this column. */
+const MONTHLY: Record<string, string> = { work_items: 'created_at', messages: 'created_at', reviews: 'created_at',
+  decisions: 'created_at', jobs: 'created_at', shifts: 'started_at' };
+/** Small tables: one NDJSON file each. */
+const WHOLE = ['settings', 'employees', 'usage', 'notebooks', 'roadmap', 'daily_summaries'];
+/** Rows per query: memory stays bounded however large a table grows. */
+export const PAGE = 2000;
+/** With no fresh backup, old events are pruned only past this size: losing old raw events beats the notebook filling up. */
+export const FORCE_COMPACT_BYTES = 300 * 1024 * 1024;
+
+/** Whole UTC days only: a day is summarised and pruned once, after all of it is older than 30 days. */
+export function compactCutoff(now: Date): Date {
+  const back = new Date(now.getTime() - 30 * 86_400_000);
+  return new Date(Date.UTC(back.getUTCFullYear(), back.getUTCMonth(), back.getUTCDate()));
+}
 
 export async function compactEvents(sql: Sql, now: Date): Promise<number> {
-  // Whole UTC days only: a day is summarised and pruned once, after all of it is older than 30 days.
-  const back = new Date(now.getTime() - 30 * 86_400_000);
-  const cutoff = new Date(Date.UTC(back.getUTCFullYear(), back.getUTCMonth(), back.getUTCDate()));
+  const cutoff = compactCutoff(now);
   await sql.q(
     `insert into daily_summaries (day, employee, shifts, tokens, tools)
      select (s.started_at at time zone 'UTC')::date, s.employee, count(*)::int, coalesce(sum(s.total_tokens),0), coalesce(sum(e.tools),0)::int
@@ -24,13 +37,65 @@ export async function compactEvents(sql: Sql, now: Date): Promise<number> {
   return gone.length;
 }
 
-export async function exportTables(sql: Sql, dir: string): Promise<string[]> {
-  await mkdir(dir, { recursive: true });
-  const files: string[] = [];
-  for (const t of TABLES) {
-    const rows = await sql.q(`select * from ${t} order by 1`);
-    await writeFile(join(dir, `${t}.json`), JSON.stringify(rows, null, 1));
-    files.push(`${t}.json`);
+/** The notebook's size in bytes, or null where the database can't say. */
+async function dbBytes(sql: Sql): Promise<number | null> {
+  try { return Number((await sql.q<{ b: string }>('select pg_database_size(current_database())::text as b'))[0].b); } catch { return null; }
+}
+
+/**
+ * Compaction after the nightly backup. When the backup was pushed, old events are summarised and pruned as always.
+ * When it failed, they are kept (they are in no backup yet) unless the notebook has grown past `forceBytes`: then the
+ * company keeps running at the cost of raw events over 30 days old. Returns the events pruned, or null if none were.
+ */
+export async function compactAfterBackup(sql: Sql, now: Date, backupOk: boolean, forceBytes = FORCE_COMPACT_BYTES): Promise<number | null> {
+  if (!backupOk) {
+    const size = await dbBytes(sql);
+    if (size == null || size < forceBytes) return null;
   }
-  return files;
+  return compactEvents(sql, now);
+}
+
+const day = (d: Date) => d.toISOString().slice(0, 10);
+const month = (d: Date) => d.toISOString().slice(0, 7);
+
+/**
+ * The nightly backup, as NDJSON a page at a time (no file or query grows with the whole table):
+ * - events/YYYY-MM-DD.ndjson for each day compaction will prune tonight (older days were backed up before they went);
+ * - work_items, messages, reviews, decisions, jobs and shifts as <table>/YYYY-MM.ndjson (unchanged months rewrite the
+ *   same bytes, so git stores nothing new for them);
+ * - the small tables as <table>.ndjson.
+ * GitHub refuses files over 100 MB; a month of one table stays far below that.
+ */
+export async function exportTables(sql: Sql, dir: string, now: Date = new Date()): Promise<string[]> {
+  await mkdir(dir, { recursive: true });
+  // The old one-file-per-table format: whole tables in memory, and a push GitHub refuses once a file passes 100 MB.
+  for (const f of await readdir(dir)) if (/^[a-z_]+\.json$/.test(f)) await rm(join(dir, f), { force: true });
+  const written = new Set<string>();
+  const put = async (rel: string, lines: string[]) => {
+    await mkdir(join(dir, rel, '..'), { recursive: true });
+    const text = lines.map(l => l + '\n').join('');
+    if (written.has(rel)) await appendFile(join(dir, rel), text);
+    else { written.add(rel); await writeFile(join(dir, rel), text); }
+  };
+  const paged = async (table: string, where: string, params: unknown[], file: (row: Record<string, unknown>) => string) => {
+    for (let last = 0; ;) {
+      const rows = await sql.q<Record<string, unknown> & { id: number }>(
+        `select * from ${table} where id > $1${where ? ` and ${where}` : ''} order by id limit ${PAGE}`, [last, ...params]);
+      const byFile = new Map<string, string[]>();
+      for (const r of rows) {
+        const f = file(r);
+        byFile.set(f, [...(byFile.get(f) ?? []), JSON.stringify(r)]);
+      }
+      for (const [f, lines] of byFile) await put(f, lines);
+      if (rows.length < PAGE) break;
+      last = Number(rows[rows.length - 1].id);
+    }
+  };
+  for (const t of WHOLE) {
+    const rows = await sql.q(`select * from ${t} order by 1`);
+    await put(`${t}.ndjson`, rows.map(r => JSON.stringify(r)));
+  }
+  for (const [t, col] of Object.entries(MONTHLY)) await paged(t, '', [], r => `${t}/${month(new Date(r[col] as Date))}.ndjson`);
+  await paged('events', 'at < $2', [compactCutoff(now)], r => `events/${day(new Date(r.at as Date))}.ndjson`);
+  return [...written].sort();
 }

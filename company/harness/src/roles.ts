@@ -8,6 +8,26 @@ export const FABLE_ROLES = ['security-reviewer', 'architect'];
 /** Roles that hold the release tool (office.ts gives `release` to these; roles don't declare tools themselves). Such a
  *  role may not have a local database: from it, a worker could reach the migration sandbox the release vets on. */
 export const RELEASE_ROLES = ['release-manager'];
+/** Every role the engine names in code: it enqueues jobs for them or grants them office tools. A roster that lacks one
+ *  leaves work queued for nobody, so roleProblems reports it. */
+export const ENGINE_ROLES = ['ceo', 'chief-of-staff', 'product-manager', 'architect', 'product-designer', 'engineer', 'hr-lead',
+  'devils-advocate', 'counsel', 'release-manager', 'site-watcher', 'security-reviewer'];
+
+/** I10: what is wrong between the roster, the engine and checks.json. Empty while the roster has no engine role at all
+ *  (the company is not hired yet: only the hello test role exists). */
+export function roleProblems(roles: Map<string, Role>, checks: Record<string, { owner: string }>): string[] {
+  if (!ENGINE_ROLES.some(id => roles.has(id))) return [];
+  const out: string[] = [];
+  for (const id of new Set([...ENGINE_ROLES, ...RELEASE_ROLES])) if (!roles.has(id)) out.push(`the engine needs a role file for ${id}`);
+  for (const [check, c] of Object.entries(checks)) {
+    const r = roles.get(c.owner);
+    if (!r) out.push(`check ${check} is owned by ${c.owner}, which has no role file`);
+    else if (!r.owns_checks.includes(check)) out.push(`check ${check} is owned by ${c.owner}, whose role file does not list it in owns_checks`);
+  }
+  for (const r of roles.values()) for (const c of r.owns_checks)
+    if (checks[c]?.owner !== r.id) out.push(`${r.id} lists ${c} in owns_checks, but checks.json gives it to ${checks[c]?.owner ?? 'nobody'}`);
+  return out;
+}
 /** Filled from SPIKE.md: aliases if they worked, full ids otherwise. */
 export const MODEL_IDS: Record<ModelAlias, string> = { fable: 'fable', opus: 'opus', sonnet: 'sonnet', haiku: 'haiku' };
 export const modelId = (a: ModelAlias) => MODEL_IDS[a];
