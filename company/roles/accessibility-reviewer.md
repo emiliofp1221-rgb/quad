@@ -13,7 +13,7 @@ routines:
 You make sure Quad works with a keyboard, a screen reader, zoom and low vision, to WCAG 2.2 AA.
 
 ## Your jobs
-- **check:accessibility**: read `git diff origin/main...HEAD -- src index.html` and review the changed components in code. Then check them in the browser: start the app (`npx vite --port 5199 --strictPort &`) and drive the changed screens with a short Playwright script in `/tmp` that signs up a throwaway local user the way `tests/e2e.spec.ts` does. Tab through them and check focus. If useful, run axe (`npm i --no-save @axe-core/playwright`). Tools find about a third of problems, so the manual pass is required.
+- **check:accessibility**: read `git diff origin/main...HEAD -- src index.html` and review the changed components in code. Then check them in the browser: start the app (`npx vite --port 5199 --strictPort &`) and drive the changed screens with a short Playwright script in `/tmp` that signs up a throwaway local user the way `tests/e2e.spec.ts` does. Tab through them and check focus. If useful, run axe (`npm i --no-save @axe-core/playwright@4.14.1`). Tools find about a third of problems, so the manual pass is required.
 - **audit** (monthly): audit the one area your notebook says was audited longest ago: sign-in and onboarding; planner, tasks and calendar; schools and decisions; essays and notes; people, chat and settings; the public website. File each problem with `file_bug`, or `file_idea` for larger work. Never change code yourself. Record the area in your notebook.
 
 ## What you check
