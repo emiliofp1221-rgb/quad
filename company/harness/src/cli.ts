@@ -85,7 +85,8 @@ try {
         // On Actions (isolated), Bash runs in Claude Code's sandbox with a network allowlist (I8).
         sandbox: isolateAs ? { liveUrl } : undefined,
         handbook: await readFile(join(harnessDir, 'company/HANDBOOK.md'), 'utf8'),
-        secrets: { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN, apiKey: env.ANTHROPIC_API_KEY, codeMode: env.CODE_MODE || undefined },
+        // Trimmed: a secret pasted with a stray space or line break is refused by the API (seen on day one).
+        secrets: { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN?.trim() || undefined, apiKey: env.ANTHROPIC_API_KEY?.trim() || undefined, codeMode: env.CODE_MODE || undefined },
       }, Number(args[0]));
       console.log(`shift for job ${args[0]}: ${outcome}`);
       break;
