@@ -173,7 +173,12 @@ jobs:
           if [ -f "$WORK_DIR/supabase/seed.sql" ] && [ ! -L "$WORK_DIR/supabase/seed.sql" ]; then cp "$WORK_DIR/supabase/seed.sql" "$DB/supabase/seed.sql"; fi
           cd "$GITHUB_WORKSPACE/company/harness"
           "$SUPABASE" start --workdir "$DB" -x studio,imgproxy,edge-runtime,logflare,vector,supavisor
-          "$SUPABASE" status --workdir "$DB" -o env --override-name api.url=VITE_SUPABASE_URL --override-name auth.anon_key=VITE_SUPABASE_ANON_KEY | grep '^VITE_' > "$RUNNER_TEMP/env.local"
+          # Quad's backend specs (e2e, notes, essay-share, essay-collab) also need the service role key, to create and
+          # remove test users. It is this throwaway local database's own key, never production's.
+          "$SUPABASE" status --workdir "$DB" -o env --override-name api.url=VITE_SUPABASE_URL --override-name auth.anon_key=VITE_SUPABASE_ANON_KEY \
+            --override-name auth.service_role_key=SUPABASE_SERVICE_ROLE_KEY \
+            | grep -E '^(VITE_SUPABASE_URL|VITE_SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY)=' > "$RUNNER_TEMP/env.local"
+          grep -q '^SUPABASE_SERVICE_ROLE_KEY=' "$RUNNER_TEMP/env.local" || echo "::warning::the local database's service role key is missing from .env.local"
       - name: Hand the work clone to the worker
         run: |
           set -euo pipefail
