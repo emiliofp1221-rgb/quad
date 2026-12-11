@@ -41,6 +41,17 @@ describe('workflows', () => {
     expect(steps.find(s => s.name === 'Push the backup')!.id).toBe('push');
   });
 
+  it('I8: shift.yml installs bubblewrap and refuses to start unless the worker can sandbox a command', async () => {
+    const steps = (await job('shift.yml')).steps;
+    const i = steps.findIndex(s => s.name === 'Command sandbox for the worker');
+    const run = steps[i].run!;
+    expect(run).toMatch(/apt-get install -y -qq bubblewrap socat/);
+    expect(run).toMatch(/apparmor_parser -r \/etc\/apparmor\.d\/bwrap/);
+    expect(run).toMatch(/if ! as_worker bwrap .*--unshare-pid .* true; then[\s\S]*exit 1/);
+    // Before anything runs as the worker in the shift.
+    expect(i).toBeLessThan(steps.findIndex(s => s.name === 'Run the shift'));
+  });
+
   it("CI retries the engine's own tests once", async () => {
     expect((await step('ci.yml', 'Test the company engine')).run).toMatch(/npm test -- --retry=1/);
   });

@@ -106,6 +106,25 @@ jobs:
             echo "worker can reach the sandbox port range; refusing to start" >&2
             exit 1
           fi
+      # I8: every Bash command the employee runs goes through Claude Code's sandbox (bubblewrap, with socat for its
+      # network proxy). Ubuntu 24.04 confines unprivileged user namespaces with AppArmor, so bwrap gets the profile
+      # Ubuntu documents for it. Idempotent. The shift refuses to start unless the worker can sandbox a command, and the
+      # CLI is told to fail rather than run a command unsandboxed.
+      - name: Command sandbox for the worker
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq bubblewrap socat
+          if [ -d /etc/apparmor.d ] && [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' \
+              '  include if exists <local/bwrap>' '}' | sudo tee /etc/apparmor.d/bwrap >/dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
+          if ! as_worker bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net --die-with-parent true; then
+            echo "the worker cannot run bubblewrap, so commands can't be sandboxed; refusing to start" >&2
+            exit 1
+          fi
       - name: Browser system libraries
         if: contains(inputs.needs, 'browser')
         run: |

@@ -1,4 +1,4 @@
-import { query, createSdkMcpServer, type Options, type SDKMessage, type ModelUsage } from '@anthropic-ai/claude-agent-sdk';
+import { query, createSdkMcpServer, type Options, type SDKMessage, type ModelUsage, type SandboxSettings } from '@anthropic-ai/claude-agent-sdk';
 import type { Sql } from './db.js';
 import type { GitHubPort } from './github.js';
 import type { ChecksConfig } from './checks.js';
@@ -25,6 +25,9 @@ export interface ShiftDeps {
   claudeBin?: string;
   /** Test seam for the isolated spawn. */
   spawnFn?: SpawnFn;
+  /** I8: run every Bash command in Claude Code's sandbox (bubblewrap on Linux), with network only to these hosts.
+   *  On Actions. Unset (the Mac, tests): no sandbox. */
+  sandbox?: { liveUrl?: string };
   run?: (prompt: string, options: Options, tools: OfficeTool[]) => AsyncIterable<SDKMessage>;
   limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number; beatMs?: number; gateMs?: number; endGraceMs?: number; abortWaitMs?: number };
   now?: () => Date;
@@ -35,6 +38,24 @@ export interface ShiftDeps {
  *  watches for it across jobs. */
 export type Outcome = 'done' | 'max_turns' | 'budget' | 'stalled' | 'timeout' | 'error' | 'rate_limited' | 'auth' | 'gated' | 'no_role' | 'infra';
 export const BOUND_KINDS = ['fix', 'rebuttal', 'look-back'];
+
+/**
+ * I8: Claude Code's own Bash sandbox. Commands the employee runs (and any dependency's install script) get their own
+ * PID namespace, so /proc/<claude>/environ and the token in it are out of reach. The auth variables are denied to them
+ * outright. Network is only the npm registry, the live site and this machine. No command may ask to run outside it, and
+ * a runner that can't sandbox stops the shift instead of running unsandboxed.
+ */
+export function sandboxSettings(liveUrl?: string): SandboxSettings {
+  let live: string[] = [];
+  try { if (liveUrl) live = [new URL(liveUrl).hostname]; } catch { /* no live site to allow */ }
+  return {
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    network: { allowedDomains: ['registry.npmjs.org', ...live, 'localhost', '127.0.0.1'], strictAllowlist: true, allowLocalBinding: true },
+    credentials: { envVars: [{ name: 'CLAUDE_CODE_OAUTH_TOKEN', mode: 'deny' }, { name: 'ANTHROPIC_API_KEY', mode: 'deny' }] },
+  };
+}
 
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'billing_error', 'account_on_hold', 'verification_required', 'cloud_credential_error']);
@@ -246,6 +267,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       ...(d.claudeBin ? { pathToClaudeCodeExecutable: d.claudeBin } : {}),
       // Isolated: the claude process runs as another Unix user, so it can't read the harness's /proc/<pid>/environ.
       ...(d.isolateAs ? { spawnClaudeCodeProcess: claudeSpawn(d.isolateAs, d.spawnFn) } : {}),
+      ...(d.sandbox ? { sandbox: sandboxSettings(d.sandbox.liveUrl) } : {}),
     };
     const run = d.run ?? ((prompt: string, o: Options) => query({ prompt, options: o }));
     const consume = async () => {

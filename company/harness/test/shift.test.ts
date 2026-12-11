@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES, msg, callTool } from './helpers.js';
-import { runShift, MAX_INFRA, type ShiftDeps } from '../src/shift.js';
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { runShift, MAX_INFRA, sandboxSettings, type ShiftDeps } from '../src/shift.js';
+import type { SDKMessage, Options } from '@anthropic-ai/claude-agent-sdk';
 import { loadChecks } from '../src/checks.js';
 import type { SpawnFn } from '../src/isolate.js';
 import type { Sql } from '../src/db.js';
@@ -466,6 +466,21 @@ describe('runShift', () => {
         yield msg.result();
       })), sql: counting }, 1);
       expect(n).toBe(0); // nothing in 300 ms at a 15-second beat
+    });
+
+    it('I8: on Actions, Bash runs in the sandbox: network allowlist, no escape, auth variables denied; none locally', async () => {
+      const seen: Options[] = [];
+      const capture = (async function* (_p: string, o: Options) { seen.push(o); yield msg.result(); }) as ShiftDeps['run'];
+      await runShift(await deps(capture, { sandbox: { liveUrl: 'https://quad.example/app' } }), 1);
+      expect(seen[0].sandbox).toEqual({
+        enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
+        network: { allowedDomains: ['registry.npmjs.org', 'quad.example', 'localhost', '127.0.0.1'], strictAllowlist: true, allowLocalBinding: true },
+        credentials: { envVars: [{ name: 'CLAUDE_CODE_OAUTH_TOKEN', mode: 'deny' }, { name: 'ANTHROPIC_API_KEY', mode: 'deny' }] },
+      });
+      await sql.q("update jobs set state = 'running', started_at = now() where id = 1");
+      await runShift(await deps(capture), 1);
+      expect(seen[1].sandbox).toBeUndefined();
+      expect(sandboxSettings('not a url').network?.allowedDomains).toEqual(['registry.npmjs.org', 'localhost', '127.0.0.1']);
     });
 
     it('blocks the tool call when a guard hook fails', async () => {
