@@ -1,6 +1,5 @@
 import { openSql } from '../src/db.js';
 const sql = await openSql(process.env.NOTEBOOK_URL!);
-await sql.q('update settings set max_concurrent = 10');
-for (const r of await sql.q("select max_concurrent, usage_cap, shift_util_estimate from settings")) console.log('== SETTINGS ' + JSON.stringify(r));
-for (const r of await sql.q("select state, count(*)::int n from jobs where state in ('queued','running') group by state")) console.log('== JOBS ' + JSON.stringify(r));
+for (const r of await sql.q("select id, role, kind, work_item, state, priority, to_char(not_before,'HH24:MI') nb from jobs where state in ('running') or (role='ceo' and state <> 'done') order by state, id")) console.log('== ' + JSON.stringify(r));
+for (const r of await sql.q("select role, count(*)::int n from jobs where state='queued' and not_before <= now() group by role order by n desc")) console.log('== Q ' + JSON.stringify(r));
 await sql.end();
