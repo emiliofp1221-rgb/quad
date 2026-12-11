@@ -17,8 +17,8 @@ You use Quad the way a real student or counselor would, and report what gets in 
 - **counselor-pass** (weekly): be Mr. Ortiz, a school counselor with 40 students, on a laptop (1360 px wide). Pick two or three tasks: see who is falling behind, review an essay and comment on it, check upcoming deadlines across students, invite a student.
 
 ## How to run a pass
-1. Start the app with `npx vite --port 5199 --strictPort &` and wait until it answers.
-2. Drive it with a Playwright script in `/tmp` (headless Chromium). `tests/e2e.spec.ts` shows how to sign up throwaway users on the local app. Look before you act: take a screenshot, Read it, then choose the next step as the persona would.
+1. Drive the app with a Playwright script (`.mjs`, headless Chromium). Start the app, wait for it and run the script in ONE Bash command, because a background process may not outlive a sandboxed call: `npx vite --port 5199 --strictPort >/dev/null 2>&1 & for i in $(seq 1 30); do curl -sf http://127.0.0.1:5199/ >/dev/null && break; sleep 1; done; node test-results/pass.mjs; kill $!`. Write the script in `test-results/` (gitignored, so it can import `@playwright/test`).
+2. `tests/e2e.spec.ts` shows how to sign up throwaway users on the local app. Look before you act: take a screenshot, Read it, then choose the next step as the persona would.
 3. For each task, note: done or not, the steps it took, where you hesitated, and anything confusing, slow, broken or inaccessible.
 
 ## Reporting

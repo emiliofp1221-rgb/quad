@@ -187,6 +187,20 @@ describe('release safety', () => {
     expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']);
   });
 
+  it('caps CI-failure rounds at three: the third parks the item and alerts, with no fix job', async () => {
+    await passAll();
+    const gh = fakeGitHub({ ciState: async () => 'failure', rerunFailedCi: async () => false });
+    for (let n = 1; n <= 2; n++) {
+      expect(await rel(gh)).toMatch(/builder has a fix job/);
+      await sql.q("update jobs set state = 'done'");
+    }
+    expect(await rel(gh)).toMatch(/parked/);
+    expect(await jobs()).toEqual([]);
+    const [w] = await sql.q<{ stage: string }>('select stage from work_items where id = 1');
+    expect(w.stage).toBe('parked');
+    expect(await sql.q("select 1 from messages where author = 'engine' and kind = 'alert' and body like '%is parked: CI failed%'")).toHaveLength(1);
+  });
+
   it('I12: with no failed run to re-run, CI failure goes straight to the builder', async () => {
     await passAll();
     const gh = fakeGitHub({ ciState: async () => 'failure', rerunFailedCi: async () => false });

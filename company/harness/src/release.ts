@@ -29,6 +29,8 @@ export interface ReleaseDeps {
 
 /** Times CI may still be running before the release stops retrying and raises an alert. */
 export const CI_RETRIES = 6;
+/** Rounds of CI failure a builder gets, as many as a check's blocks. */
+const CI_FIX_ROUNDS = 3;
 const CI_RETRY_MS = 10 * 60_000;
 const DEPLOY_SLICE_MS = 60_000;
 /** How long a release waits before checking an unobservable deploy again. */
@@ -238,9 +240,18 @@ export function makeRelease(d: ReleaseDeps) {
           not_before: new Date(Date.now() + CI_RETRY_MS), note: `${tag}: it failed once, so its failed jobs run again.` });
         return 'CI failed. Its failed jobs are running again, and a release retry is queued for 10 minutes from now. End your shift.';
       }
+      // Rounds are capped like blocks are (three): the third CI failure parks the item instead of sending it back again.
+      const [{ rounds }] = await d.sql.q<{ rounds: number }>(
+        "select count(*)::int as rounds from jobs where work_item = $1 and kind = 'fix' and starts_with(note, 'CI failed on')", [w.id]);
+      if (rounds >= CI_FIX_ROUNDS - 1) {
+        await d.sql.q("update work_items set stage = 'parked', updated_at = now() where id = $1", [w.id]);
+        await say(w, by, 'alert', `CI failed on PR #${w.pr} for the ${CI_FIX_ROUNDS}rd time. Parked: it needs the chief of staff or the CEO to decide.`);
+        await engineAlert(d.sql, `#${w.id} is parked: CI failed on PR #${w.pr} ${CI_FIX_ROUNDS} times. The chief of staff or the CEO decides what happens next.`, w.id);
+        return `CI failed ${CI_FIX_ROUNDS} times. The item is parked, nothing was released, and no fix job was queued. End your shift.`;
+      }
       await say(w, by, 'alert', `CI failed on PR #${w.pr} (${info.headSha.slice(0, 7)}). Not released; sent back to ${w.owner ?? 'nobody: the item has no builder'}.`);
       if (w.owner) await enqueue(d.sql, { role: roleIdOf(w.owner), employee: w.owner, kind: 'fix', priority: PRIORITY.fix, work_item: w.id,
-        note: `CI failed on ${info.headSha.slice(0, 7)}. Read the CI log, fix it, and open the change again.` });
+        note: `CI failed on ${info.headSha.slice(0, 7)}. You can't read the CI log. Run the tests and the type check locally, fix what fails, and open the change again.` });
       return 'CI failed. Nothing was released, and the builder has a fix job. End your shift.';
     }
 

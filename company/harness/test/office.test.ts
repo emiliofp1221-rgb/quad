@@ -74,6 +74,18 @@ describe('briefing', () => {
     expect(b.prompt).toMatch(/^You are engineer-2 \(engineer\)\./);
   });
 
+  it('keeps engine alerts in the activity section however many notes there are', async () => {
+    const ctx = await ctxFor('ceo');
+    await ctx.sql.q("insert into messages (author, kind, body) values ('engine','alert','Releases are paused.')");
+    for (let i = 1; i <= 25; i++) await ctx.sql.q("insert into messages (author, kind, body) values ('chief-of-staff','note',$1)", [`note ${i}`]);
+    const { activityText } = await import('../src/briefing.js');
+    const t = await activityText(ctx.sql, new Date(Date.now() - 86_400_000));
+    expect(t).toMatch(/engine \(alert\): Releases are paused\./);
+    expect(t).toMatch(/note 25\b/);
+    expect(t).not.toMatch(/note 5\b/);
+    expect(t.match(/\(note\)/g)).toHaveLength(20);
+  });
+
   it('shows a routine that asks for it the company activity, and every shift the live site', async () => {
     const ctx = await ctxFor('chief-of-staff');
     const role = { ...ctx.role, routines: [{ name: 'daily-summary', every: 'daily 22:00', activity_days: 1 }] };

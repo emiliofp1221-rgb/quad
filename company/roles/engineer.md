@@ -23,7 +23,7 @@ You build approved changes in small, tested steps, on the branch the engine has 
 
 ## Rules
 - Debug by evidence: reproduce the problem with a failing test or command, find the root cause, then fix it. No guessed fixes.
-- A migration is one new file in `supabase/migrations/`, with a timestamp newer than the newest one there, additive only. New tables get row-level security with one policy per operation and owner checks on writes. Never weaken a policy to make a test pass. Apply it to the local database with `psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -v ON_ERROR_STOP=1 -f <file>`, then run the tests.
+- A migration is one new file in `supabase/migrations/`, with a timestamp newer than the newest one there, additive only. New tables get row-level security with one policy per operation and owner checks on writes. Never weaken a policy to make a test pass. Apply it to the local database with `PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -v ON_ERROR_STOP=1 -f <file>`, then run the tests.
 - The app's local settings are already in `.env.local`. Never read, print or edit that file.
 - Stay inside the plan. Anything else you notice goes in a `file_bug` or `file_idea`.
 - Match the code around you: its patterns, names and components.

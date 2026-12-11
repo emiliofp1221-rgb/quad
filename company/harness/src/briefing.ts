@@ -25,7 +25,7 @@ export function systemText(role: Role, handbook: string): string {
 const HINTS: [RegExp, (j: Job) => string][] = [
   [/^debate$/, () => 'Read the pitch and the thread, then call argue once with your view from your role.'],
   [/^rebuttal$/, () => "Answer the devil's advocate with argue, once."],
-  [/^triage$/, () => 'Decide this bug with decide (approve, reject or park) and a reason. If you approve it, write its plan in the same shift.'],
+  [/^triage$/, () => 'Decide this bug with decide (approve, reject or park) and a reason. If you approve it, end the shift: the plan job writes the plan. File another bug only if you reproduced it; keep possible bugs in your notebook.'],
   [/^plan$/, () => 'Write the product plan with write_plan (part "product"): what done means as checkable statements, what is out of scope, who it affects, the size, and whether it needs design.'],
   [/^tech-plan$/, () => 'Write the technical plan with write_plan (part "technical"): how to build it, database changes, risks, and how to split it into small changes.'],
   [/^(re)?design$/, () => 'Write or revise the design with write_design. Follow the existing look of Quad.'],
@@ -43,16 +43,21 @@ const HINTS: [RegExp, (j: Job) => string][] = [
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '\n…(trimmed)' : s);
 const DAY = 86_400_000;
 
-/** What happened in the company since `since`: shifts per employee, and the newest 20 company-wide messages (engine
- *  alerts, summaries, the user tester's reports). Shown to routines whose role file asks for it with activity_days. */
+/** What happened in the company since `since`: shifts per employee, and the newest 20 company-wide messages and, apart,
+ *  the newest 10 alerts (so a chatty day can't push the engine's alerts out). Shown to routines whose role file asks for it with activity_days. */
 export async function activityText(sql: Sql, since: Date): Promise<string> {
   const shifts = await sql.q<{ employee: string; n: number; done: number; tokens: number }>(
     `select employee, count(*)::int as n, (count(*) filter (where outcome = 'done'))::int as done,
             coalesce(sum(total_tokens), 0)::float8 as tokens
        from shifts where started_at >= $1 group by employee order by employee`, [since]);
   const msgs = await sql.q<{ author: string; kind: string; body: string; created_at: Date }>(
-    `select author, kind, body, created_at from messages
-      where work_item is null and created_at >= $1 order by id desc limit 20`, [since]);
+    `select author, kind, body, created_at from (
+       (select id, author, kind, body, created_at from messages
+         where work_item is null and kind <> 'alert' and created_at >= $1 order by id desc limit 20)
+       union all
+       (select id, author, kind, body, created_at from messages
+         where work_item is null and kind = 'alert' and created_at >= $1 order by id desc limit 10)
+     ) m order by id desc`, [since]);
   const s = shifts.map(r => `- ${r.employee}: ${r.n} shifts, ${r.done} done, ${Math.round(Number(r.tokens))} tokens`).join('\n') || 'No shifts.';
   // Message bodies are other people's text: flatten each to one line and quote every line with "> ", so no body can
   // start a line of its own, close the quote or pass for a heading.
