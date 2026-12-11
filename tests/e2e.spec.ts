@@ -16,7 +16,16 @@ const parentEmail = `e2e-parent-${stamp}@quadtest.dev`
 const skipperEmail = `e2e-skipper-${stamp}@quadtest.dev`
 const PASSWORD = 'quadtest123'
 
+// The sign-up tests create real accounts in the local test database, and
+// cleanup needs the service-role admin client. Without the key they skip with
+// a clear reason rather than fail or leave accounts behind. The marketing test
+// needs no backend and always runs.
+const hasServiceRoleKey = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY)
+const MISSING_KEY =
+  'Skipped: SUPABASE_SERVICE_ROLE_KEY is not set (needs the local test database)'
+
 test.afterAll(async () => {
+  if (!hasServiceRoleKey) return
   const admin = createClient(
     process.env.VITE_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -59,6 +68,7 @@ test('marketing page renders the quad tour', async ({ page }) => {
    "skip for now" returned them to the identical screen with no way forward.
    Assert the resting step, and that it still leads back to the paste form. */
 test('parent skipping onboarding rests instead of looping', async ({ page }) => {
+  test.skip(!hasServiceRoleKey, MISSING_KEY)
   await page.goto('/signup')
   await signup(page, 'Robin Skipper', skipperEmail)
   await expect(page.locator('.role-grid')).toBeVisible({ timeout: 20_000 })
@@ -81,6 +91,7 @@ test('parent skipping onboarding rests instead of looping', async ({ page }) => 
 })
 
 test('student journey: signup → onboarding → school → essay', async ({ page }) => {
+  test.skip(!hasServiceRoleKey, MISSING_KEY)
   await page.goto('/signup')
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
   await signup(page, 'Etta E2E', studentEmail)
@@ -143,6 +154,7 @@ test('student journey: signup → onboarding → school → essay', async ({ pag
 })
 
 test('collaboration: invite parent, suggest school, live comment', async ({ page, browser }) => {
+  test.skip(!hasServiceRoleKey, MISSING_KEY)
   // Student signs back in
   await page.goto('/login')
   await page.getByPlaceholder('you@example.com').fill(studentEmail)
