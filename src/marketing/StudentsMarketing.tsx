@@ -862,9 +862,10 @@ export default function StudentsMarketing() {
             <div className="ed-faq-item">
               <h3>What if my counselor leaves?</h3>
               <p>
-                Everything stays. The workspace is yours — every version, comment and plan —
-                no matter who comes or goes, including if you delete your own account and
-                take it with you.
+                If your counselor leaves, everything stays. The workspace is yours, with every
+                version, comment and plan, whoever comes or goes. If you delete your own account,
+                your workspace and everything in it are deleted too. Download a copy of your data
+                from Settings first if you want one.
               </p>
             </div>
             <div className="ed-faq-item">

@@ -346,10 +346,11 @@ export default function PricingMarketing() {
             <div className="ed-faq-item">
               <h3>What happens to my work if I stop paying — or stop using Quad?</h3>
               <p>
-                The workspace belongs to the student. A counselor leaving, a plan ending, an
-                account being deleted — none of them take a student’s drafts, versions,
-                comments or plans with them. You can export your data from Settings whenever
-                you like.
+                The workspace belongs to the student. A counselor leaving, a plan ending or a
+                collaborator deleting their account won’t remove the student’s drafts, versions,
+                comments or plans. If you’re the student and you delete your own account, your
+                workspace and everything in it are deleted too. Download a copy of your data from
+                Settings first.
               </p>
             </div>
           </div>
