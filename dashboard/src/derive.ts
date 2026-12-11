@@ -43,7 +43,10 @@ export function headline(s: Snapshot, roles: RoleMap, now: Date): Kpi[] {
   const broken = stage('broken').length;
   const review = stage('checks');
   return [
-    { label: 'Working now', value: `${count(['working'])} / ${s.employees.length}`, note: `${count(['waiting', 'queued'])} waiting, ${count(['off'])} off shift` },
+    // 'queued' employees have a shift that is setting up its machine (about 5 minutes on GitHub): active, not waiting.
+    { label: 'Working now', value: `${count(['working'])} / ${s.employees.length}`,
+      note: [count(['queued']) && `${count(['queued'])} setting up`, count(['waiting']) && `${count(['waiting'])} waiting`, `${count(['off'])} off shift`]
+        .filter(Boolean).join(', ') },
     { label: 'Plan used this week', value: week?.util != null ? pct(week.util) : '–',
       note: `New shifts stop at ${pct(effectiveCap(s.settings, now))}${boostActive(s.settings, now) ? ' (boosted)' : ''}` },
     { label: 'Tokens today', value: tokens(today), note: top && top.today > 0 ? `Most: ${nameOf(top.employee, s, roles)}` : 'No shifts yet today' },
@@ -58,16 +61,16 @@ export interface PersonRow {
   id: string; name: string; team: string; model: string; state: State; stateLabel: string;
   doing: string; item: string | null; shiftFor: string; tokensToday: number;
 }
-const STATE_RANK: Record<State, number> = { working: 0, waiting: 1, queued: 1, off: 2 };
-const STATE_LABEL: Record<State, string> = { working: 'Working', waiting: 'Waiting', queued: 'Queued', off: 'Off shift' };
+const STATE_RANK: Record<State, number> = { working: 0, queued: 1, waiting: 2, off: 3 };
+const STATE_LABEL: Record<State, string> = { working: 'Working', waiting: 'Waiting', queued: 'Setting up', off: 'Off shift' };
 
-/** The "Everyone, right now" table: working first, then waiting or queued, then off shift; by name within each. */
+/** The "Everyone, right now" table: working first, then setting up, then waiting, then off shift; by name within each. */
 export function everyone(s: Snapshot, roles: RoleMap, now: Date): PersonRow[] {
   const today = new Map(s.report.by_employee.map(e => [e.employee, e.today]));
   return s.employees.map(e => {
     const r = roles.get(e.role);
     const item = itemLabel(s.items, e.work_item);
-    const doing = e.state === 'off' ? '' : e.state === 'queued' ? 'Starting soon' : e.status_line || (item ? 'Working on it' : 'Starting');
+    const doing = e.state === 'off' ? '' : e.state === 'queued' ? 'Getting its computer ready' : e.status_line || (item ? 'Working on it' : 'Starting');
     return {
       id: e.id, name: displayName(e.id, e.role, roles), team: r?.team ? sentence(r.team) : '–', model: r?.model ? sentence(r.model) : '–',
       state: e.state, stateLabel: STATE_LABEL[e.state], doing, item,

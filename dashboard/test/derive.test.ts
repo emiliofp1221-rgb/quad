@@ -11,7 +11,7 @@ describe('derive', () => {
 
   it('builds the headline numbers', () => {
     expect(headline(SNAP, ROLES, NOW)).toEqual([
-      { label: 'Working now', value: '5 / 8', note: '1 waiting, 2 off shift' },
+      { label: 'Working now', value: '5 / 8', note: '1 setting up, 2 off shift' },
       { label: 'Plan used this week', value: '31%', note: 'New shifts stop at 50%' },
       { label: 'Tokens today', value: '1.2M', note: 'Most: Engineer 2' },
       { label: 'Ideas being debated', value: '2', note: '1 decision today' },
@@ -29,7 +29,7 @@ describe('derive', () => {
       id: 'engineer-2', name: 'Engineer 2', team: 'Engineering', model: 'Opus', state: 'working', stateLabel: 'Working',
       doing: 'Building Quad to check the change works', item: '#16 Faster school search', shiftFor: '1:20', tokensToday: 530_000,
     });
-    expect(rows.find(r => r.id === 'security-reviewer')).toMatchObject({ stateLabel: 'Queued', doing: 'Starting soon', item: '#12 Counselor invites', shiftFor: '–', tokensToday: 0 });
+    expect(rows.find(r => r.id === 'security-reviewer')).toMatchObject({ stateLabel: 'Setting up', doing: 'Getting its computer ready', item: '#12 Counselor invites', shiftFor: '–', tokensToday: 0 });
     expect(rows.find(r => r.id === 'chief-of-staff')).toMatchObject({ stateLabel: 'Off shift', doing: '', item: null, team: 'Leadership' });
   });
 
