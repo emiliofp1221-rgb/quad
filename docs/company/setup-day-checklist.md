@@ -130,6 +130,8 @@ Run this before `COMPANY_ENABLED` is set, on a fork or a private scratch reposit
     - The backups repository gets `settings.ndjson` and monthly folders.
     - "Prune old events" runs even when you break the push once (for example, a wrong repo name). With a small notebook, it prints "kept old events".
 
+Then retire hello: delete `company/roles/hello.md` and its test seeds, in one commit.
+
 ## 7. Turn it on
 
 30. **Try the dashboard's controls once**, as the owner: "Pause company" and back, then "Boost until the weekly reset" at 75% and "End boost".

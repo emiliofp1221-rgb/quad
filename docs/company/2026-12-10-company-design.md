@@ -48,14 +48,16 @@ There is one file per role in `company/roles/<id>.md`: YAML frontmatter followed
 id: code-reviewer
 title: Code reviewer
 team: review-board
-model: opus             # alias: opus | sonnet | haiku; fable only for roles the engine allows
-cadence: on-demand      # on-demand | daily HH:MM | weekly <day> HH:MM | monthly <day>
+model: opus             # fable | opus | sonnet | haiku; fable only for security-reviewer and architect
 max_turns: 60
 shift_token_budget: 400000
 billing: subscription   # subscription | credits
 owns_checks: [code-review]
-tools: [read, search, bash-readonly, office]
+needs: []               # browser | local-db, set up on the shift's machine
+routines: []            # e.g. { name: audit, every: "monthly 3 15:00", activity_days: 30 }; times are UTC
 ```
+
+A role's office tools come from its id (`office.ts`), not from the file, and every role gets the same built-in tools. A role with no routines works only on the jobs the engine hands it. Cadences are `daily HH:MM`, `weekly <day> HH:MM` or `monthly <1-28> HH:MM`; the handbook's quarterly audits run monthly, each month on the area audited longest ago. The job description is at most 450 words (`company/harness/test/roster.test.ts`).
 
 Starting models, chosen for the job:
 
