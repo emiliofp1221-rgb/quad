@@ -63,3 +63,8 @@ create function realtime.topic() returns text language sql stable as $$
 $$;
 
 create publication supabase_realtime;
+
+-- Supabase's default grants on objects created in public by migrations.
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
