@@ -60,6 +60,22 @@ describe('dispatch', () => {
     expect((await run()).started).toEqual([2]); // five hours waiting: ahead of a fresh check
   });
 
+  it('calls the CEO as soon as a debate has finished, once per change in the thread', async () => {
+    await sql.q("insert into work_items (kind, title, body, stage, author) values ('idea','Privacy notice','b','debate','counsel')");
+    await sql.q("insert into messages (work_item, author, kind, body) values (1,'architect','argument','feasible')");
+    await sql.q("insert into jobs (role, kind, priority, work_item, state) values ('product-manager','debate',40,1,'queued')");
+    await run();
+    const ceo = () => sql.q<{ note: string }>("select note from jobs where role = 'ceo' and kind = 'routine:decide-pitches'");
+    expect(await ceo()).toEqual([]); // the product manager has yet to argue
+    await sql.q("update jobs set state = 'done' where role = 'product-manager'");
+    await sql.q("update jobs set state = 'done' where role = 'ceo'");
+    await run();
+    expect((await ceo()).map(j => j.note)).toEqual(['The debate on #1 has finished. Decide it now.']);
+    await sql.q("update jobs set state = 'done' where role = 'ceo'");
+    await run();
+    expect(await ceo()).toHaveLength(1); // left open by the CEO: not sent again until someone posts
+  });
+
   it('keeps bound jobs for their employee and waits while that employee is busy', async () => {
     await add('engineer', 'fix', 30, 'employee=engineer-2');
     await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('engineer','build',50,'running','engineer-2', $1)", [now]);

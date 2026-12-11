@@ -23,7 +23,7 @@ describe('office tools', () => {
     expect(names(await ctxFor('chief-of-staff'))).toContain('reopen');
     expect(eng).not.toContain('revert');
     expect(eng).not.toContain('reopen');
-  });
+  }, 60_000); // six fresh notebooks: slow when the whole suite runs in parallel
 
   it('refusals come back as tool errors; work counts as progress; end_shift reports', async () => {
     const ctx = await ctxFor('ceo');

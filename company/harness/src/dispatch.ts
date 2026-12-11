@@ -221,6 +221,20 @@ async function run(d: Deps, now: Date) {
     if (!had.length) await enqueue(sql, { role: r.id, kind: `routine:${rt.name}`, priority: PRIORITY.routine, not_before: due });
   }
 
+  // 2b. A debate has finished when nothing is left queued or running on the item. Call the CEO now instead of at the daily
+  // decide-pitches time: once per change in the thread, so a debate the CEO leaves open is not re-sent every run.
+  if (d.roles.has('ceo')) {
+    const done = await sql.q<{ id: number }>(
+      `select w.id from work_items w where w.stage = 'debate'
+          and exists (select 1 from messages m where m.work_item = w.id and m.kind = 'argument')
+          and not exists (select 1 from jobs j where j.work_item = w.id and j.state in ('queued','running'))
+          and not exists (select 1 from jobs c where c.role = 'ceo' and c.kind = 'routine:decide-pitches'
+                            and c.created_at > (select max(m.created_at) from messages m where m.work_item = w.id))
+        order by w.id`);
+    if (done.length) await enqueue(sql, { role: 'ceo', kind: 'routine:decide-pitches', priority: PRIORITY.debate,
+      note: `The debate on ${done.map(r => `#${r.id}`).join(', ')} has finished. Decide it now.` });
+  }
+
   // 3. Start shifts while the gate is open.
   const gate = await readGate(sql, now);
   const out = { started: [] as number[], reaped, gate: gate.reason };

@@ -37,7 +37,7 @@ Open a chat in `~/Quad` and ask for one of these:
 - **Change how work moves.** Edit `company/HANDBOOK.md`, and `company/checks.json` for which reviews a path needs.
 - **How many work at once, the usage cap, pausing.**
   - Use the dashboard's controls.
-  - Or edit the `settings` row: `max_concurrent` (6), `usage_cap` (0.5, half the Max plan's limits), `paused`.
+  - Or edit the `settings` row: `max_concurrent` (10 since 2026-12-11), `usage_cap` (0.5, half the Max plan's limits), `paused`.
   - The hard off switch is the repo variable `COMPANY_ENABLED=false`.
 - **Read or write the notebook from a chat.**
   - There's no database password on the Mac, and the GitHub secret can't be read.
@@ -107,6 +107,7 @@ Saving secrets that worked on this Mac:
   - All six secrets were saved again, and the bot and Vercel were reconnected.
   - The repo was made public, with secret scanning and push protection, approval for outsiders' workflows, and the `main` ruleset.
   - The company went back to 6 at a time on the Max plan.
+  - Later that day: setup cut from about 10 minutes to about 2 (the toolcache scan), the test database's service role key given to Quad's tests, job aging so checks can't starve routines, the CEO called as soon as a debate finishes, and 10 shifts at a time.
 - **PR numbers restarted in the new repo.** Item #2 is PR #1, item #3 is PR #2, and item #1's old PR #2 was cleared from the notebook. Old PR numbers in the notebook's messages refer to the deleted repo.
 
 ## Open items (2026-12-11)
