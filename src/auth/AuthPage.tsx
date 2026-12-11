@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
@@ -32,12 +32,29 @@ export function AuthForm({
   const [ageOk, setAgeOk] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // The 13+ requirement shows under the age box, apart from the top banner, so
+  // other error handling never swallows or rewords it. `ageFocus` bumps on every
+  // failed attempt so focus moves to the box once the message has rendered.
+  const [ageError, setAgeError] = useState(false)
+  const [ageFocus, setAgeFocus] = useState(0)
+  const ageRef = useRef<HTMLInputElement>(null)
+  const ageErrorId = useId()
+
+  useEffect(() => {
+    if (ageFocus > 0) ageRef.current?.focus()
+  }, [ageFocus])
+
+  function showAgeError() {
+    setError(null)
+    setAgeError(true)
+    setAgeFocus((n) => n + 1)
+  }
 
   async function googleSignIn() {
     // The 13+ age gate applies to Google signups too — the OAuth button doesn't
     // pass through the form submit, so enforce the attestation here.
     if (mode === 'signup' && !ageOk) {
-      setError('Please confirm you are 13 or older to continue.')
+      showAgeError()
       return
     }
     setError(null)
@@ -58,13 +75,17 @@ export function AuthForm({
 
   async function submit(e: FormEvent) {
     e.preventDefault()
+    // COPPA age gate: Quad is 13+. Checked before anything is sent.
+    if (mode === 'signup' && !ageOk) {
+      showAgeError()
+      return
+    }
     setError(null)
     setBusy(true)
     try {
       if (mode === 'signup') {
-        // COPPA age gate: Quad is 13+. We record the attestation (and when it was
-        // made) on the user so there's an auditable trail that consent was taken.
-        if (!ageOk) throw new Error('Please confirm you are 13 or older to continue.')
+        // We record the 13+ attestation (and when it was made) on the user so
+        // there's an auditable trail that consent was taken.
         const { error } = await supabase.auth.signUp({
           email,
           password,
@@ -126,15 +147,28 @@ export function AuthForm({
         />
       </label>
       {mode === 'signup' && (
-        <label className="field-check">
-          <input
-            type="checkbox"
-            checked={ageOk}
-            onChange={(e) => setAgeOk(e.target.checked)}
-            required
-          />
-          <span>I’m 13 years or older.</span>
-        </label>
+        <div className="field">
+          <label className="field-check">
+            <input
+              ref={ageRef}
+              type="checkbox"
+              checked={ageOk}
+              onChange={(e) => {
+                setAgeOk(e.target.checked)
+                if (e.target.checked) setAgeError(false)
+              }}
+              required
+              aria-invalid={ageError || undefined}
+              aria-describedby={ageError ? ageErrorId : undefined}
+            />
+            <span>I’m 13 years or older.</span>
+          </label>
+          {ageError && (
+            <p className="field-error" id={ageErrorId}>
+              Please confirm you are 13 or older to continue.
+            </p>
+          )}
+        </div>
       )}
       <button className="btn btn-primary btn-lg" type="submit" disabled={busy}>
         {busy ? 'One moment…' : mode === 'signup' ? 'Create account' : 'Sign in'}
@@ -146,7 +180,7 @@ export function AuthForm({
         type="button"
         className="btn btn-secondary btn-lg"
         onClick={googleSignIn}
-        disabled={busy || (mode === 'signup' && !ageOk)}
+        disabled={busy}
       >
         <GoogleG /> Continue with Google
       </button>
