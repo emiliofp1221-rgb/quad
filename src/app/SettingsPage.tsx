@@ -841,7 +841,11 @@ function DeleteDialog({ onClose }: { onClose: () => void }) {
         />
       </label>
 
-      {error && <div className="field-error">{error}</div>}
+      {error && (
+        <div className="field-error" role="alert">
+          {error}
+        </div>
+      )}
     </Dialog>
   )
 }
