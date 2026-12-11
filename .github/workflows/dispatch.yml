@@ -10,7 +10,9 @@ permissions:
   contents: read
 jobs:
   dispatch:
-    if: github.repository == 'emiliofp1221-rgb/quad'
+    # The run gate: closed until the owner sets the COMPANY_ENABLED repository variable to true on setup day
+    # (docs/company/setup-day-checklist.md). Unset or anything else, the job is skipped. It is also the kill switch.
+    if: github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

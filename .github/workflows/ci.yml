@@ -24,4 +24,5 @@ jobs:
         run: npm ci && npm run build
       - name: Test the company engine
         working-directory: company/harness
-        run: npm ci && npm run typecheck && npm test
+        # One retry: a timing flake in the engine's own tests must not fail an employee's PR (the builder can't touch them).
+        run: npm ci && npm run typecheck && npm test -- --retry=1

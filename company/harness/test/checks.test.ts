@@ -53,6 +53,12 @@ describe('checks', () => {
       .toEqual(['Company/Harness/src/shift.ts', '.GitHub/workflows/ci.yml', 'DASHBOARD/x.html', 'company/Checks.json']);
   });
 
+  it('flags the Claude settings every later shift loads: .claude/** and .mcp.json, whatever their case', () => {
+    const paths = ['.claude/settings.json', '.claude/skills/review/SKILL.md', '.claude/settings.local.json', '.mcp.json', '.CLAUDE/Settings.json', '.MCP.json'];
+    expect(touchesLocked(paths.map(p => f(p)))).toEqual(paths);
+    expect(touchesLocked([f('docs/.claude-notes.md'), f('src/mcp.json'), f('CLAUDE.md')])).toEqual([]);
+  });
+
   it('every changed file owes code review, docs and dotfiles included', () => {
     for (const p of ['README.md', '.env.production', '.npmrc', 'scripts/deploy.sh', 'docs/notes.txt', 'public/logo.png'])
       expect(owedChecks([f(p, 2)], cfg), p).toContain('code-review');

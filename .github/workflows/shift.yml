@@ -22,7 +22,9 @@ env:
   CLAUDE_BIN: /usr/local/bin/claude-company
 jobs:
   shift:
-    if: github.repository == 'emiliofp1221-rgb/quad'
+    # The run gate: closed until the owner sets the COMPANY_ENABLED repository variable to true on setup day
+    # (docs/company/setup-day-checklist.md). Unset or anything else, the job is skipped. It is also the kill switch.
+    if: github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
@@ -55,6 +57,16 @@ jobs:
             echo "worker can read the harness checkout; refusing to start" >&2
             exit 1
           fi
+          # Nor write any program the harness runs with its secrets: the node toolcache (setup-node), the node in PATH,
+          # and /usr/local/bin. A worker-writable node would hand it every secret of the "Run the shift" step.
+          NODE_DIR="$(dirname "$(readlink -f "$(command -v node)")")"
+          for d in /opt/hostedtoolcache "$NODE_DIR" /usr/local/bin; do
+            [ -e "$d" ] || continue
+            if [ -n "$(sudo -n -u "$WORKER_USER" find "$d" -maxdepth 6 -writable -print -quit 2>/dev/null)" ]; then
+              echo "worker can write under $d; refusing to start" >&2
+              exit 1
+            fi
+          done
       - name: Fence the worker off the migration sandbox
         run: |
           set -euo pipefail
@@ -122,11 +134,17 @@ jobs:
       - name: Hand the work clone to the worker
         run: |
           set -euo pipefail
-          sudo chown -R "$WORKER_USER:$WORKER_USER" "$WORK_DIR"
+          # -h with -R (-P, GNU's default, spelled out): change links themselves and never follow one main committed.
+          sudo chown -R -P -h "$WORKER_USER:$WORKER_USER" "$WORK_DIR"
           as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
           as_worker git config --global user.name "Quad Company"
           as_worker git config --global user.email "quad-company@users.noreply.github.com"
-          if [ -f "$RUNNER_TEMP/env.local" ]; then sudo install -o "$WORKER_USER" -g "$WORKER_USER" -m 0600 "$RUNNER_TEMP/env.local" "$WORK_DIR/.env.local"; fi
+          # main's content may hold a .env.local link (to a folder or a system file): remove whatever is there, then write a
+          # new regular file (-T: never into a folder), so this root write can't go through a committed link.
+          if [ -f "$RUNNER_TEMP/env.local" ]; then
+            sudo rm -rf -- "$WORK_DIR/.env.local"
+            sudo install -T -o "$WORKER_USER" -g "$WORKER_USER" -m 0600 "$RUNNER_TEMP/env.local" "$WORK_DIR/.env.local"
+          fi
           cd "$WORK_DIR"
           as_worker npm ci
           if [[ "$NEEDS" == *browser* ]]; then as_worker npx --no playwright install chromium; fi

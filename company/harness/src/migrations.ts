@@ -143,6 +143,34 @@ const SAFE_CALLS = new Set([
 /** What a policy on an existing table may call (auth_fn is auth.uid/jwt/role/email after permitted()). */
 const POLICY_CALLS = new Set(['auth_fn', 'now', 'current_setting', 'using', 'check', 'in', 'any', 'array', 'and', 'or', 'not']);
 
+/** What a security definer body may call: common read-only built-ins, and the keywords that come before '('. A definer
+ *  runs as its owner, so a call of any other function (main's, or one this change makes) would run that function as the
+ *  owner too: a new definer wrapping main's invoker writer would hand every signed-in user that writer. */
+const DEFINER_CALLS = new Set([...SAFE_CALLS,
+  'count', 'sum', 'avg', 'min', 'max', 'exists', 'array_agg', 'jsonb_agg', 'json_agg', 'jsonb_object_agg', 'json_object_agg',
+  'string_agg', 'bool_and', 'bool_or', 'every', 'row_number', 'rank', 'dense_rank', 'date_part', 'to_char', 'to_date',
+  'to_timestamp', 'concat', 'concat_ws', 'substring', 'substr', 'position', 'replace', 'split_part', 'left', 'right',
+  'jsonb_array_length', 'jsonb_typeof', 'to_jsonb', 'to_json', 'row_to_json', 'jsonb_array_elements', 'jsonb_array_elements_text',
+  'jsonb_each', 'jsonb_each_text', 'unnest', 'generate_series', 'format', 'age', 'date', 'make_interval', 'floor', 'ceil',
+  'ceiling', 'mod', 'power', 'sqrt', 'array_position', 'array_remove', 'array_append', 'array_to_string', 'string_to_array',
+  'regexp_replace', 'regexp_match', 'starts_with', 'md5', 'row', 'text', 'int', 'integer', 'bigint', 'smallint', 'uuid',
+  'boolean', 'jsonb', 'json', 'real', 'double',
+  // keywords that can come before '(' in a body
+  'if', 'elsif', 'while', 'values', 'select', 'return', 'returns', 'not', 'when', 'then', 'else', 'case', 'filter', 'over',
+  'partition', 'from', 'join', 'lateral', 'on', 'set', 'raise', 'into', 'by', 'having', 'distinct', 'union', 'except',
+  'intersect', 'some', 'between', 'like', 'ilike', 'is', 'query', 'table', 'setof', 'loop', 'for', 'foreach', 'begin',
+]);
+
+/** The first function a security definer body calls that is neither a vetted built-in nor in the auth schema, or null. */
+function definerCall(code: string): string | null {
+  const c = code.replace(/\bauth ?\. ?[a-z_][a-z0-9_$]* ?\(/g, 'auth_fn(').replace(/\bpg_catalog ?\. ?/g, '');
+  for (const m of c.matchAll(/([a-z_][a-z0-9_$]*(?: ?\. ?[a-z_][a-z0-9_$]*)*) ?\(/g)) {
+    const name = m[1].replace(/ /g, '');
+    if (name.includes('.') || !DEFINER_CALLS.has(name)) return name;
+  }
+  return null;
+}
+
 /** The first call in `expr` that is not a vetted built-in, or null. */
 function unsafeCall(expr: string): string | null {
   for (const m of expr.matchAll(/([a-z_][a-z0-9_$.]*) ?\(/g)) if (!SAFE_CALLS.has(m[1])) return m[1];
@@ -292,6 +320,11 @@ function vetStatement(p: Parsed, c: Change): string | null {
   if (definer && /^create (or replace )?function [a-z0-9_$.]+/.test(t)) {
     const name = bare(/^create (or replace )?function ([a-z0-9_$.]+)/.exec(t)![2]);
     if (c.writers.has(name)) return `is a security definer function that calls a function that writes; a security definer body may only read`;
+  }
+  if (definer) {
+    const call = definerCall(p.code);
+    if (call) return `is a security definer function that calls ${call}(); a security definer body may call only built-ins and auth.* `
+      + 'functions, never another function, which would then run as the owner';
   }
   // A function whose body writes may be named only by its own create, grant, revoke and comment statements. Not by a
   // trigger either, on any table: a trigger runs as whoever causes it, the owner included through a cascade.

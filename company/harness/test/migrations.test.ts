@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { vetMigration, vetMigrations } from '../src/migrations.js';
-import { CASCADE_TRIGGER_ESCALATION } from './helpers.js';
+import { CASCADE_TRIGGER_ESCALATION, DEFINER_WRAPS } from './helpers.js';
 import PROBE19 from './probe19-cases.json' with { type: 'json' };
 
 /** Row level security and an owner policy for a new table, which every new table needs. */
@@ -338,6 +338,24 @@ describe('vetMigration', () => {
   it('names the file and the statement it refuses', () => {
     expect(vetMigrations([{ name: 'supabase/migrations/2027_x.sql', sql: 'create table ok (id int);\nDROP TABLE essays;' }]))
       .toMatch(/^supabase\/migrations\/2027_x\.sql: "drop table essays"/);
+  });
+});
+
+describe('a security definer body names only built-ins and auth.*', () => {
+  it.each(Object.entries(DEFINER_WRAPS))('refuses %s', (_name, sql) => {
+    expect(vetMigration(sql)).toMatch(/security definer function that calls .*may call only built-ins and auth\.\*/);
+  });
+
+  it("refuses the reviewer's n1 case for the reason that matters", () => {
+    expect(vetMigration(DEFINER_WRAPS.n1)).toMatch(/calls public\.existing_writer\(\)/);
+  });
+
+  it('still allows definers that read with built-ins and auth.*', () => {
+    for (const sql of [
+      'create function f() returns int language sql security definer as $$ select count(*)::int from essays where user_id = auth.uid() $$; revoke execute on function f() from public, anon;',
+      "create function f(p uuid) returns boolean language plpgsql security definer set search_path = '' as $$ begin if not exists (select 1 from public.essays e where e.id = p and e.user_id = (select auth.uid())) then return false; end if; return coalesce(lower('x') = 'x', false); end $$; revoke execute on function f(uuid) from public, anon;",
+      "create function f() returns jsonb language sql security definer as $$ select jsonb_build_object('n', count(*)) from essays where created_at > now() - interval '1 day' $$; revoke execute on function f() from public, anon;",
+    ]) expect(vetMigration(sql), sql).toBeNull();
   });
 });
 

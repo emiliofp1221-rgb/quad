@@ -4536,7 +4536,7 @@ These rules run only on the live Supabase project, on setup day (plan 4). PGlite
 
 ```sql
 -- Run once on the quad-company Supabase project, after schema.sql:
---   psql "$NOTEBOOK_URL" -v owner_email="..." -f sql/schema.sql -f sql/supabase.sql
+--   psql "$NOTEBOOK_URL" -1 -v ON_ERROR_STOP=1 -v owner_email="..." -f sql/schema.sql -f sql/supabase.sql
 -- The engine connects as the database owner and is not limited by these rules.
 -- They make the dashboard's public key useless to anyone but the owner.
 
@@ -4671,5 +4671,5 @@ It also needs:
 - the GitHub App, with contents, pull requests, checks and actions write access and no workflows permission, installed on `quad` and `quad-company-backups`
 - a ruleset on `main` that requires the `ci` check, blocks force pushes and lets the App bypass
 - secret scanning and push protection turned on, and Issues turned off
-- `sql/schema.sql` followed by `sql/supabase.sql`, run on the new `quad-company` Supabase project
+- `sql/schema.sql` followed by `sql/supabase.sql`, run on the new `quad-company` Supabase project with the command in `supabase.sql`'s header (`psql -1 -v ON_ERROR_STOP=1`); the full list is `docs/company/setup-day-checklist.md`
 - Vercel's production deployments reported to GitHub for the new repo

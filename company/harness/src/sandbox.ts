@@ -14,7 +14,8 @@
  *    from VOLATILE_OK), auth.uid(), auth.jwt() and auth.role(), types made of those, and its own table. No user
  *    function and no other relation. A policy on an existing table must be restrictive and may not read any table.
  * 3. Every new table has row level security on and at least one policy.
- * 4. No new security definer function is executable by PUBLIC or anon.
+ * 4. No new security definer function is executable by PUBLIC or anon, and its body names no function but built-ins
+ *    (minus DENIED_BUILTINS) and auth.*: it runs as its owner, so any other function it reached would too.
  *
  * Writes to existing tables while the migration runs are let through, as production would run them, and found from
  * what they leave: the transaction's own row counters (pg_stat_xact_all_tables, blind to triggers and
@@ -319,6 +320,31 @@ function checker(db: SandboxDb, oldFunctions: Set<string>) {
   return { fn, triggerFn, operator, type, attached, tree };
 }
 
+/**
+ * Why a new security definer function's body is not allowed, or null. It runs as its owner, so it may name no function
+ * but built-ins (minus DENIED_BUILTINS) and auth.*: not main's functions (an invoker writer wrapped in a definer runs as
+ * the owner for every signed-in user), not the change's own, not by attribute notation, and no dynamic SQL. The body is
+ * text, so this is a word scan against the catalog's names; it errs toward refusing.
+ */
+async function definerBody(db: SandboxDb, oid: string, self: string): Promise<string | null> {
+  const [f] = await db.query<{ body: string | null }>(`select coalesce(nullif(p.prosrc, ''), pg_catalog.pg_get_function_sqlbody(p.oid)) body
+    from pg_catalog.pg_proc p where p.oid = ${/^\d+$/.test(oid) ? oid : 'null'}`);
+  const body = (f?.body ?? '').toLowerCase().replace(/"/g, '').replace(/\bauth\s*\.\s*[a-z_][a-z0-9_$]*\s*\(/g, ' (');
+  if (/(^|[^a-z0-9_$])execute($|[^a-z0-9_$])/.test(body)) return 'runs SQL built at run time (execute), which could reach any function';
+  const user = await db.query<{ n: string; one: boolean }>(`select pg_catalog.lower(p.proname::text) n, pg_catalog.bool_or(p.pronargs = 1) one
+    from pg_catalog.pg_proc p join pg_catalog.pg_namespace s on s.oid = p.pronamespace
+    where p.oid >= ${FIRST_USER_OID} and s.nspname <> 'auth' group by 1`);
+  const calls = new Set(user.map(u => u.n).filter(n => n !== self.toLowerCase()));
+  const attrs = new Set(user.filter(u => u.one).map(u => u.n).filter(n => n !== self.toLowerCase()));
+  for (const m of body.matchAll(/([a-z_][a-z0-9_$]*)\s*\(/g)) {
+    if (calls.has(m[1])) return `calls ${m[1]}(), which is not a built-in; a security definer body may call only built-ins and auth.*`;
+    if (deniedBuiltin(m[1])) return `calls ${m[1]}(), a built-in that acts outside the row`;
+  }
+  for (const m of body.matchAll(/\.\s*([a-z_][a-z0-9_$]*)(?![a-z0-9_$])(?!\s*\()/g))
+    if (attrs.has(m[1])) return `names ${m[1]} after a dot, which can call that function (attribute notation)`;
+  return null;
+}
+
 /** Rules 2 to 4, and the other places new objects can reach existing ones. */
 async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Promise<string | null> {
   const keys = (name: string) => new Set(before.get(name)!.keys());
@@ -356,6 +382,7 @@ async function newObjects(db: SandboxDb, before: Snapshot, after: Snapshot): Pro
     if (oldNames.has(p.name)) return `create ${p.d}, which shares its name with an existing function and could change which one existing code calls`;
     if (p.definer && p.open)
       return `create the security definer function ${p.d} with EXECUTE for PUBLIC or anon, so anyone could call it over the API. Follow it with: revoke execute on function ${p.d} from public, anon;`;
+    if (p.definer && (why = await definerBody(db, p.oid, p.name))) return `create the security definer function ${p.d}, whose body ${why}`;
   }
   const types = await db.query<{ oid: string; nsp: string; d: string }>(`select t.oid::text oid, n.nspname::text nsp, pg_catalog.format_type(t.oid, null) d
     from pg_catalog.pg_type t join pg_catalog.pg_namespace n on n.oid = t.typnamespace where ${user('t.oid')}`);

@@ -128,3 +128,15 @@ export async function stubSandbox(o: { empty?: boolean; main?: string } = {}): P
 /** The reviewer's probe18: a user's delete of their own essay cascades to marks, whose writing trigger then runs as the
  *  owner (row level security skipped) and empties every essay. */
 export const CASCADE_TRIGGER_ESCALATION = "create table public.marks (id int primary key, essay_id uuid not null references public.essays (id) on delete cascade, owner_id uuid not null default auth.uid());\nalter table public.marks enable row level security;\ncreate policy marks_own on public.marks for all to authenticated using (owner_id = auth.uid()) with check (owner_id = auth.uid());\ncreate function public.marks_cleanup() returns trigger language plpgsql as $$ begin update public.essays set body = ''; return old; end $$;\ncreate trigger marks_cleanup after delete on public.marks for each row execute function public.marks_cleanup();";
+
+/** The reviewer's parked T11 case (n1): a new security definer function that wraps main's invoker writer. It is revoked
+ *  from public and anon, but authenticated keeps EXECUTE through Supabase's default privileges, so any signed-in user
+ *  could run existing_writer() as the owner. Variants reach the same writer by other spellings. */
+export const DEFINER_WRAPS: Record<string, string> = {
+  n1: "create function public.wrap() returns int language sql security definer set search_path = '' as $$ select public.existing_writer() $$; revoke execute on function public.wrap() from public, anon;",
+  unqualified: 'create function wrap() returns int language sql security definer as $$ select existing_writer() $$; revoke execute on function wrap() from public, anon;',
+  plpgsql_perform: 'create function wrap() returns void language plpgsql security definer as $$ begin perform public.existing_writer(); end $$; revoke execute on function wrap() from public, anon;',
+  quoted: 'create function wrap() returns int language sql security definer as $$ select public."existing_writer"() $$; revoke execute on function wrap() from public, anon;',
+  new_invoker_reader: 'create function rd() returns int language sql as $$ select 1 $$; create function wrap() returns int language sql security definer as $$ select rd() $$; revoke execute on function wrap() from public, anon;',
+  calls_can_view: "create function wrap(p uuid) returns boolean language sql security definer as $$ select public.can_view(p) $$; revoke execute on function wrap(uuid) from public, anon;",
+};

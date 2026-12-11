@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { vetBySandbox, deniedBuiltin, VOLATILE_OK } from '../src/sandbox.js';
 import { vetMigrations } from '../src/migrations.js';
-import { stubSandbox, CASCADE_TRIGGER_ESCALATION } from './helpers.js';
+import { stubSandbox, CASCADE_TRIGGER_ESCALATION, DEFINER_WRAPS } from './helpers.js';
 import PROBE19 from './probe19-cases.json' with { type: 'json' };
 
 type Stub = Awaited<ReturnType<typeof stubSandbox>>;
@@ -218,6 +218,26 @@ describe('vetBySandbox', () => {
     expect(await why(MORE_ATTACKS.default_notify)).toMatch(/pg_notify\(text,text\), a built-in that acts outside the row/);
     expect(await why(MORE_ATTACKS.update)).toMatch(/write to table public\.other while they run/);
     expect(await why(MORE_ATTACKS.update_caught)).toMatch(/write to table public\.other while they run/);
+  });
+
+  // The parked T11 rule: a new definer may name no function but built-ins and auth.*. Text layer bypassed.
+  it.each(Object.entries({ ...DEFINER_WRAPS,
+    atomic: 'create function wrap() returns int language sql security definer begin atomic select public.existing_writer(); end; revoke execute on function wrap() from public, anon;',
+    dynamic: "create function wrap() returns void language plpgsql security definer as $$ begin execute 'select public.existing' || '_writer()'; end $$; revoke execute on function wrap() from public, anon;",
+    denied_builtin: "create function wrap() returns bigint language sql security definer as $$ select pg_catalog.setval('public.essays_id_seq', 1) $$; revoke execute on function wrap() from public, anon;",
+  }))('refuses the definer %s, with rows and on empty tables', async (_name, sql) => {
+    for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql))).toMatch(/security definer function public\.wrap\(.*\), whose body/);
+  });
+
+  it("refuses the reviewer's n1 case in both layers, naming the wrapped writer", async () => {
+    expect(vetMigrations(one(DEFINER_WRAPS.n1))).toMatch(/calls public\.existing_writer\(\)/);
+    expect(await vetBySandbox(empty, one(DEFINER_WRAPS.n1))).toMatch(/whose body calls existing_writer\(\), which is not a built-in/);
+  });
+
+  it('passes definers that read with built-ins and auth.* in the sandbox too', async () => {
+    const sql = "create function f(p uuid) returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from public.essays e where e.id = p and e.user_id = auth.uid()) and pg_catalog.now() is not null $$; revoke execute on function f(uuid) from public, anon;";
+    expect(vetMigrations(one(sql))).toBeNull();
+    for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql))).toBeNull();
   });
 
   it.each(Object.entries(TRIGGER_ATTACKS))('refuses the writing trigger %s, with rows and on empty tables', async (_name, sql) => {

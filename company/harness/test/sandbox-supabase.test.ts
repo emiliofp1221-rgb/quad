@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFile, readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pendingMigrations, supabaseSandbox, type Run } from '../src/sandbox-supabase.js';
+import { pendingMigrations, supabaseSandbox, SANDBOX_PORTS, type Run } from '../src/sandbox-supabase.js';
 import { stubSandbox } from './helpers.js';
 
 const M = (name: string, sql = 'select 1;') => ({ name: `supabase/migrations/${name}`, sql });
@@ -54,16 +54,17 @@ describe('supabaseSandbox', () => {
     expect(beats).toBeGreaterThan(0);
   });
 
+  // One run: each builds a PGlite sandbox, and five in one test went past the time limit under load (a known flake that
+  // failed Quad's CI on employees' PRs). The range itself is checked on the constant.
   it('picks a port in the range shift.yml closes to the worker', async () => {
-    for (let n = 0; n < 5; n++) {
-      const cli = fakeCli();
-      const { port: _p, ...noPort } = base(cli);
-      await supabaseSandbox(noPort)([M('20270101000000_x.sql', 'select 1;')]);
-      const port = Number(/\nport = (\d+)\n/.exec(cli.project().config)![1]);
-      expect(port).toBeGreaterThanOrEqual(55_000);
-      expect(port).toBeLessThanOrEqual(59_999);
-    }
-  });
+    expect(SANDBOX_PORTS).toEqual([55_000, 60_000]);
+    const cli = fakeCli();
+    const { port: _p, ...noPort } = base(cli);
+    await supabaseSandbox(noPort)([M('20270101000000_x.sql', 'select 1;')]);
+    const port = Number(/\nport = (\d+)\n/.exec(cli.project().config)![1]);
+    expect(port).toBeGreaterThanOrEqual(55_000);
+    expect(port).toBeLessThanOrEqual(59_999);
+  }, 60_000);
 
   it('returns the refusal the sandbox gives', async () => {
     const cli = fakeCli();

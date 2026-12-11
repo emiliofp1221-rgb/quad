@@ -1,5 +1,7 @@
 -- Run on the quad-company Supabase project, after schema.sql:
---   psql "$NOTEBOOK_URL" -v ON_ERROR_STOP=1 -v owner_email="..." -f sql/schema.sql -f sql/supabase.sql
+--   psql "$NOTEBOOK_URL" -1 -v ON_ERROR_STOP=1 -v owner_email="..." -f sql/schema.sql -f sql/supabase.sql
+-- -1 runs both files as one transaction: a bad owner_email (or any error) leaves nothing half-applied, so the
+-- tables are never left open to the public key and the owner is never locked out.
 -- The engine connects as the database owner and is not limited by these rules.
 -- They make the dashboard's public key useless to anyone but the owner.
 --
@@ -10,12 +12,13 @@
 --   * Keep "Confirm email" on.
 --   * Sign in once as the owner, then turn off new sign-ups, anonymous sign-ins,
 --     and every auth provider except email.
---   * Probe with the anon key, and expect all five of these:
---       1. anon GET  /rest/v1/settings        returns []
+--   * Probe with the anon key, and expect all six of these (docs/company/setup-day-checklist.md has the commands):
+--       1. anon GET  /rest/v1/settings        is denied (401 or 403, "permission denied")
 --       2. anon POST /rest/v1/messages        is denied
 --       3. anon POST /rest/v1/rpc/set_paused  is denied
 --       4. select has_schema_privilege('anon','private','usage')   is false
 --       5. a throwaway signed-in user (not the owner) reads nothing
+--       6. the owner, signed in, reads rows (GET /rest/v1/settings returns the one row): proves is_owner() can read auth.users
 
 create schema if not exists private;
 revoke all on schema private from public, anon, authenticated;
@@ -66,3 +69,6 @@ grant execute on function public.set_paused(boolean) to authenticated;
 alter default privileges for role postgres in schema public revoke all on tables from anon, authenticated;
 alter default privileges for role postgres in schema public revoke all on sequences from anon, authenticated;
 alter default privileges for role postgres in schema public revoke all on functions from anon, authenticated;
+-- Postgres grants EXECUTE on every new function to PUBLIC by default, in any schema; without this, a function made
+-- between two runs of this file would be callable by anon through PUBLIC.
+alter default privileges for role postgres revoke execute on functions from public;
