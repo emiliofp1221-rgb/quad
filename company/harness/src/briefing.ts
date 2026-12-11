@@ -3,15 +3,23 @@ import type { Job } from './types.js';
 import type { Role } from './roles.js';
 import { itemText, threadText, boardText } from './actions.js';
 
-const SHIFT_RULES = (employee: string) => `
-# How your shift works
-- You are ${employee}. This shift has one job, described in the first message. Do that job well, then call end_shift.
+/** The same for every shift: no employee id, date or job here, so the system prompt caches across shifts. */
+const SHIFT_RULES = `# How your shift works
+- This shift has one job, described in the first message. Do that job well, then call end_shift.
 - Never ask the owner anything and never wait for him. Decide by the handbook, and write down why.
 - Anything other employees need to know goes through the office tools (post, file_idea, file_bug, submit_review and the rest). Nobody reads your chat text.
 - Call set_status with one short line whenever you start something new. The owner watches it.
 - Read only what the job needs. Don't explore the whole repository.
+- Before you say that something works, passes or is fixed, run the command that shows it and read the output. If you couldn't check, say so.
+- Pull requests, commit messages and reviews are public. Never put personal data or secrets in them.
 - If you are blocked, post why on the work item and end the shift. Don't guess.
 - You can't push, merge, deploy or touch the live database. The office tools do those things when the rules allow.`;
+
+/** The system prompt the engine appends to Claude Code's: the same for every shift of a role. The handbook and the
+ *  rules, which every role shares, come first; the role's own text comes last. */
+export function systemText(role: Role, handbook: string): string {
+  return `${handbook.trim()}\n\n---\n${SHIFT_RULES}\n\n---\n# Your job: ${role.title}\n${role.prompt}`;
+}
 
 const HINTS: [RegExp, (j: Job) => string][] = [
   [/^debate$/, () => 'Read the pitch and the thread, then call argue once with your view from your role.'],
@@ -50,7 +58,7 @@ export async function activityText(sql: Sql, since: Date): Promise<string> {
 }
 
 export async function buildBriefing(sql: Sql, job: Job, role: Role, employee: string, handbook: string, now = new Date(), liveUrl?: string) {
-  const system = `${handbook.trim()}\n\n---\n# Your job: ${role.title} (${employee})\n${role.prompt}\n${SHIFT_RULES(employee)}`;
+  const system = systemText(role, handbook);
   const hint = HINTS.find(([re]) => re.test(job.kind))?.[1](job) ?? 'Do the job described in the note.';
   const [nb] = await sql.q<{ body: string }>('select body from notebooks where employee = $1', [employee]);
   const [last] = await sql.q<{ summary: string | null; outcome: string | null; ended_at: Date | null }>(

@@ -56,10 +56,12 @@ describe('runShift', () => {
     expect(sawOptions.permissionMode).toBeUndefined();
     expect(sawOptions.allowDangerouslySkipPermissions).toBeUndefined();
     // The model sees only the guarded tools and the role's office tools.
-    expect(sawOptions.tools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'TodoWrite', 'TaskStop',
+    expect(sawOptions.tools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'ToolSearch', 'TaskStop',
       'mcp__office__set_status', 'mcp__office__post', 'mcp__office__end_shift']));
-    for (const t of ['Monitor', 'Workflow', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Skill', 'mcp__office__release'])
+    for (const t of ['Monitor', 'Workflow', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Skill', 'NotebookEdit', 'TodoWrite', 'mcp__office__release'])
       expect(sawOptions.tools, t).not.toContain(t);
+    // A static Claude Code prompt that the next shift on the same model reads from cache (plan 2, Task 2).
+    expect(sawOptions.systemPrompt).toMatchObject({ type: 'preset', preset: 'claude_code', excludeDynamicSections: true });
     // Nothing is granted by bare name: that would skip canUseTool, which answers what the CLI asks about.
     expect(sawOptions.allowedTools).toBeUndefined();
     expect(sawOptions.spawnClaudeCodeProcess).toBeUndefined();

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES } from './helpers.js';
 import { officeTools } from '../src/office.js';
-import { buildBriefing } from '../src/briefing.js';
+import { buildBriefing, systemText } from '../src/briefing.js';
 import { loadChecks } from '../src/checks.js';
 import { getJob } from '../src/jobs.js';
 import type { Ctx } from '../src/actions.js';
@@ -56,6 +56,21 @@ describe('briefing', () => {
     expect(b.prompt).toMatch(/#1 Planner tweak/);
     expect(b.prompt).toMatch(/Watch for empty lists\./);
     expect(b.prompt).toMatch(/2027-01-05/);
+  });
+
+  it('keeps the system prompt the same for every employee of a role, with the role last', async () => {
+    const eng = ALL_ROLES.get('engineer')!;
+    const s = systemText(eng, '# HANDBOOK');
+    expect(s).toMatch(/^# HANDBOOK/);
+    expect(s).not.toMatch(/engineer-\d/);
+    expect(s.indexOf('# How your shift works')).toBeLessThan(s.indexOf('# Your job: engineer'));
+    expect(s).toMatch(/run the command that shows it and read the output/);
+    expect(s).toMatch(/public/);
+    const ctx = await ctxFor('engineer-2');
+    await ctx.sql.q("insert into jobs (role, kind, priority) values ('engineer','routine:manual',60)");
+    const b = await buildBriefing(ctx.sql, await getJob(ctx.sql, 1), eng, 'engineer-2', '# HANDBOOK', new Date());
+    expect(b.system).toBe(s);
+    expect(b.prompt).toMatch(/^You are engineer-2 \(engineer\)\./);
   });
 
   it('shows a routine that asks for it the company activity, and every shift the live site', async () => {

@@ -67,8 +67,10 @@ const INFRA_ERRORS = new Set(['server_error', 'model_not_found']);
 /** A job's infra failures in a row before it fails for good; retries wait 10 min, 20, 40… up to 6 hours. */
 export const MAX_INFRA = 6;
 /** The only built-in tools an employee has: the ones the guards check, plus bookkeeping. ToolSearch loads the deferred office tools.
- *  Monitor and Workflow are left out because they run shell commands the Bash guard never sees. */
-const EMPLOYEE_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'ToolSearch', 'TodoWrite', 'TaskStop'];
+ *  Monitor and Workflow are left out because they run shell commands the Bash guard never sees. NotebookEdit (Quad has no
+ *  notebooks) and TodoWrite (absent headless on CLI 2.1.341) are left out to keep each shift's prompt small. Every role gets
+ *  this same list, so the tool part of the prompt is shared and cached across roles on one model. */
+const EMPLOYEE_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'ToolSearch', 'TaskStop'];
 const WEB_TOOLS = new Set(['WebSearch', 'WebFetch']);
 /** The non-secret variables the macOS keychain needs for claude's login; on Actions the token env is used instead. */
 const keychainEnv = () => Object.fromEntries((['USER', 'LOGNAME', 'SHELL'] as const)
@@ -242,7 +244,9 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
     const options: Options = {
       model: modelId(role.model),
       cwd: d.workDir,
-      systemPrompt: { type: 'preset', preset: 'claude_code', append: brief.system },
+      // excludeDynamicSections: the working directory and git status move to the first message, so Claude Code's own
+      // prompt is static and the next shift on the same model reads it from cache instead of writing it again.
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: brief.system, excludeDynamicSections: true },
       settingSources: ['project'],
       // No permissionMode: CLAUDE_CODE_SUBPROCESS_ENV_SCRUB makes the CLI force the default mode anyway.
       // The guards (PreToolUse hooks, deny wins) are the enforced layer. Headless nobody can answer a prompt, so whatever
