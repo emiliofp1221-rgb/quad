@@ -711,9 +711,9 @@ export default function StudentsMarketing() {
             )}
           </div>
           <p className="ed-aside">
-            That is the whole model. Reviewers suggest; you decide. Everyone starts at Comment,
-            only you can give someone Edit, and the permission system enforces the level you
-            set, not good manners.
+            That is the whole model. Reviewers suggest; you decide. No one you invite starts
+            above Comment, and no one gets Edit unless you grant it. The permission system
+            enforces the level you set.
           </p>
 
           <ul className="sm-people">
@@ -830,10 +830,11 @@ export default function StudentsMarketing() {
             <div className="ed-faq-item">
               <h3>Can my parents change my essay?</h3>
               <p>
-                Not unless you let them. Everyone you invite starts at Comment on essays, so
-                they can suggest, but nothing touches your draft until you press Accept. Only
-                you can give someone Edit, and the permission system enforces whatever level
-                you set, not politeness.
+                Not unless you let them. No one you invite starts above Comment on essays.
+                They can suggest, but nothing touches your draft until you press Accept. Only
+                you can give the people you invite Edit. Anyone with Edit can also share an
+                edit link, so give it with care. The permission system enforces the level you
+                set.
               </p>
             </div>
             <div className="ed-faq-item">

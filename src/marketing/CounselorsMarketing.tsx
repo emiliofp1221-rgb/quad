@@ -78,7 +78,7 @@ const CSPOTS: CSpot[] = [
     place: 'In the margins',
     title: 'Feedback beside the sentence it’s about',
     blurb:
-      'Highlight a line, leave a note, suggest a rewrite. Your comment sits in the margin of their draft until they accept it. By default you comment and suggest; you can edit their words only if they give you Edit, and the permission system enforces that choice rather than etiquette. Every version stays, side by side.',
+      'Highlight a line, leave a note, suggest a rewrite. Your comment sits in the margin of their draft until they accept it. You start at Comment, so you suggest and they decide. You can edit their words only if they give you Edit, and the permission system enforces the level they chose. Every version stays, side by side.',
     icon: <PenLine />,
     mock: 'margins',
   },
@@ -252,7 +252,7 @@ const CANT = [
   {
     n: 'One',
     h: 'You can’t overwrite a draft unless they let you.',
-    p: 'You start at Comment on essays: your suggestions sit beside the student’s words until the student accepts them. You can edit their words only if they give you Edit — and the permission system enforces the level they chose, not the etiquette of the person holding the pen.',
+    p: 'You start at Comment on essays, so your suggestions sit beside the student’s words until they accept them. You can edit their words only if they give you Edit. The permission system enforces the level they chose.',
   },
   {
     n: 'Two',
