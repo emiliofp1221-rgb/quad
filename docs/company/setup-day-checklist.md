@@ -55,8 +55,14 @@ Never paste a secret's value into an issue, a PR, a commit or this file.
     Check: a pushed `w/` branch shows "Canceled by Ignored Build Step" in Deployments.
 12. **The preview-secret probe.** Push a throwaway branch `w/0-probe` whose `package.json` build script starts with `test -z "$SUPABASE_SERVICE_ROLE_KEY" && test -z "$STRIPE_SECRET_KEY" &&`.
     Check: its preview build passes, or is skipped by step 11. Then delete the branch. A failing build means a preview can read production secrets, so stop and fix step 10.
-13. **Point the live `quad` Vercel project at this repository**, and import `dashboard/` as a second project. The dashboard gets only `VITE_SUPABASE_URL` and the anon key of `quad-company`.
-    Check: the next push to `main` deploys production, and GitHub shows a "Production" deployment for that commit. `release` relies on that record; without it, releases pause instead of reverting (I9).
+13. **Point the live `quad` Vercel project at this repository**, and import `dashboard/` as a second project:
+    - Root Directory `dashboard`, framework Vite. Leave "Include files outside the Root Directory in the Build Step" on: the dashboard reads role titles from `company/roles/` when it builds.
+    - Its only environment variables: `VITE_SUPABASE_URL` (`https://$REF.supabase.co`) and `VITE_SUPABASE_ANON_KEY` (the anon or publishable key of `quad-company`, never a secret or service-role key).
+    - Give it the same Ignored Build Step as step 11.
+
+    Check:
+    - The next push to `main` deploys production, and `gh api "repos/emiliofp1221-rgb/quad/deployments?sha=<that commit>" -q '.[].environment'` lists exactly `Production` for the `quad` project. `release` asks GitHub for `environment=Production`; without that record, releases pause instead of reverting (I9). If Vercel names the environments after each project (for example `Production – quad`), stop: `release` must be taught the new name before the company starts.
+    - The dashboard's build log ends with `check-bundle: … no secrets`, and its URL shows the sign-in form.
 
 ## 4. Supabase: Quad's production project
 
@@ -76,14 +82,14 @@ Never paste a secret's value into an issue, a PR, a commit or this file.
 19. **Create `quad-company`.** Then run, from `company/harness`:
     `psql "$NOTEBOOK_URL" -1 -v ON_ERROR_STOP=1 -v owner_email="<owner email>" -f sql/schema.sql -f sql/supabase.sql`
     Check: it ends without an error, and running it a second time also succeeds.
-20. **Keep "Confirm email" on.** Sign in to the dashboard once as the owner and confirm the email.
-    Check: in `auth.users`, the owner has `email_confirmed_at` set.
+20. **Keep "Confirm email" on.** In Authentication → URL Configuration, set the Site URL to the dashboard's production URL and add that URL to the Redirect URLs. Then open the dashboard, enter the owner's email, and follow the link in the email (it works on any device).
+    Check: in `auth.users`, the owner has `email_confirmed_at` set, and the dashboard shows the control room rather than "Not this account".
 21. **Then turn off new sign-ups, anonymous sign-ins and every auth provider except email.**
     Check: Authentication → Providers shows only Email enabled, with "Allow new users to sign up" off and "Allow anonymous sign-ins" off.
 22. **The six anon-key probes.** All six must hold.
     1. `curl -s -o /dev/null -w '%{http_code}' "https://$REF.supabase.co/rest/v1/settings" -H "apikey: $ANON" -H "Authorization: Bearer $ANON"` prints `401` or `403`.
     2. `curl -s -w '%{http_code}' -X POST "https://$REF.supabase.co/rest/v1/messages" -H "apikey: $ANON" -H "Authorization: Bearer $ANON" -H 'content-type: application/json' -d '{"author":"x","body":"x"}'` is denied (401 or 403).
-    3. `curl -s -w '%{http_code}' -X POST "https://$REF.supabase.co/rest/v1/rpc/set_paused" -H "apikey: $ANON" -H "Authorization: Bearer $ANON" -H 'content-type: application/json' -d '{"p":true}'` is denied, and `settings.paused` is unchanged.
+    3. `curl -s -w '%{http_code}' -X POST "https://$REF.supabase.co/rest/v1/rpc/set_paused" -H "apikey: $ANON" -H "Authorization: Bearer $ANON" -H 'content-type: application/json' -d '{"p":true}'` is denied, and `settings.paused` is unchanged. The same request to `rpc/set_boost` with `-d '{"p_cap":0.75}'` and to `rpc/set_usage_cap` with `-d '{"p_cap":0.9}'` is denied too, and `settings` is unchanged.
     4. `psql "$NOTEBOOK_URL" -Atc "select has_schema_privilege('anon','private','usage')"` prints `f`.
     5. Create a throwaway user in the dashboard (Authentication → Add user, auto-confirm), sign in as it, and GET `/rest/v1/settings` and `/rest/v1/messages` with its token. Both return `[]`. Then delete the user.
     6. As the owner: `curl -s "https://$REF.supabase.co/rest/v1/settings" -H "apikey: $ANON" -H "Authorization: Bearer $OWNER_JWT"` returns the one settings row. This proves `is_owner()` can read `auth.users`.
@@ -126,9 +132,9 @@ Run this before `COMPANY_ENABLED` is set, on a fork or a private scratch reposit
 
 ## 7. Turn it on
 
-30. **Run the dashboard's pause button once**, as the owner.
-    Check: `settings.paused` flips both ways.
-31. **Set the cap to 20% for the first live week:** `psql "$NOTEBOOK_URL" -c 'update settings set usage_cap = 0.2'`.
+30. **Try the dashboard's controls once**, as the owner: "Pause company" and back, then "Boost until the weekly reset" at 75% and "End boost".
+    Check: `settings.paused` flips both ways, and `boost_cap` reads `0.75` and then null. On the phone, the dashboard shows the same page.
+31. **Set the cap to 20% for the first live week** from the dashboard: "Usage cap" 20%, then "Set cap".
     Check: `select usage_cap from settings` prints `0.2`.
 32. **Set the repository variable `COMPANY_ENABLED` to `true`.** This is the kill switch too: set it to anything else to stop every workflow.
     Check: within 10 minutes, `gh run list -R emiliofp1221-rgb/quad --workflow dispatch.yml -L 1` shows a successful run (not skipped).

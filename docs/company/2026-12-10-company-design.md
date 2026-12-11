@@ -170,7 +170,7 @@ GitHub work (branches, pull requests, comments) goes through the GitHub App toke
 
 **Access rules:**
 - Only the harness's service key can write.
-- The owner's account can read everything and can write only `settings.paused`.
+- The owner's account can read everything. Its only writes are four owner-checked functions: `set_paused` (which also clears `paused_reason`), `set_usage_cap` (10–90%), `set_boost` (50–90% until the next weekly reset, as the CLI's `boost`) and `clear_boost`. `usage_report()` sums tokens under the same read rule.
 - Nobody else can read anything, which matters because the dashboard's public key is visible in a public repo.
 
 **Backups:** a nightly job exports every table, as paged NDJSON (events by day, growing tables by month), to a separate private repo, `quad-company-backups`. Before every release that applies a migration, production's `public` schema and data are dumped there too. It can't go in this repo, which will be public, or in `quad-archive`, which is locked read-only.
@@ -188,7 +188,9 @@ GitHub work (branches, pull requests, comments) goes through the GitHub App toke
   - a click-through timeline per employee
   - the decision log
   - usage by employee, task and day
-  - the pause button
+  - the controls: pause and resume, the usage cap, and a boost until the weekly reset
+  - banners when the company paused itself (`paused_reason`) or releases are paused (`releases_paused`)
+- **Names:** role titles, teams and models come from `company/roles/*.md` when the dashboard builds; the notebook keeps only role ids.
 
 The look follows the approved mock-up: https://claude.ai/artifact/4NaUFm4hMhLVXApeoZwf9R (board B).
 
