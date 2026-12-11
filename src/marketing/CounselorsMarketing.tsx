@@ -78,7 +78,7 @@ const CSPOTS: CSpot[] = [
     place: 'In the margins',
     title: 'Feedback beside the sentence it’s about',
     blurb:
-      'Highlight a line, leave a note, suggest a rewrite. Your comment sits in the margin of their draft until they accept it — you cannot overwrite a word, and that is enforced by the permission system rather than by etiquette. Every version stays, side by side.',
+      'Highlight a line, leave a note, suggest a rewrite. Your comment sits in the margin of their draft until they accept it. By default you comment and suggest; you can edit their words only if they give you Edit, and the permission system enforces that choice rather than etiquette. Every version stays, side by side.',
     icon: <PenLine />,
     mock: 'margins',
   },
@@ -232,7 +232,7 @@ const CHAPTERS = [
   {
     time: '12:40 PM',
     title: 'In the margins',
-    body: 'Sofia asked for eyes on her “Why us” — on version three specifically, because the ask names a version. You highlight one sentence, suggest a sharper opening, and leave the deciding to her. Nothing you write moves a word of hers.',
+    body: 'Sofia asked for eyes on her “Why us” — on version three specifically, because the ask names a version. You highlight one sentence, suggest a sharper opening, and leave the deciding to her. Nothing you write moves a word of hers until she accepts it.',
   },
   {
     time: '3:15 PM',
@@ -251,8 +251,8 @@ const CHAPTERS = [
 const CANT = [
   {
     n: 'One',
-    h: 'You can’t overwrite a draft.',
-    p: 'Comments and suggestions sit beside the student’s words until the student accepts them. Their essay never changes under their hands — the permission system enforces it, not the etiquette of the person holding the pen.',
+    h: 'You can’t overwrite a draft unless they let you.',
+    p: 'You start at Comment on essays: your suggestions sit beside the student’s words until the student accepts them. You can edit their words only if they give you Edit — and the permission system enforces the level they chose, not the etiquette of the person holding the pen.',
   },
   {
     n: 'Two',
