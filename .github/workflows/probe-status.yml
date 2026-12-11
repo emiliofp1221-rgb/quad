@@ -1,0 +1,22 @@
+name: probe-status
+on:
+  push:
+    branches: ['w/probe-status']
+permissions:
+  contents: read
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - working-directory: company/harness
+        run: npm ci --silent && npx tsx probe/status.ts
+        env:
+          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
+          PROBE_ACTION: none
