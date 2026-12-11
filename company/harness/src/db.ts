@@ -8,8 +8,16 @@ export interface Sql {
 
 const SCHEMA = new URL('../sql/schema.sql', import.meta.url);
 
+/** postgres.js JSON-encodes every json/jsonb parameter itself, but the engine passes JSON text it already encoded
+ *  (as PGlite expects), so the live notebook stored each value as a quoted string ("[]" instead of []): the briefing
+ *  crashed on review findings and every event insert failed. Text passes through; anything else is encoded once. */
+export const jsonParam = (x: unknown): string => (typeof x === 'string' ? x : JSON.stringify(x));
+
 export function pgSql(url: string): Sql {
-  const sql = postgres(url, { prepare: false, max: 3, idle_timeout: 20, onnotice: () => {} });
+  const sql = postgres(url, {
+    prepare: false, max: 3, idle_timeout: 20, onnotice: () => {},
+    types: { json: { to: 114, from: [114, 3802], serialize: jsonParam, parse: (x: string) => JSON.parse(x) } },
+  });
   return {
     q: async (text, params = []) => (await sql.unsafe(text, params as never[])) as never,
     end: () => sql.end(),
