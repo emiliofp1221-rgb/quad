@@ -78,7 +78,9 @@ test('signup: an already-registered email suggests signing in', async ({ page })
 
 test('signup and login: an unknown backend error shows the generic line, never the raw text', async ({ page }) => {
   await stubAuth(page, 'signup', 500, { code: 'unexpected_failure', msg: RAW })
-  await stubAuth(page, 'token', 500, { code: 'unexpected_failure', msg: RAW })
+  // 500 goes through auth-js's retryable-fetch path; 400 with an unknown code
+  // goes through its API-error path. Neither may leak RAW.
+  await stubAuth(page, 'token', 400, { code: 'some_new_code', error_code: 'some_new_code', msg: RAW })
 
   await page.goto('/signup')
   await fillSignup(page)

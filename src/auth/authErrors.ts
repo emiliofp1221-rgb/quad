@@ -16,8 +16,9 @@ export const AUTH_MESSAGES = {
  * The raw message is never returned, so backend wording never reaches the UI.
  */
 export function friendlyAuthError(err: unknown): string {
-  // Network down, or the backend didn't answer (fetch failed, 502/503/504).
-  if (isAuthRetryableFetchError(err)) return AUTH_MESSAGES.network
+  // No response at all (offline, blocked, DNS). auth-js also uses this class for
+  // 5xx replies, but those reached Quad, so they get the generic line instead.
+  if (isAuthRetryableFetchError(err) && !err.status) return AUTH_MESSAGES.network
   if (err instanceof TypeError && /fetch|network/i.test(err.message)) return AUTH_MESSAGES.network
 
   if (isAuthError(err)) {

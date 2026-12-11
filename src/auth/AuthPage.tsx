@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
 import { safeNextPath } from '../lib/utils'
+import { friendlyAuthError } from './authErrors'
 
 /** Google's four-color G, inline so no external asset is needed. */
 export function GoogleG({ size = 15 }: { size?: number }) {
@@ -50,7 +51,7 @@ export function AuthForm({
       },
     })
     if (error) {
-      setError(error.message)
+      setError(friendlyAuthError(error))
       setBusy(false)
     }
     // On success the browser navigates away to Google.
@@ -64,7 +65,11 @@ export function AuthForm({
       if (mode === 'signup') {
         // COPPA age gate: Quad is 13+. We record the attestation (and when it was
         // made) on the user so there's an auditable trail that consent was taken.
-        if (!ageOk) throw new Error('Please confirm you are 13 or older to continue.')
+        if (!ageOk) {
+          setError('Please confirm you are 13 or older to continue.')
+          setBusy(false)
+          return
+        }
         const { error } = await supabase.auth.signUp({
           email,
           password,
@@ -79,7 +84,8 @@ export function AuthForm({
       }
       onDone()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong')
+      // Never show the raw message: it's backend or browser wording, not Quad's.
+      setError(friendlyAuthError(err))
       setBusy(false)
     }
   }
