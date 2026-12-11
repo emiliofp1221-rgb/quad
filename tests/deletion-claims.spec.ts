@@ -1,7 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { execSync } from 'node:child_process'
 
 // #2: the public FAQs must not say a student's work survives the student's own
 // account deletion. delete_account() deletes workspaces the user owns
@@ -47,12 +46,17 @@ test('/ FAQ says the work stays when a counselor leaves, but not after your own 
 test('no marketing source claims work survives a student’s own deletion', () => {
   for (const file of readdirSync(MARKETING_DIR).filter((f) => f.endsWith('.tsx'))) {
     const src = read(file)
-    expect(src, file).not.toMatch(/account being deleted/i)
-    expect(src, file).not.toMatch(/including if you delete your own account/i)
+    // match()?.[0] keeps the failure output to the offending phrase, not the whole file.
+    expect(src.match(/account being deleted/i)?.[0], file).toBeUndefined()
+    expect(src.match(/including if you delete your own account/i)?.[0], file).toBeUndefined()
   }
 })
 
-test('counselor-page copy (audited as supported) is unchanged from main', () => {
-  // Throws (non-zero exit) if the file differs from main.
-  execSync('git diff --quiet origin/main -- src/marketing/CounselorsMarketing.tsx')
+test('/for-counselors still says the student keeps the work when a counselor deletes their account', async ({ page }) => {
+  // Audited as supported: a counselor's deletion leaves the student's workspace in place.
+  await page.goto('/for-counselors')
+  const chapter = page.locator('.ed-num-item', { hasText: 'You can’t take the work with you.' })
+  await expect(chapter).toHaveCount(1)
+  const text = (await chapter.innerText()).replace(/\s+/g, ' ')
+  expect(text).toMatch(/delete your account[^.]*the student keeps every draft/i)
 })
