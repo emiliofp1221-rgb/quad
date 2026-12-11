@@ -108,6 +108,7 @@ If anything is broken, the release manager undoes the change straight away and f
 
 - A reviewer and a builder get **three rounds** to settle a finding.
 - After that, the **architect** decides technical questions. The **CEO** decides everything else.
+- If a block is only "couldn't check" because of an environment gap already filed as a bug, skip the three rounds and send it straight to the architect. The ruling covers that change only and names what stayed unchecked.
 - Any blocking finding can be sent to the devil's advocate. It checks the finding against the code and either **upholds** it, **narrows** it, or **refutes** it. A refuted finding stops blocking.
 - Every decision and its reason go in the decision log. Nobody reopens a decision without new evidence.
 
