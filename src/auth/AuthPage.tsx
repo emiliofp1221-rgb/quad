@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
@@ -30,8 +30,17 @@ export function AuthForm({
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [ageOk, setAgeOk] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setErrorText] = useState<string | null>(null)
+  // Bumped on every error so the alert's text node is replaced and a screen
+  // reader announces it again, even when the same message repeats.
+  const [errorSeq, setErrorSeq] = useState(0)
   const [busy, setBusy] = useState(false)
+  const errorId = useId()
+
+  function setError(msg: string | null) {
+    setErrorText(msg)
+    if (msg) setErrorSeq((n) => n + 1)
+  }
 
   async function googleSignIn() {
     // The 13+ age gate applies to Google signups too — the OAuth button doesn't
@@ -86,7 +95,11 @@ export function AuthForm({
 
   return (
     <form onSubmit={submit}>
-      {error && <div className="auth-error">{error}</div>}
+      {/* Always present, so assistive tech is already watching it when an error lands.
+          Visually hidden (and empty) while there is no error. */}
+      <div id={errorId} role="alert" className={error ? 'auth-error' : 'visually-hidden'}>
+        {error && <span key={errorSeq}>{error}</span>}
+      </div>
       {mode === 'signup' && (
         <label className="field">
           <span className="field-label">Your name</span>
@@ -110,6 +123,7 @@ export function AuthForm({
           placeholder="you@example.com"
           required
           autoComplete="email"
+          aria-describedby={error ? errorId : undefined}
         />
       </label>
       <label className="field">
@@ -123,6 +137,7 @@ export function AuthForm({
           required
           minLength={mode === 'signup' ? 8 : undefined}
           autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+          aria-describedby={error ? errorId : undefined}
         />
       </label>
       {mode === 'signup' && (
