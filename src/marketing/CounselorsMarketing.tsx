@@ -302,11 +302,15 @@ export default function CounselorsMarketing() {
   }, [active.id])
 
   function pickTab(id: string) {
-    focusTab.current = true
+    // Only a real change remounts the dock; re-picking the current tab must
+    // not leave the flag set, or a later desk pick would steal focus.
+    if (id !== active.id) focusTab.current = true
     pick(id)
   }
 
   function onTabKey(e: React.KeyboardEvent<HTMLButtonElement>) {
+    // Leave browser shortcuts such as Alt+Left alone.
+    if (e.altKey || e.ctrlKey || e.metaKey) return
     const i = CSPOTS.findIndex((s) => s.id === active.id)
     const n = CSPOTS.length
     const next =

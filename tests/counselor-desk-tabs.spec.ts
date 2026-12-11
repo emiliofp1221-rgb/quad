@@ -153,3 +153,32 @@ test('picking a spot on the desk still updates the dock and the selected tab', a
   )
   await expect(blurb).not.toHaveText(before)
 })
+
+test('re-picking the selected tab does not pull focus off a later desk pick', async ({ page }) => {
+  // Review #99: Enter on the already-selected tab left a stale "focus the tab"
+  // flag, so the next desk pick yanked focus from the desk onto the tab.
+  const list = await open(page, 1280)
+  const margins = list.getByRole('tab', { name: 'In the margins' })
+  await margins.click()
+  await expect(margins).toHaveAttribute('aria-selected', 'true')
+  await margins.focus()
+  await page.keyboard.press('Enter')
+  await expect(margins).toHaveAttribute('aria-selected', 'true')
+
+  const spot = page.locator('.mk-scene').getByRole('button', { name: 'The calendar', exact: true }).first()
+  await spot.click()
+  await expect(list.getByRole('tab', { name: 'The calendar' })).toHaveAttribute('aria-selected', 'true')
+  const info = await activeInfo(page)
+  expect(info.role, 'focus stayed off the tabs').not.toBe('tab')
+  expect(info.label).toBe('The calendar')
+})
+
+test('arrow keys with Alt, Ctrl or Meta are left to the browser', async ({ page }) => {
+  const list = await open(page, 1280)
+  const folders = list.getByRole('tab', { name: 'The folders' })
+  await folders.click()
+  for (const key of ['Alt+ArrowRight', 'Control+ArrowRight', 'Meta+End']) {
+    await page.keyboard.press(key)
+    await expect(folders, key).toHaveAttribute('aria-selected', 'true')
+  }
+})
