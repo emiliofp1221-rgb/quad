@@ -418,6 +418,23 @@ describe('release recovery (I2, I9, M7)', () => {
     expect((await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused).toBe(false);
   });
 
+  it('I9: re-checks back off through a long outage, and a failed deploy seen later ends the pause and reverts', async () => {
+    await passAll();
+    const merged = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'merged', files: [], mergeSha: 'merged1' }), productionStatus: async () => 'missing' });
+    const waits: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      expect(await rel(merged)).toMatch(/Nothing was reverted/);
+      const [{ m }] = await sql.q<{ m: number }>("select round(extract(epoch from (not_before - now())) / 60)::int as m from jobs where state = 'queued'");
+      waits.push(m);
+      await sql.q("update jobs set state = 'done'");
+    }
+    expect(waits).toEqual([30, 60, 120]);
+    const failed = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'merged', files: [], mergeSha: 'merged1' }), productionStatus: async () => 'failure' });
+    expect(await rel(failed)).toMatch(/reverted/);
+    expect(failed.calls).toEqual(['revert merged1']);
+    expect((await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused).toBe(false);
+  });
+
   it('I9: a deploy still running at the deadline is not reverted either', async () => {
     await passAll();
     const gh = fakeGitHub({ productionStatus: async () => 'timeout' });

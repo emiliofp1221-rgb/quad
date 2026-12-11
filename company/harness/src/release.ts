@@ -134,9 +134,14 @@ export function makeRelease(d: ReleaseDeps) {
     await d.sql.q('update settings set releases_paused = true, releases_paused_reason = $1 where id = 1', [why]);
     await engineAlert(d.sql, `Releases are paused: ${why} Nothing was reverted. Check Vercel's GitHub integration and the live site; `
       + 'the release manager checks again every 30 minutes, and releases resume once a deploy is seen working.', w.id);
+    // Each check is a shift: back off (30 min, 1 h, 2 h… up to 6 h) through a long outage.
+    const tag = `Check the deploy of ${mergeSha.slice(0, 7)} again`;
+    const [{ n }] = await d.sql.q<{ n: number }>(
+      "select count(*)::int as n from jobs where work_item = $1 and kind = 'release' and starts_with(note, $2)", [w.id, tag]);
+    const wait = Math.min(VERIFY_RETRY_MS * 2 ** n, 6 * 3600_000);
     await enqueue(d.sql, { role: 'release-manager', kind: 'release', priority: PRIORITY.release, work_item: w.id,
-      not_before: new Date(Date.now() + VERIFY_RETRY_MS), note: `Check the deploy of ${mergeSha.slice(0, 7)} again: ${why}` });
-    return `${why} Nothing was reverted. Releases are paused and a check is queued for 30 minutes from now. End your shift.`;
+      not_before: new Date(Date.now() + wait), note: `${tag}: ${why}` });
+    return `${why} Nothing was reverted. Releases are paused and a check is queued for ${Math.round(wait / 60_000)} minutes from now. End your shift.`;
   }
 
   /** After the merge: wait for the deploy, check the live site, and revert only what is really the change's fault. */
@@ -148,6 +153,8 @@ export function makeRelease(d: ReleaseDeps) {
         return unobservable(w, by, mergeSha, `No production deployment was reported for ${mergeSha.slice(0, 7)}.`);
       if (deploy === 'timeout')
         return unobservable(w, by, mergeSha, `The production deployment of ${mergeSha.slice(0, 7)} did not finish in time.`);
+      // A deploy was seen (it worked or it failed): deploys are observable again, so a pause for that reason ends.
+      await d.sql.q('update settings set releases_paused = false, releases_paused_reason = null where id = 1 and releases_paused');
       failure = deploy !== 'success' ? `deploy ${deploy}` : (await liveOk()) ? null : 'the live site check failed';
       if (failure && deploy === 'success' && (await previousUp(mergeSha)) === 'down')
         return unobservable(w, by, mergeSha, `The live site check failed, and the previous deployment is down too: an outage, not this change.`);
@@ -172,7 +179,6 @@ export function makeRelease(d: ReleaseDeps) {
       return 'The release failed and was reverted. The builder has been told.';
     }
     await d.sql.q("update work_items set stage = 'released', merged_sha = $2, applied_sha = null, updated_at = now() where id = $1", [w.id, mergeSha]);
-    await d.sql.q('update settings set releases_paused = false, releases_paused_reason = null where id = 1 and releases_paused');
     await say(w, by, 'summary', `Released PR #${w.pr} as ${mergeSha.slice(0, 7)}${migrations ? ` with ${migrations} migration(s)` : ''}. The live site is up.`);
     if (w.owner) await enqueue(d.sql, { role: roleIdOf(w.owner), employee: w.owner, kind: 'look-back', priority: PRIORITY.routine, work_item: w.id });
     await enqueue(d.sql, { role: 'site-watcher', kind: 'look-back', priority: PRIORITY.routine, work_item: w.id,
