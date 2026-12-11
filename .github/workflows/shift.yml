@@ -62,9 +62,15 @@ jobs:
           NODE_DIR="$(dirname "$(readlink -f "$(command -v node)")")"
           # Runner images leave parts of these group- or world-writable. Take that away first (owners keep write),
           # then the check below proves it worked.
+          # Close whatever the worker could write there (seen: toolcache JDK links into world-writable /usr/lib/jvm),
+          # following links to what they name and dropping extra ACL entries.
           for d in /opt/hostedtoolcache "$NODE_DIR" /usr/local/bin; do
             [ -e "$d" ] || continue
-            sudo find "$d" -xdev \( -perm -0002 -o -perm -0020 \) ! -type l -exec chmod go-w {} +
+            sudo -n -u "$WORKER_USER" find "$d" -maxdepth 6 -writable -print 2>/dev/null | while IFS= read -r f; do
+              t="$(readlink -f "$f")"
+              sudo chmod go-w "$t"
+              sudo setfacl -b "$t" 2>/dev/null || true
+            done
           done
           for d in /opt/hostedtoolcache "$NODE_DIR" /usr/local/bin; do
             [ -e "$d" ] || continue
@@ -162,6 +168,8 @@ jobs:
           # -h with -R (-P, GNU's default, spelled out): change links themselves and never follow one main committed.
           sudo chown -R -P -h "$WORKER_USER:$WORKER_USER" "$WORK_DIR"
           as_worker() { sudo -n -u "$WORKER_USER" -H /usr/bin/env -i HOME="/home/$WORKER_USER" PATH="$PATH" "$@"; }
+          # The step starts in the harness checkout, which worker cannot even stat (git refuses to run there).
+          cd /
           as_worker git config --global user.name "Quad Company"
           as_worker git config --global user.email "quad-company@users.noreply.github.com"
           # main's content may hold a .env.local link (to a folder or a system file): remove whatever is there, then write a
