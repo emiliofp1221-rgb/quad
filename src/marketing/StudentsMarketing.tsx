@@ -541,8 +541,8 @@ export default function StudentsMarketing() {
             </div>
             <figcaption>
               An illustration of a student’s first screen, set in the app’s own type. The
-              wording is composed from what is actually true that morning — there is no
-              model behind it, and never will be. Every sentence Quad writes is a
+              wording is composed from what is actually true that morning. There is no
+              model behind it. Every sentence Quad writes is a
               human-written line chosen by arithmetic.
             </figcaption>
           </figure>

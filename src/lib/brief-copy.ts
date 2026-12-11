@@ -25,9 +25,8 @@
  *     overdue or someone is waiting; never characterise the student, only the
  *     work or the day; no pronouns for people (Quad never stores them).
  *
- * There is no model call here and there never will be — every string below is
- * written by a human and selected by arithmetic. That is a promise Quad makes
- * in its marketing copy, not a preference.
+ * There is no model call here: every string below is written by a human and
+ * selected by arithmetic. Quad's marketing copy says so, so keep it true.
  */
 
 /* ------------------------------------------------------------------ *
