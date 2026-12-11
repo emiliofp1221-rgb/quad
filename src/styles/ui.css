@@ -198,6 +198,10 @@
   accent-color: var(--brand);
   cursor: pointer;
 }
+/* Error under the age box lines up with the label text (16px box + 8px gap). */
+.field-check + .field-error {
+  padding-left: 24px;
+}
 
 .input,
 .textarea,
