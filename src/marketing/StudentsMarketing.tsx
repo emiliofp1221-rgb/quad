@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -333,6 +333,16 @@ export default function StudentsMarketing() {
   const [margin, setMargin] = useState<'idle' | 'accepted' | 'passed'>('idle')
   const sceneRef = useRef<HTMLDivElement>(null)
   const dockRef = useRef<HTMLDivElement>(null)
+  // `.ed-dock` is keyed on the stop so its fade replays, which remounts the
+  // "Tour stops" dots inside it. When a dot is picked, put focus back on the
+  // new dot before paint, so keyboard users keep their place (#20).
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const focusTab = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusTab.current) return
+    focusTab.current = false
+    tabRefs.current[active.id]?.focus()
+  }, [active.id])
   useReveal()
 
   const SPOT_LABELS = useMemo(
@@ -394,6 +404,14 @@ export default function StudentsMarketing() {
       }
       window.scrollTo({ top: Math.max(0, target), behavior: reduce ? 'auto' : 'smooth' })
     })
+  }
+
+  // Only flag a refocus when the stop really changes: re-picking the current
+  // dot doesn't remount anything, and a stale flag would later pull focus off
+  // a scene spot.
+  function pickTab(id: string) {
+    if (id !== active.id) focusTab.current = true
+    pick(id)
   }
 
   // A gentle auto-tour until the visitor takes over.
@@ -608,11 +626,14 @@ export default function StudentsMarketing() {
                   {SPOTS.map((s) => (
                     <button
                       key={s.id}
+                      ref={(el) => {
+                        tabRefs.current[s.id] = el
+                      }}
                       role="tab"
                       aria-selected={active.id === s.id}
                       aria-label={s.place}
                       className={active.id === s.id ? 'on' : ''}
-                      onClick={() => pick(s.id)}
+                      onClick={() => pickTab(s.id)}
                     />
                   ))}
                 </div>
