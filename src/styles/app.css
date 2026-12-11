@@ -99,6 +99,11 @@
   padding: 10px 12px;
 }
 
+/* Phone/tablet brand link — the side panel that carries it on desktop is hidden ≤860px. */
+.auth-card .auth-mobile-brand {
+  display: none;
+}
+
 @media (max-width: 860px) {
   .auth-layout {
     grid-template-columns: 1fr;
@@ -113,8 +118,13 @@
     align-items: flex-start;
   }
 
+  .auth-card .auth-mobile-brand {
+    display: inline-flex;
+    margin-bottom: 24px;
+  }
+
   .auth-card {
-    margin-top: 6vh;
+    margin-top: 0; /* was 6vh — the brand link now takes that space */
   }
 }
 
