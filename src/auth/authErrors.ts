@@ -8,7 +8,7 @@ export const AUTH_MESSAGES = {
   network: 'We couldn’t reach Quad. Check your connection and try again.',
   invalidCredentials: 'That email and password don’t match. Check them and try again.',
   alreadyRegistered: 'There’s already an account with that email. Sign in instead.',
-  generic: 'Something went wrong on our end. Wait a moment and try again.',
+  generic: 'We couldn’t do that right now. Wait a moment and try again.',
 } as const
 
 /**
