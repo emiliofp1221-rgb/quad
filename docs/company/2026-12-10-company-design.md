@@ -75,7 +75,7 @@ Sonnet goes to QA and the site watcher because their work is mostly running test
 2. The CEO decides.
 3. The change ships as a pull request touching `company/roles/` and passes the "company setup" checks.
 
-The harness validates every role file against the schema at load time, including the rule that only the security reviewer and the architect may use Fable. A role file that fails validation is ignored and filed as a bug, so a bad edit can never stop the company.
+The harness validates every role file against the schema at load time, including the rule that only the security reviewer and the architect may use Fable. A role file that fails validation is ignored and the owner gets an alert. Two deviations: it is not filed as a bug, and no previous version is kept. Instead, the locked CI test `roleProblems` refuses a roster that lacks a role the engine needs, or whose check owners don't list their checks. A merge that would leave the company unable to repair itself can't pass CI (final review I10, M9).
 
 ## 4. The engine (`company/harness/`)
 
@@ -125,7 +125,9 @@ TypeScript on Node 22, using `@anthropic-ai/claude-agent-sdk`, `@supabase/supaba
   4. Debates waiting for a reply
   5. Approved work, in the product manager's order
   6. Scheduled routines (handbook §8)
-- **Concurrency:** at most 6 shifts at once, at most 1 per employee, and at most 2 builders working on the same area of the code.
+- **Concurrency:** at most 6 shifts at once and at most 1 per employee. Deviation: "at most 2 builders on the same area" is not implemented; `max_concurrent` approximates it (M9).
+- **Headroom:** another shift starts only while the highest usage window, plus the learned share per shift (`settings.shift_util_estimate`, starting at 0.05) for each running shift, stays under the cap. A running shift is stopped (`gated`) and requeued for the reset as soon as any window reaches the cap. The 50% is a promise, not a starting condition (C1).
+- **Deviation (M9):** site-watcher look-backs are queued at the routine priority, not first.
 - **When nothing is due,** nothing runs, and an idle company costs nothing.
 - **Triggers:** shifts can also start immediately through `workflow_dispatch` whenever an office tool hands someone work, so a review starts minutes after a pull request opens instead of waiting for the next tick.
 
@@ -162,7 +164,7 @@ GitHub work (branches, pull requests, comments) goes through the GitHub App toke
 | `decisions` | what, who, why, when |
 | `shifts` | employee, work item, start, end, turns, tokens by model, cost-equivalent, outcome |
 | `events` | live activity: shift, time, kind, tool, target, text. Older than 30 days → compressed into daily summaries. |
-| `usage` | latest `rate_limit_event` per window, plus the company's own token tally per day and week |
+| `usage` | latest `rate_limit_event` per window. Deviation (M9): there is no weekly token tally table; daily totals come from `shifts` and `daily_summaries`. |
 | `notebooks` | per-employee notes |
 | `settings` | `paused` (the dashboard's pause button), usage cap, concurrency |
 
@@ -171,7 +173,7 @@ GitHub work (branches, pull requests, comments) goes through the GitHub App toke
 - The owner's account can read everything and can write only `settings.paused`.
 - Nobody else can read anything, which matters because the dashboard's public key is visible in a public repo.
 
-**Backups:** a nightly job exports every table to a separate private repo, `quad-company-backups`. It can't go in this repo, which will be public, or in `quad-archive`, which is locked read-only.
+**Backups:** a nightly job exports every table, as paged NDJSON (events by day, growing tables by month), to a separate private repo, `quad-company-backups`. Before every release that applies a migration, production's `public` schema and data are dumped there too. It can't go in this repo, which will be public, or in `quad-archive`, which is locked read-only.
 
 ## 7. Dashboard (design B, "Control room")
 
@@ -199,10 +201,12 @@ The look follows the approved mock-up: https://claude.ai/artifact/4NaUFm4hMhLVXA
 | A secret leaks into the public repo | Secrets live only in GitHub Actions secrets and are masked in logs. The guards deny commands that print the environment or read secret files. A pre-push secret scan runs in `open_change`. GitHub's push protection and secret scanning are on. |
 | Strangers steering employees (public repo) | Issues and Discussions off. Pull requests from forks get no secrets and are closed automatically. Employees act only on work items in the notebook, never on text from GitHub comments by anyone but the company's App. |
 | Runaway spending | Per-shift token budget, the no-progress cutoff, the 50% usage cap, and the pause button. |
-| A bad release | The live-site check after every release, with an automatic revert. Migrations are additive-only (the guards deny `drop table` and `truncate` in migrations). |
+| A bad release | The live-site check after every release, with an automatic revert. Migrations are additive-only: a text vetter and a semantic sandbox on a copy of main's schema. There is one migration file per change, newer than main's. Production is dumped before it is applied. A deploy that can't be observed, or an outage of the previous deploy too, pauses releases instead of reverting. |
+| A release that bypasses `release` | `release` is the only path to production **only if** Vercel's preview builds of `w/*` branches can't reach production secrets, and Supabase's GitHub integration and Branching are off. These are setup-day settings, checked with a probe (C2, setup-day checklist). |
+| A dependency or fetched page steals the Claude token | The employee's own Bash commands run in Claude Code's sandbox (bubblewrap): their own PID namespace, the auth variables denied, and network limited to the npm registry, the live site and localhost. The API credits have a spend limit (I8). |
 
 **GitHub App ("Quad Company bot"):**
-- **Permissions:** contents, pull requests, checks and actions (read/write); metadata (read). Actions access is what lets it start shifts right away. It has no workflows or administration permission, and it's installed on `quad` and `quad-company-backups` only.
+- **Permissions:** contents, pull requests, checks and actions (read/write); deployments and metadata (read). Actions access is what lets it start shifts right away. It has no workflows or administration permission, and it's installed on `quad` and `quad-company-backups` only. Every token the engine mints is scoped to one repository and to the permissions it uses there.
 - **Why an App:** its key doesn't expire, unlike personal tokens, which matters for running for years.
 
 ## 9. Testing Quad without touching the live database
@@ -214,16 +218,20 @@ QA and engineers test against a **throwaway local Supabase** started inside the 
 | What could stop the company | What happens |
 |---|---|
 | The subscription token expires (one-year life) | Shifts switch to the API credits automatically, and the dashboard shows a banner. Renewing takes one command. |
-| Usage limits reached | Pause, then resume at the reset time from `rate_limit_event`. |
-| A shift crashes or the machine dies | The dispatcher finds shifts with no heartbeat for 20 minutes, marks them interrupted and re-queues the work. |
-| GitHub disables scheduled workflows after 60 days without repo activity | Can't happen while the company commits daily. The nightly job also counts as activity. |
+| Usage limits reached | Running shifts stop at the owner's cap, not only at the hard limit, and resume at the reset time from `rate_limit_event`. |
+| A shift crashes or the machine dies | The dispatcher finds shifts with no heartbeat for 20 minutes, marks them interrupted and re-queues the work. A job whose runner never started a shift gets 45 minutes. |
+| GitHub, the API or the runner has an outage | Failures before the first turn, API server errors and setup errors are `infra`: retried with backoff from 10 minutes to 6 hours, costing no attempt. A breaker pauses the company with one alert when shifts across several jobs keep failing. |
+| GitHub disables scheduled workflows after 60 days without repo activity | It can happen: the nightly backup pushes to another repo, which doesn't count. The dispatcher re-enables its workflows every day, and alerts when main has had no commit for 45 days. Verify the timer reset once on setup day. |
 | The free Supabase project pauses after a week idle | The dispatcher writes to it every 10 minutes. If it ever pauses anyway, shifts fail cleanly and the dashboard shows "notebook paused". |
-| A model is retired | Roles use aliases (`fable`, `opus`, `sonnet`), so a newer model is picked up automatically. |
-| The notebook fills up (500 MB) | Events older than 30 days are compressed nightly, and the size is shown on the dashboard. |
-| A bad role edit | Validation rejects it, the previous version stays in use, and a bug is filed. |
+| A model is retired | Correction: the aliases are resolved by the CLI version pinned in the lockfile, so a retired model is not replaced automatically. Its shifts fail as `infra`, the breaker pauses the company, and the alert says to update the engine (bump the Agent SDK and CLI). |
+| The notebook fills up (500 MB) | Events older than 30 days are compressed nightly, even when the backup failed if the notebook is over 300 MB. The dispatcher alerts over 350 MB. |
+| A bad role edit | Validation rejects it and the owner gets an alert; its queued jobs wait. Correction: no previous version is kept. CI refuses a roster missing a role the engine needs (I10). |
 | The company drifts or stalls | The chief of staff's daily "stuck work" check, plus the CEO's weekly plan. The monthly strategy meeting revisits the roadmap. |
 
 ## 11. Setup day (the owner's one-time steps, guided)
+
+The full list, with a check for each step, is in `docs/company/setup-day-checklist.md`. The company does not start until the repository variable `COMPANY_ENABLED` is `true`, and that is the checklist's last step. The summary:
+
 
 1. Make the `quad` repo public: settings, then visibility. Before that, turn on push protection and secret scanning, and turn off Issues.
 2. Create the GitHub App, using a link that pre-fills every setting, and install it on `quad`.
