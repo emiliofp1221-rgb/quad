@@ -1,34 +1,7 @@
 import { supabase } from './supabase'
+import { ACCOUNT_TABLES, EXPORT_TABLES } from './exportTables'
 
-/**
- * Every workspace-scoped table, in the order they read most sensibly in the
- * exported file. All of them key off `workspace_id`, so the gather is generic —
- * RLS decides what actually comes back, which is exactly the guarantee we want:
- * an export can never contain more than the account could already see.
- */
-export const EXPORT_TABLES = [
-  'workspace_members',
-  'list_schools',
-  'school_suggestions',
-  'requirements',
-  'events',
-  'tasks',
-  'essays',
-  'essay_drafts',
-  'essay_versions',
-  'essay_reviews',
-  'essay_shares',
-  'comments',
-  'academic_profiles',
-  'activities_entries',
-  'recommenders',
-  'scholarships',
-  'decisions',
-  'documents',
-  'invites',
-  'activity',
-  'notifications',
-] as const
+export { EXPORT_TABLES }
 
 export interface AccountExport {
   exported_at: string
@@ -59,6 +32,13 @@ export async function buildAccountExport(userId: string): Promise<AccountExport>
     .eq('id', userId)
     .maybeSingle()
 
+  // The caller's own user_id-keyed rows, listed next to the profile fields.
+  const accountData: Record<string, unknown[]> = {}
+  for (const table of ACCOUNT_TABLES) {
+    const { data: rows, error } = await supabase.from(table).select('*').eq('user_id', userId)
+    if (!error && rows?.length) accountData[table] = rows
+  }
+
   const { data: memberships } = await supabase
     .from('workspace_members')
     .select('role, workspace:workspaces(*)')
@@ -72,7 +52,7 @@ export async function buildAccountExport(userId: string): Promise<AccountExport>
 
     const data: Record<string, unknown[]> = {}
     // Sequential rather than parallel: an export is a background chore, and
-    // twenty concurrent selects per workspace is a rude way to treat the API.
+    // thirty-odd concurrent selects per workspace is a rude way to treat the API.
     for (const table of EXPORT_TABLES) {
       const { data: rows, error } = await supabase.from(table).select('*').eq('workspace_id', ws.id)
       if (!error && rows?.length) data[table] = rows
@@ -93,7 +73,7 @@ export async function buildAccountExport(userId: string): Promise<AccountExport>
     note:
       'Uploaded files are listed as metadata only — the documents table records each ' +
       'file’s storage path, not its contents. Download those from the app’s Materials page.',
-    account: profile ?? null,
+    account: profile ? { ...profile, ...accountData } : null,
     workspaces,
   }
 }
