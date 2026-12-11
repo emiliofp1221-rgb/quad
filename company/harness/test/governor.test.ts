@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { freshNotebook } from './helpers.js';
-import { gate, normUtil, resetDate, readGate, recordRateLimit, totalTokens, effectiveCap, setBoost, clearBoost, getSettings, type RateLimitWindow } from '../src/governor.js';
+import { gate, normUtil, resetDate, readGate, recordRateLimit, totalTokens, effectiveCap, setBoost, clearBoost, getSettings, maxUtilization, hasHeadroom,
+  learnShiftEstimate, weightedTokens, type RateLimitWindow } from '../src/governor.js';
 
 const now = new Date('2027-01-05T12:00:00Z');
 const later = new Date('2027-01-05T15:00:00Z');
-const settings = { paused: false, usage_cap: 0.5, max_concurrent: 6, daily_token_budget: 1000, fable_daily_tokens: 100, auth_mode: 'subscription' as const, auth_retry_at: null, boost_cap: null as number | null, boost_until: null as Date | null };
+const settings = { paused: false, usage_cap: 0.5, max_concurrent: 6, daily_token_budget: 1000, fable_daily_tokens: 100, auth_mode: 'subscription' as const, auth_retry_at: null, boost_cap: null as number | null, boost_until: null as Date | null, shift_util_estimate: 0.05 };
 const row = (window_type: string, status: string, utilization: number | null, resets_at: Date | null = later, updated_at = now) => ({ window_type, status, utilization, resets_at, updated_at });
 const none = { total: 0, fable: 0 };
 const sec = (d: Date) => Math.floor(d.getTime() / 1000);
@@ -207,8 +208,75 @@ describe('governor', () => {
     expect(await readGate(sql, now)).toMatchObject({ open: true, fableOpen: true });
   });
 
-  it('counts tokens without cache reads', () => {
-    expect(totalTokens({ opus: { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 1000, cacheCreationInputTokens: 20, webSearchRequests: 0, costUSD: 0, contextWindow: 0, maxOutputTokens: 0 } as never })).toBe(35);
+  it('counts cache reads at a tenth of a token', () => {
+    expect(totalTokens({ opus: { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 1000, cacheCreationInputTokens: 20, webSearchRequests: 0, costUSD: 0, contextWindow: 0, maxOutputTokens: 0 } as never })).toBe(135); // cache reads count at a tenth
+  });
+
+  describe('C1: headroom for running shifts', () => {
+    it('reads the highest live window, ignoring past resets and stale rows', () => {
+      const old = new Date(now.getTime() - 2 * 3_600_000);
+      expect(maxUtilization(now, settings, [row('five_hour', 'allowed', 0.3), row('seven_day', 'allowed', 0.41),
+        row('seven_day_opus', 'allowed', 0.9, new Date(now.getTime() - 1000)), row('x', 'allowed', 0.95, null, old)])).toBeCloseTo(0.41);
+      expect(maxUtilization(now, settings, [])).toBe(0);
+    });
+
+    it('lets another shift start only while max utilization + running × estimate stays under the cap', () => {
+      const u = [row('five_hour', 'allowed', 0.4)];
+      expect(hasHeadroom(now, settings, u, 0)).toBe(true);
+      expect(hasHeadroom(now, settings, u, 1)).toBe(true); // 0.45
+      expect(hasHeadroom(now, settings, u, 2)).toBe(false); // 0.50 is not under 0.5
+      expect(hasHeadroom(now, { ...settings, shift_util_estimate: 0.01 }, u, 9)).toBe(true);
+      expect(hasHeadroom(now, { ...settings, boost_cap: 0.75, boost_until: later }, u, 6)).toBe(true); // 0.70 under a 75% boost
+    });
+
+    it('a running shift asking about itself counts what it used, not its reservation', async () => {
+      const sql = await freshNotebook();
+      await sql.q('update settings set daily_token_budget = 1000');
+      await sql.q("insert into jobs (role, kind, priority) values ('engineer','build',50)");
+      await sql.q(`insert into shifts (job, employee, model, billing, started_at, tokens) values (1,'engineer-1','opus','subscription',$1,'{"reserved": 1000}')`, [now]);
+      expect((await readGate(sql, now)).open).toBe(false);
+      expect((await readGate(sql, now, { shift: 1, tokens: 200 })).open).toBe(true);
+      expect((await readGate(sql, now, { shift: 1, tokens: 1000 })).reason).toMatch(/daily token budget/);
+    });
+
+    it('weights cache reads at a tenth everywhere', () => {
+      expect(weightedTokens({ input: 1, output: 2, cacheWrite: 3, cacheRead: 160_000 })).toBe(16_006);
+    });
+
+    it('learns the per-shift estimate from two readings of the same five-hour window', async () => {
+      const sql = await freshNotebook();
+      const est = async () => (await getSettings(sql)).shift_util_estimate;
+      expect(await est()).toBeCloseTo(0.05);
+      await sql.q("insert into jobs (role, kind, priority) values ('engineer','build',50)");
+      // Recent shifts average 100k tokens.
+      await sql.q("insert into shifts (job, employee, model, billing, total_tokens, started_at, ended_at) values (1,'e','opus','subscription',100000,$1,$1)", [now]);
+      const ev = (u: number) => event({ five_hour: { utilization: u, resetsAt: sec(later), status: 'allowed' } });
+      await learnShiftEstimate(sql, ev(0.10), now);
+      expect(await est()).toBeCloseTo(0.05); // one reading: nothing to learn yet
+      // The company used 1M tokens while the window rose 10 points: 100k tokens a point, so a shift is about 1 point.
+      await sql.q("insert into shifts (job, employee, model, billing, total_tokens, started_at) values (1,'e','opus','subscription',1000000,$1)", [now]);
+      await learnShiftEstimate(sql, ev(0.20), now);
+      // One shift is 0.01; the estimate moves a third of the way there from 0.05.
+      expect(await est()).toBeCloseTo((2 * 0.05 + 0.01) / 3, 4);
+      const first = await est();
+      // A tiny rise keeps the older reading; a new window starts over without learning.
+      await learnShiftEstimate(sql, ev(0.205), now);
+      expect(await est()).toBe(first);
+      await learnShiftEstimate(sql, event({ five_hour: { utilization: 0.01, resetsAt: sec(later) + 18000, status: 'allowed' } }), now);
+      expect(await est()).toBe(first);
+    });
+
+    it('keeps the estimate within bounds', async () => {
+      const sql = await freshNotebook();
+      await sql.q("insert into jobs (role, kind, priority) values ('engineer','build',50)");
+      await sql.q("insert into shifts (job, employee, model, billing, total_tokens, started_at, ended_at) values (1,'e','opus','subscription',5000000,$1,$1)", [now]);
+      for (let i = 1; i <= 8; i++) {
+        await sql.q("insert into shifts (job, employee, model, billing, total_tokens, started_at) values (1,'e','opus','subscription',100,$1)", [now]);
+        await learnShiftEstimate(sql, event({ five_hour: { utilization: i * 0.02, resetsAt: sec(later), status: 'allowed' } }), now);
+      }
+      expect((await getSettings(sql)).shift_util_estimate).toBeLessThanOrEqual(0.5);
+      expect((await getSettings(sql)).shift_util_estimate).toBeGreaterThan(0.05);
+    });
   });
 
   describe('usage cap boost', () => {

@@ -140,3 +140,8 @@ create table if not exists daily_summaries (
   shifts int not null, tokens bigint not null, tools int not null,
   primary key (day, employee)
 );
+
+-- Columns added after the first setup. `add column if not exists` also brings an existing notebook up to date, so
+-- this file stays safe to re-run (then re-run supabase.sql, as its header says).
+alter table settings add column if not exists shift_util_estimate real not null default 0.05;
+alter table settings add column if not exists util_sample jsonb;

@@ -2,7 +2,7 @@ import type { Sql } from './db.js';
 import type { GitHubPort } from './github.js';
 import { type Role, employeeIds } from './roles.js';
 import type { Job } from './types.js';
-import { readGate, getSettings } from './governor.js';
+import { readGate, getSettings, readUsage, hasHeadroom, tokensToday } from './governor.js';
 import { enqueue, PRIORITY } from './jobs.js';
 import { BOUND_KINDS } from './shift.js';
 
@@ -99,13 +99,23 @@ async function run(d: Deps, now: Date) {
   const perRole = new Map<string, number>();
   for (const r of running) perRole.set(r.role, (perRole.get(r.role) ?? 0) + 1);
   let slots = settings.max_concurrent - running.length;
+  // C1: headroom. Every running shift will still use about shift_util_estimate of the window, so start another only while
+  // the highest window plus that, for each running shift, stays under the cap.
+  const usage = await readUsage(sql);
+  let active = running.length;
+  // M5: the shifts started in this run reserve against the daily and Fable caps for the next pick, as the gate would.
+  const today = await tokensToday(sql, now);
 
   const queued = await sql.q<Job>("select * from jobs where state = 'queued' and not_before <= $1 order by priority, created_at, id limit 200", [now]);
   for (const j of queued) {
     if (slots <= 0) break;
+    if (!hasHeadroom(now, settings, usage, active)) { out.gate = `open; no headroom for another shift (${active} running)`; break; }
     const r = d.roles.get(j.role);
     if (!r) continue;
     if (r.model === 'fable' && !gate.fableOpen) continue;
+    const reserve = Math.floor(r.shift_token_budget / 2);
+    if (today.total + reserve > settings.daily_token_budget) continue;
+    if (r.model === 'fable' && today.fable + reserve > settings.fable_daily_tokens) continue;
     if (r.max_concurrent && (perRole.get(r.id) ?? 0) >= r.max_concurrent) continue;
     const emp = j.employee ? (busy.has(j.employee) ? null : j.employee) : employeeIds(r).find(e => !busy.has(e)) ?? null;
     if (!emp) continue;
@@ -126,6 +136,9 @@ async function run(d: Deps, now: Date) {
     busy.add(emp);
     perRole.set(r.id, (perRole.get(r.id) ?? 0) + 1);
     slots--;
+    active++;
+    today.total += reserve;
+    if (r.model === 'fable') today.fable += reserve;
   }
   return out;
 }

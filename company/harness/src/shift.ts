@@ -5,7 +5,7 @@ import type { ChecksConfig } from './checks.js';
 import { type Role, employeeIds, modelId } from './roles.js';
 import type { Job, WorkItem } from './types.js';
 import { getJob } from './jobs.js';
-import { readGate, getSettings, recordRateLimit, totalTokens, tokensToday, nextUtcMidnight } from './governor.js';
+import { readGate, getSettings, recordRateLimit, learnShiftEstimate, totalTokens, weightedTokens, tokensToday, nextUtcMidnight } from './governor.js';
 import { guardHooks } from './guards.js';
 import { EventSink, eventsFrom, describeTarget } from './events.js';
 import { officeTools, type OfficeTool } from './office.js';
@@ -26,7 +26,7 @@ export interface ShiftDeps {
   /** Test seam for the isolated spawn. */
   spawnFn?: SpawnFn;
   run?: (prompt: string, options: Options, tools: OfficeTool[]) => AsyncIterable<SDKMessage>;
-  limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number; beatMs?: number; endGraceMs?: number; abortWaitMs?: number };
+  limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number; beatMs?: number; gateMs?: number; endGraceMs?: number; abortWaitMs?: number };
   now?: () => Date;
 }
 
@@ -73,7 +73,10 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   const job = await getJob(d.sql, jobId);
   const role = d.roles.get(job.role);
   if (!role) {
-    await d.sql.q(`update jobs set state = 'failed', note = $3 where ${OWNS}`, [own.id, own.tok, `No role file for ${job.role}.`]);
+    const r = await d.sql.q(`update jobs set state = 'failed', note = $3 where ${OWNS} returning id`, [own.id, own.tok, `No role file for ${job.role}.`]);
+    // The dispatcher marked the employee queued for this job; nothing will run, so clear it.
+    if (r.length && job.employee)
+      await d.sql.q("update employees set state = 'off', status_line = '', work_item = null where id = $1 and state = 'queued'", [job.employee]);
     return 'no_role';
   }
   const employee = job.employee ?? employeeIds(role)[0];
@@ -110,7 +113,11 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   // Object, not `let`s, so TypeScript doesn't narrow what the callbacks change.
   const st = { ended: null as { summary: string; next: string } | null, endedAt: 0, fableStop: false, finished: false };
   let resultText = '';
-  let lastProgress = Date.now();
+  // Liveness for the stall watchdog: any completed tool call. Progress (a commit or an office call) is the softer signal.
+  let lastActivity = Date.now(), lastProgress = Date.now(), quietNoted = false;
+  const progressed = () => { lastProgress = lastActivity = Date.now(); quietNoted = false; };
+  // Why the gate stopped this shift, and until when.
+  let gated: { reason: string; until: Date | null } | null = null;
   let liveTokens = 0, turns = 0, cost = 0;
   const usageById = new Map<string, number>(); // the last usage seen per assistant message id: one message streams as several blocks
   let anon = 0;
@@ -120,13 +127,29 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   const abort = new AbortController();
   // Once the employee has ended the shift, whatever stops it afterwards, the shift is done.
   const stop = (o: Outcome) => { if (!abort.signal.aborted) { outcome = st.ended ? 'done' : o; abort.abort(); } };
-  const lim = { stallMs: 15 * 60_000, hardStopMs: 5 * 3600_000, tickMs: 30_000, beatMs: 2000, endGraceMs: 60_000, abortWaitMs: 10_000, ...d.limits };
+  // beatMs: how often the running total is written (every 15 s, not every 2: six shifts must not flood the free tier).
+  // gateMs: how often the gate is re-read, so readings recorded by sibling shifts and the owner's pause stop this one too.
+  const lim = { stallMs: 15 * 60_000, hardStopMs: 5 * 3600_000, tickMs: 30_000, beatMs: 15_000, gateMs: 60_000, endGraceMs: 60_000,
+    abortWaitMs: 10_000, ...d.limits };
   const started = Date.now();
   const timer = setInterval(() => {
-    if (Date.now() - lastProgress > lim.stallMs) stop('stalled');
+    if (Date.now() - lastActivity > lim.stallMs) stop('stalled');
     else if (Date.now() - started > lim.hardStopMs) stop('timeout');
+    else if (!quietNoted && Date.now() - lastProgress > lim.stallMs) {
+      quietNoted = true;
+      sink.push({ kind: 'status', text: `No commit or office call in ${Math.round(lim.stallMs / 60_000)} minutes.` });
+    }
   }, lim.tickMs);
-  // Heartbeat: write the running total so in-flight and crashed shifts count against the caps, and stop a Fable shift that passes its daily share.
+  /** C1: the 50% cap holds for running shifts. Any window at or over the cap (or the pause, or the daily budget) stops
+   *  this shift with `gated`; it is requeued for when the gate should open again. */
+  const checkGate = async () => {
+    if (st.ended || abort.signal.aborted) return;
+    const g = await readGate(d.sql, now(), { shift: shiftId, tokens: liveTokens });
+    if (!g.open && !st.ended && !abort.signal.aborted) { gated = { reason: g.reason, until: g.retryAt }; stop('gated'); }
+  };
+  let lastGate = Date.now();
+  // Heartbeat: write the running total so in-flight and crashed shifts count against the caps, re-read the gate, and stop
+  // a Fable shift that passes its daily share.
   let beating = false;
   const beat = setInterval(() => {
     if (st.ended && st.endedAt && Date.now() - st.endedAt > lim.endGraceMs) stop('done');
@@ -139,6 +162,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
           const others = await tokensToday(d.sql, now(), shiftId);
           if (others.fable + liveTokens > settings.fable_daily_tokens) { st.fableStop = true; stop('budget'); }
         }
+        if (Date.now() - lastGate >= lim.gateMs) { lastGate = Date.now(); await checkGate(); }
       } catch { /* the next beat tries again */ } finally { beating = false; }
     })();
   }, lim.beatMs);
@@ -159,8 +183,8 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       if (checkedOutSha) await d.sql.q('update shifts set checked_out_sha = $2 where id = $1', [shiftId, checkedOutSha]);
     }
     const ctx: Ctx = { sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, employee, role, release: d.release,
-      checkedOutSha, progress: () => { lastProgress = Date.now(); } };
-    const tools = officeTools(ctx, { progress: () => { lastProgress = Date.now(); }, end: (summary, next) => {
+      checkedOutSha, progress: progressed };
+    const tools = officeTools(ctx, { progress: progressed, end: (summary, next) => {
       st.ended = { summary, next }; st.endedAt = Date.now();
       if (!abort.signal.aborted) outcome = 'done'; // the result message may still follow; it is waited for, not cut off
     } });
@@ -210,25 +234,28 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
         for await (const m of run(brief.prompt, options, tools)) {
           if (st.finished) break;
           sink.push(...eventsFrom(m));
+          if (m.type === 'user' && Array.isArray(m.message.content) && m.message.content.some(b => (b as { type?: string }).type === 'tool_result'))
+            lastActivity = Date.now(); // a tool call finished: the shift is alive, whatever it was
           if (m.type === 'assistant') {
-            const u = m.message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number } | undefined;
+            const u = m.message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number } | undefined;
             const id = (m.message as { id?: string }).id ?? `anon-${anon++}`;
-            const n = (u?.input_tokens ?? 0) + (u?.output_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
+            const n = weightedTokens({ input: u?.input_tokens, output: u?.output_tokens, cacheWrite: u?.cache_creation_input_tokens, cacheRead: u?.cache_read_input_tokens });
             liveTokens += n - (usageById.get(id) ?? 0);
             usageById.set(id, n);
             if (m.error) lastErr = m.error;
             if (m.error && AUTH_ERRORS.has(m.error)) stop('auth');
             for (const b of m.message.content as Array<{ type: string; name?: string; input?: { command?: string } }>)
-              if (b.type === 'tool_use' && b.name === 'Bash' && /\bgit\s+commit\b/.test(b.input?.command ?? '')) lastProgress = Date.now();
+              if (b.type === 'tool_use' && b.name === 'Bash' && /\bgit\s+commit\b/.test(b.input?.command ?? '')) progressed();
             if (liveTokens > role.shift_token_budget) stop('budget');
           }
           if (m.type === 'rate_limit_event') {
             await recordRateLimit(d.sql, m.rate_limit_info);
+            await learnShiftEstimate(d.sql, m.rate_limit_info, now()).catch(() => {});
             if (m.rate_limit_info.status === 'rejected') {
               const r = m.rate_limit_info.resetsAt;
               resetAt = r == null ? null : new Date(r > 1e12 ? r : r * 1000);
               stop('rate_limited');
-            }
+            } else await checkGate(); // any window at or over the cap stops the shift now, not only at the hard limit
           }
           if (m.type === 'result') {
             // The one result message per run: record it whenever it arrives, even after end_shift.
@@ -281,6 +308,9 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       await d.sql.q("update settings set auth_mode = 'subscription', auth_retry_at = null where id = 1");
   } else if (outcome === 'rate_limited') {
     await requeue(d.sql, own, fresh, resetAt ?? new Date(Date.now() + limitDelay), 'Paused by the usage limit.', true);
+  } else if (outcome === 'gated') {
+    const g = gated as { reason: string; until: Date | null } | null; // set by checkGate, which TypeScript can't see
+    await requeue(d.sql, own, fresh, g?.until ?? new Date(Date.now() + 30 * 60_000), `Stopped mid-shift: ${g?.reason ?? 'the gate closed'}.`, true);
   } else if (outcome === 'auth') {
     if (billing === 'subscription') {
       if (await requeue(d.sql, own, fresh, new Date(), 'The subscription token was refused; retrying on API credits.', true))

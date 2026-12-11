@@ -34,7 +34,8 @@ describe('runShift', () => {
     }), 1);
     expect(out).toBe('done');
     expect(await job()).toMatchObject({ state: 'done', attempts: 1 });
-    expect(await shift()).toMatchObject({ outcome: 'done', total_tokens: 150, turns: 3, summary: expect.stringMatching(/^Said hello\./) });
+    // 100 in + 20 out + 30 cache writes + 500 cache reads at a tenth
+    expect(await shift()).toMatchObject({ outcome: 'done', total_tokens: 200, turns: 3, summary: expect.stringMatching(/^Said hello\./) });
     const [m] = await sql.q<{ body: string }>('select body from messages');
     expect(m.body).toBe('Hello from the engine test.');
     const [e] = await sql.q<{ state: string }>("select state from employees where id = 'hello'");
@@ -210,7 +211,7 @@ describe('runShift', () => {
         yield msg.result();
       }), 1);
       expect(out).toBe('done');
-      expect(await shift()).toMatchObject({ outcome: 'done', turns: 3, total_tokens: 150 });
+      expect(await shift()).toMatchObject({ outcome: 'done', turns: 3, total_tokens: 200 });
       expect((await sql.q<{ cost_usd: number }>('select cost_usd from shifts'))[0].cost_usd).toBeCloseTo(0.01);
     });
 
@@ -326,6 +327,83 @@ describe('runShift', () => {
       expect(ev).toEqual([
         { tool: 'Write', target: 'dashboard/engine-test.md', text: expect.stringMatching(/locked/) },
         { tool: 'office.post', target: 'hi', text: expect.stringMatching(/refused by the CLI/i) }]);
+    });
+
+    it('C1: stops a running shift when a rate-limit reading puts any window at the cap, and requeues it for the reset', async () => {
+      const reset = Math.floor(Date.now() / 1000) + 7200;
+      const out = await runShift(await deps(async function* (_p, o) {
+        yield msg.say('working');
+        yield msg.limit('allowed', 0.55, reset); // allowed by the API, but over the owner's 50%
+        await untilAborted(o);
+      }, { limits: fast }), 1);
+      expect(out).toBe('gated');
+      expect(await job()).toMatchObject({ state: 'queued', attempts: 0, note: expect.stringMatching(/five_hour at 55%/) });
+      expect(await notBefore()).toBe(reset * 1000);
+      expect(await shift()).toMatchObject({ outcome: 'gated' });
+    });
+
+    it('C1: re-reads the gate while working, so a sibling shift\'s reading or the owner\'s pause stops this one', async () => {
+      for (const close of [
+        () => sql.q("insert into usage (window_type, status, utilization, resets_at) values ('seven_day','allowed',0.62, now() + interval '2 days')"),
+        () => sql.q('update settings set paused = true'),
+      ]) {
+        for (const t of ['delete from usage', 'update settings set paused = false', 'delete from events', 'delete from shifts',
+          "update jobs set state = 'running', started_at = now(), attempts = 0 where id = 1"]) await sql.q(t);
+        const out = await runShift(await deps(async function* (_p, o) {
+          yield msg.say('working');
+          await close();
+          await untilAborted(o);
+        }, { limits: { ...fast, gateMs: 20 } }), 1);
+        expect(out).toBe('gated');
+        expect(await job()).toMatchObject({ state: 'queued', attempts: 0 });
+      }
+    });
+
+    it('C1: a shift is not stopped by its own reservation', async () => {
+      await sql.q('update settings set daily_token_budget = 50000'); // the reservation alone (half of 100k) reaches it
+      const out = await runShift(await deps(async function* (_p, _o, tools) {
+        yield msg.say('working', 10);
+        await sleep(80);
+        await callTool(tools, 'end_shift', { summary: 'Done.', next_steps: 'None.' });
+        yield msg.result();
+      }, { limits: { ...fast, gateMs: 10 } }), 1);
+      expect(out).toBe('done');
+    });
+
+    it('C1: counts cache reads at a tenth toward the shift budget', async () => {
+      const big = { ...msg.say('reading', 0), message: { content: [{ type: 'text', text: 'reading' }],
+        usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 1_200_000 } } } as never;
+      expect(await runShift(await deps(async function* () { yield big; yield msg.say('more', 1); }), 1)).toBe('budget');
+    });
+
+    it('M1: any finished tool call keeps the shift alive; a long time with no commit or office call is only noted', async () => {
+      const toolResult = { type: 'user', parent_tool_use_id: null, session_id: 's', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'ok' }] } } as never;
+      const out = await runShift(await deps(async function* (_p, o, tools) {
+        for (let i = 0; i < 12; i++) { await sleep(20); if (o.abortController?.signal.aborted) throw new Error('aborted'); yield msg.tool('Read', { file_path: 'x' }); yield toolResult; }
+        await callTool(tools, 'end_shift', { summary: 'Read a lot.', next_steps: 'None.' });
+        yield msg.result();
+      }, { limits: { ...fast, stallMs: 100 } }), 1);
+      expect(out).toBe('done');
+      expect(await sql.q("select 1 from events where kind = 'status' and text like 'No commit or office call%'")).toHaveLength(1);
+    });
+
+    it('M10: a job whose role file is gone clears the employee the dispatcher marked queued', async () => {
+      await sql.q("update jobs set role = 'gone', employee = 'gone' where id = 1");
+      await sql.q("insert into employees (id, role, state, work_item) values ('gone','gone','queued',null)");
+      expect(await runShift(await deps(async function* () { throw new Error('must not run'); }), 1)).toBe('no_role');
+      expect(await job()).toMatchObject({ state: 'failed' });
+      expect((await sql.q<{ state: string }>("select state from employees where id = 'gone'"))[0].state).toBe('off');
+    });
+
+    it('M8: writes the running total every 15 seconds and re-reads the gate every minute by default', async () => {
+      let n = 0;
+      const counting: Sql = { ...sql, q: async (t: string, p?: unknown[]) => { if (/set total_tokens = \$2 where id = \$1 and ended_at is null/.test(t)) n++; return sql.q(t, p); } };
+      await runShift({ ...(await deps(async function* (_p, _o, tools) {
+        await sleep(300);
+        await callTool(tools, 'end_shift', { summary: 'Done.', next_steps: 'None.' });
+        yield msg.result();
+      })), sql: counting }, 1);
+      expect(n).toBe(0); // nothing in 300 ms at a 15-second beat
     });
 
     it('blocks the tool call when a guard hook fails', async () => {

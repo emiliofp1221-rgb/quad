@@ -138,6 +138,28 @@ describe('dispatch', () => {
     expect((await sql.q<{ state: string }>('select state from jobs'))[0].state).toBe('running');
   });
 
+  it('C1: keeps headroom, starting a shift only while max utilization + running × estimate is under the cap', async () => {
+    await sql.q("insert into usage (window_type, status, utilization, resets_at) values ('five_hour','allowed',0.42,'2027-01-06T15:00:00Z')");
+    for (let i = 0; i < 4; i++) await add('qa-tester', 'check:tests', 20);
+    await add('code-reviewer', 'check:code-review', 20); await add('copywriter', 'check:words', 20);
+    const r = await run();
+    expect(r.started).toEqual([1, 5]); // 0.42 + 0 and 0.42 + 0.05 are under 0.5; 0.42 + 0.10 is not
+    expect(r.gate).toMatch(/no headroom/);
+    await sql.q('update settings set shift_util_estimate = 0.01');
+    expect((await run()).started).toEqual([6]); // the learned estimate is smaller: room for more (one qa-tester is busy)
+  });
+
+  it('M5: shifts started in one run reserve against the daily and Fable caps for the next pick', async () => {
+    await sql.q('update settings set daily_token_budget = 150000'); // each test role reserves 50k
+    await add('qa-tester', 'check:tests', 20); await add('code-reviewer', 'check:code-review', 20);
+    await add('copywriter', 'check:words', 20); await add('counsel', 'check:legal', 20);
+    expect((await run()).started).toEqual([1, 2, 3]);
+    await sql.q("update settings set daily_token_budget = 10000000, fable_daily_tokens = 60000");
+    await sql.q("update jobs set state = 'done'");
+    await add('security-reviewer', 'check:security', 20); await add('architect', 'tech-plan', 20);
+    expect((await run()).started).toEqual([5]); // the first fable shift's reservation leaves no room for the second
+  });
+
   it('fails a job after two lost shifts and alerts once', async () => {
     await sql.q("insert into jobs (role, kind, priority, state, employee, started_at, attempts) values ('engineer','fix',30,'running','engineer-1', $1, 2)", [new Date('2027-01-06T10:00:00Z')]);
     await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at, ended_at, outcome) values (1,'engineer-1','opus','subscription',$1,$1,$1,'lost')", [new Date('2027-01-06T09:00:00Z')]);

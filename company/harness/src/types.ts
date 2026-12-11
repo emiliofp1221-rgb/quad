@@ -27,6 +27,8 @@ export interface Settings {
   daily_token_budget: number; fable_daily_tokens: number;
   auth_mode: 'subscription' | 'credits'; auth_retry_at: Date | null;
   boost_cap: number | null; boost_until: Date | null;
+  /** The learned share of the five-hour window one shift uses (seeded at 0.05): the dispatcher's headroom per running shift. */
+  shift_util_estimate: number;
 }
 
 export interface ChangedFile { path: string; additions: number; deletions: number }
