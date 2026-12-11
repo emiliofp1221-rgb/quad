@@ -60,6 +60,12 @@ jobs:
           # Nor write any program the harness runs with its secrets: the node toolcache (setup-node), the node in PATH,
           # and /usr/local/bin. A worker-writable node would hand it every secret of the "Run the shift" step.
           NODE_DIR="$(dirname "$(readlink -f "$(command -v node)")")"
+          # Runner images leave parts of these group- or world-writable. Take that away first (owners keep write),
+          # then the check below proves it worked.
+          for d in /opt/hostedtoolcache "$NODE_DIR" /usr/local/bin; do
+            [ -e "$d" ] || continue
+            sudo find "$d" -xdev \( -perm -0002 -o -perm -0020 \) ! -type l -exec chmod go-w {} +
+          done
           for d in /opt/hostedtoolcache "$NODE_DIR" /usr/local/bin; do
             [ -e "$d" ] || continue
             if [ -n "$(sudo -n -u "$WORKER_USER" find "$d" -maxdepth 6 -writable -print -quit 2>/dev/null)" ]; then
