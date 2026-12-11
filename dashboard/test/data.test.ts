@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { loadSnapshot, loadTimeline } from '../src/data';
+import { createReloadGate, loadSnapshot, loadTimeline } from '../src/data';
 import { EVENTS, SNAP } from './fixture';
 
 type Result = { data: unknown; error: { message: string } | null };
@@ -55,5 +55,37 @@ describe('loadTimeline', () => {
     expect(await loadTimeline(db, 'engineer-1')).toEqual(EVENTS);
     expect(calls).toContain('events.eq(["employee","engineer-1"])');
     expect(calls).toContain('events.order(["id",{"ascending":false}])');
+  });
+});
+
+describe('createReloadGate', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('reloads other tables after a second, and coalesces bursts', () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const g = createReloadGate(run);
+    g.changed('employees'); g.changed('jobs'); g.changed('employees');
+    vi.advanceTimersByTime(999);
+    expect(run).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes shift heartbeats wait 12 s, one reload for many, and lets another table bring it forward', () => {
+    vi.useFakeTimers();
+    const run = vi.fn();
+    const g = createReloadGate(run);
+    for (let i = 0; i < 5; i++) { g.changed('shifts'); vi.advanceTimersByTime(2000); }
+    expect(run).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(2000);
+    expect(run).toHaveBeenCalledTimes(1);
+    g.changed('shifts');
+    vi.advanceTimersByTime(500);
+    g.changed('work_items');
+    vi.advanceTimersByTime(1000);
+    expect(run).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(20_000);
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });

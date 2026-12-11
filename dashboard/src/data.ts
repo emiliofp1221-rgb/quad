@@ -50,8 +50,31 @@ export async function loadTimeline(db: SupabaseClient, employee: string): Promis
 
 let channels = 0;
 
+/** Delays before a reload: shifts writes a heartbeat every 15 s per running shift, so those wait longer. */
+export const RELOAD_DELAY_MS = 1000;
+export const SHIFTS_RELOAD_DELAY_MS = 12_000;
+
 /**
- * The snapshot, kept live: Realtime changes on LIVE_TABLES reload it (at most once a second), a 60-second poll covers a
+ * Coalesces change events into reloads. One reload is pending at a time; a change on `shifts` waits 12 s, any other
+ * table 1 s, and a pending slow reload is brought forward when a faster change arrives.
+ */
+export function createReloadGate(run: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let due = Infinity;
+  return {
+    changed(table: string) {
+      const at = Date.now() + (table === 'shifts' ? SHIFTS_RELOAD_DELAY_MS : RELOAD_DELAY_MS);
+      if (timer !== undefined && due <= at) return;
+      clearTimeout(timer);
+      due = at;
+      timer = setTimeout(() => { timer = undefined; due = Infinity; run(); }, at - Date.now());
+    },
+    cancel() { clearTimeout(timer); timer = undefined; due = Infinity; },
+  };
+}
+
+/**
+ * The snapshot, kept live: Realtime changes on LIVE_TABLES reload it (at most once a second, or every 12 s for `shifts`), a 60-second poll covers a
  * dropped socket, and returning to the tab reloads at once. A failed reload keeps the last snapshot and sets `error`.
  */
 export function useNotebook(db: SupabaseClient) {
@@ -71,17 +94,16 @@ export function useNotebook(db: SupabaseClient) {
   }, [db]);
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const soon = () => { timer ??= setTimeout(() => { timer = undefined; void reload(); }, 1000); };
+    const gate = createReloadGate(() => void reload());
     void reload();
     const ch = db.channel(`notebook-${++channels}`);
-    for (const table of LIVE_TABLES) ch.on('postgres_changes', { event: '*', schema: 'public', table }, soon);
+    for (const table of LIVE_TABLES) ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => gate.changed(table));
     ch.subscribe();
     const poll = setInterval(() => void reload(), 60_000);
     const onVisible = () => { if (document.visibilityState === 'visible') void reload(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      clearTimeout(timer);
+      gate.cancel();
       clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisible);
       void db.removeChannel(ch);

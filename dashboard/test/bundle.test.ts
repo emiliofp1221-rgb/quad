@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,9 +10,11 @@ const dashboard = fileURLToPath(new URL('..', import.meta.url));
 const rolesDir = fileURLToPath(new URL('../../company/roles/', import.meta.url));
 const anon = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ iss: 'supabase', role: 'anon' })).toString('base64url')}.c2lnbmF0dXJl`;
 
+const out = mkdtempSync(join(tmpdir(), 'dash-'));
+afterAll(() => rmSync(out, { recursive: true, force: true }));
+
 describe('the shipped bundle', () => {
   it('built with real-shaped settings, holds the role names but no role prompts and no secrets', () => {
-    const out = mkdtempSync(join(tmpdir(), 'dash-'));
     execFileSync(process.execPath, [join(dashboard, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'silent'], {
       cwd: dashboard, env: { ...process.env, VITE_SUPABASE_URL: 'https://abcdefghij.supabase.co', VITE_SUPABASE_ANON_KEY: anon },
     });
