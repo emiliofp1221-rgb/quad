@@ -3,14 +3,16 @@ import type { EventRow, RoleMap, Snapshot, WorkItem } from '../src/types';
 export const NOW = new Date('2026-12-10T13:56:00Z');
 
 export const ROLES: RoleMap = new Map([
-  ['ceo', { title: 'CEO', team: 'leadership', model: 'opus' }],
-  ['chief-of-staff', { title: 'Chief of staff', team: 'leadership', model: 'opus' }],
-  ['product-manager', { title: 'Product manager', team: 'product', model: 'opus' }],
-  ['engineer', { title: 'Engineer', team: 'engineering', model: 'opus' }],
-  ['code-reviewer', { title: 'Code reviewer', team: 'review-board', model: 'opus' }],
-  ['security-reviewer', { title: 'Security reviewer', team: 'review-board', model: 'fable' }],
-  ['qa-tester', { title: 'QA tester', team: 'quality', model: 'sonnet' }],
-  ['design-critic', { title: 'Design critic', team: 'design', model: 'opus' }],
+  ['ceo', { title: 'CEO', team: 'leadership', model: 'opus', max_turns: 60, budget: 600_000, owns_checks: ['ceo-approval'],
+    routines: [{ name: 'decide-pitches', every: 'daily 13:00' }, { name: 'weekly-plan', every: 'weekly mon 09:00' }] }],
+  ['chief-of-staff', { title: 'Chief of staff', team: 'leadership', model: 'opus', max_turns: 40, budget: 300_000,
+    routines: [{ name: 'daily-summary', every: 'daily 22:00' }, { name: 'weekly-retro', every: 'weekly fri 20:00' }] }],
+  ['product-manager', { title: 'Product manager', team: 'product', model: 'opus', max_turns: 60, budget: 500_000 }],
+  ['engineer', { title: 'Engineer', team: 'engineering', model: 'opus', headcount: 3, max_turns: 150, budget: 1_500_000, needs: ['browser', 'local-db'] }],
+  ['code-reviewer', { title: 'Code reviewer', team: 'review-board', model: 'opus', max_turns: 60, budget: 600_000, owns_checks: ['code-review'] }],
+  ['security-reviewer', { title: 'Security reviewer', team: 'review-board', model: 'fable', max_turns: 60, budget: 600_000, owns_checks: ['security'] }],
+  ['qa-tester', { title: 'QA tester', team: 'quality', model: 'sonnet', max_turns: 100, budget: 800_000, owns_checks: ['tests'], needs: ['browser', 'local-db'] }],
+  ['design-critic', { title: 'Design critic', team: 'design', model: 'opus', max_turns: 40, budget: 400_000, owns_checks: ['design'] }],
 ]);
 
 const item = (id: number, title: string, stage: WorkItem['stage'], updated: string, extra: Partial<WorkItem> = {}): WorkItem =>
@@ -45,15 +47,16 @@ export const SNAP: Snapshot = {
     item(12, 'Counselor invites', 'checks', '2026-12-10T13:30:00Z', { kind: 'change', owner: 'engineer-2', pr: 31 }),
     item(8, 'Clearer sign-in email', 'released', '2026-12-09T15:00:00Z', { kind: 'bug' }),
     item(9, 'School list fix', 'released', '2026-12-08T15:00:00Z', { kind: 'bug' }),
-    item(7, 'Old idea', 'rejected', '2026-12-07T15:00:00Z'),
-    item(5, 'Ancient release', 'released', '2026-11-20T15:00:00Z', { kind: 'change' }),
+    item(7, 'Study streaks with badges', 'rejected', '2026-12-07T15:00:00Z'),
+    item(6, 'Scholarship finder', 'parked', '2026-12-06T13:00:00Z'),
+    item(5, 'Export the student list', 'released', '2026-11-20T15:00:00Z', { kind: 'change' }),
   ],
   reviews: [
     { id: 1, work_item: 12, check_name: 'code-review', reviewer: 'code-reviewer', verdict: 'block',
-      findings: [{ where: 'src/lib/invites.ts:40', why: 'No rate limit on invites', fix: 'Add one' }], commit_sha: 'a1', created_at: '2026-12-10T12:00:00Z' },
+      findings: [{ where: 'src/lib/invites.ts:40', why: 'Nothing limits how many invites one counselor sends, so one account could email thousands of addresses.', fix: 'Allow 10 invites a minute per counselor, and say so in the dialog.' }], commit_sha: 'a1', created_at: '2026-12-10T12:00:00Z' },
     { id: 2, work_item: 12, check_name: 'tests', reviewer: 'qa-tester', verdict: 'pass', findings: [], commit_sha: 'a1', created_at: '2026-12-10T12:10:00Z' },
     { id: 3, work_item: 12, check_name: 'design', reviewer: 'design-critic', verdict: 'block',
-      findings: [{ where: 'Invite dialog', why: 'Too small', fix: 'Bigger', ruling: 'refuted' }], commit_sha: 'a1', created_at: '2026-12-10T12:20:00Z' },
+      findings: [{ where: 'Invite dialog', why: 'Too narrow for 50 addresses on a laptop.', fix: 'Make it as wide as the page content.', ruling: 'refuted' }], commit_sha: 'a1', created_at: '2026-12-10T12:20:00Z' },
   ],
   jobs: [
     { id: 40, role: 'code-reviewer', employee: 'code-reviewer', work_item: 12, kind: 'check:code-review', state: 'running', created_at: '2026-12-10T13:40:00Z', started_at: '2026-12-10T13:47:00Z' },
@@ -61,8 +64,8 @@ export const SNAP: Snapshot = {
     { id: 42, role: 'engineer', employee: 'engineer-1', work_item: 15, kind: 'build', state: 'running', created_at: '2026-12-10T13:40:00Z', started_at: '2026-12-10T13:44:00Z' },
   ],
   decisions: [
-    { id: 3, work_item: 13, decided_by: 'ceo', what: 'Build the weekly summary for counselors', why: 'Counselors asked for it in three interviews.', created_at: '2026-12-10T13:00:00Z' },
-    { id: 2, work_item: 7, decided_by: 'ceo', what: 'Drop the old idea', why: 'Nobody asked for it.', created_at: '2026-12-09T10:00:00Z' },
+    { id: 3, work_item: 13, decided_by: 'ceo', what: 'approve #13', why: 'Counselors asked for it in three interviews.', created_at: '2026-12-10T13:00:00Z' },
+    { id: 2, work_item: 7, decided_by: 'ceo', what: 'reject #7', why: 'Nobody asked for it, and badges pull students toward streaks instead of deadlines.', created_at: '2026-12-09T10:00:00Z' },
   ],
   report: {
     by_employee: [

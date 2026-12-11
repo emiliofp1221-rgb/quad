@@ -46,13 +46,13 @@ describe('UsageTables', () => {
 
 describe('Timeline', () => {
   it("lists one employee's events by shift, newest first", () => {
-    const h = html(<Timeline name="Engineer 1" events={EVENTS} timeZone="UTC" onClose={() => {}} />);
+    const h = html(<Timeline name="Engineer 1" events={EVENTS} timeZone="UTC" />);
     for (const s of ['Engineer 1: recent activity', 'Shift 77', 'Shift 70', '1:55 pm', 'Edit src/app/EssayPage.tsx',
-      'Blocked: Bash printenv — Reading the environment is not allowed.', 'Close']) expect(h, s).toContain(s);
+      'Blocked: Bash printenv — Reading the environment is not allowed.', 'blocked']) expect(h, s).toContain(s);
     expect(h.indexOf('Shift 77')).toBeLessThan(h.indexOf('Shift 70'));
   });
 
   it('says when nothing is recorded', () => {
-    expect(html(<Timeline name="QA tester" events={[]} onClose={() => {}} />)).toContain('Nothing recorded yet.');
+    expect(html(<Timeline name="QA tester" events={[]} />)).toContain('Nothing recorded yet.');
   });
 });

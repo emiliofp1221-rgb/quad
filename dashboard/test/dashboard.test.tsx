@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { Dashboard, type DashboardProps } from '../src/Dashboard';
 import type { Actions } from '../src/actions';
-import { EVENTS, NOW, ROLES, SNAP } from './fixture';
+import { NOW, ROLES, SNAP } from './fixture';
 import { html } from './html';
 
 const actions: Actions = { setPaused: async () => {}, boost: async () => new Date(), endBoost: async () => {}, setCap: async () => {} };
-const base: DashboardProps = { snap: SNAP, roles: ROLES, now: NOW, timeZone: 'UTC', actions, timeline: null, onTimeline: () => {}, onSignOut: () => {} };
+const base: DashboardProps = { snap: SNAP, roles: ROLES, now: NOW, timeZone: 'UTC', actions, onSignOut: () => {} };
 const withSettings = (s: Partial<DashboardProps['snap']['settings']>) => ({ ...SNAP, settings: { ...SNAP.settings, ...s } });
 
 describe('Dashboard', () => {
@@ -14,7 +14,7 @@ describe('Dashboard', () => {
     for (const s of ['Quad Co. control room', 'Thu 10 Dec, 1:56 pm', 'Pause company', 'Sign out', 'Working now', '5 / 8',
       'Everyone, right now', 'Engineer 2', 'Building Quad to check the change works', '#16 Faster school search', '1:20',
       'Checks before going live', '#12 Counselor invites (PR 31)', 'Reviewing now', 'Passed', 'Waiting', 'Idea board', 'Debating · 2',
-      'Shipped · 2', 'Usage and limits', 'Decision log', '#13 · Build the weekly summary for counselors', 'By employee']) expect(h, s).toContain(s);
+      'Shipped · 2', 'Usage and limits', 'Decision log', '#13</a> · Approved: Weekly summary for counselors', 'By employee']) expect(h, s).toContain(s);
     expect(h).not.toContain('The company is paused');
     expect(h).not.toContain('Releases are paused');
     expect(h).not.toContain('recent activity');
@@ -37,8 +37,10 @@ describe('Dashboard', () => {
     expect(h).toContain('Production deploys are not reported to GitHub.');
   });
 
-  it("opens the chosen employee's timeline", () => {
-    expect(html(<Dashboard {...base} timeline={{ employee: 'engineer-1', events: EVENTS }} />)).toContain('Engineer 1: recent activity');
+  it('links every name, idea and change in review to its own page', () => {
+    const h = html(<Dashboard {...base} />);
+    for (const s of ['href="#/employee/engineer-2"', 'href="#/item/12"', 'href="#/item/10"', 'href="#/item/13"', 'href="#/history/ideas"',
+      'href="#/history/decisions"', 'href="#/history"', 'href="#/company"', 'aria-current="page">Overview']) expect(h, s).toContain(s);
   });
 
   it('keeps the last snapshot on screen when a reload fails', () => {

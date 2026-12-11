@@ -4,6 +4,6 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_ANON_KEY?: string;
 }
 declare module 'virtual:roles' {
-  const roles: [string, { title: string; team: string; model: string }][];
+  const roles: [string, import('./types').RoleInfo][];
   export default roles;
 }

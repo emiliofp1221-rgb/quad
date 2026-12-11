@@ -67,7 +67,7 @@ describe('derive', () => {
       'Edit src/app/EssayPage.tsx',
       'The essay page needs a narrower column on phones.',
       'Blocked: Bash printenv — Reading the environment is not allowed.',
-      'Shift ended (success)',
+      'Finished the shift',
     ]);
   });
 

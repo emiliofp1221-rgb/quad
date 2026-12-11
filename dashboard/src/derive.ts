@@ -137,7 +137,7 @@ export function eventText(e: EventRow): string {
   const what = [e.tool, e.target].filter(Boolean).join(' ');
   if (e.kind === 'tool') return what;
   if (e.kind === 'deny') return `Blocked: ${[what, e.text].filter(Boolean).join(' — ')}`;
-  if (e.kind === 'end') return `Shift ended (${e.text ?? 'no reason given'})`;
+  if (e.kind === 'end') return e.text === 'success' ? 'Finished the shift' : `Shift ended (${e.text ?? 'no reason given'})`;
   return e.text ?? what;
 }
 
