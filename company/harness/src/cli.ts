@@ -1,4 +1,4 @@
-import { readFile, mkdtemp, mkdir, writeFile, readdir, lstat, copyFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import { realGitHub, noGitHub } from './github.js';
 import { dispatch } from './dispatch.js';
 import { runShift } from './shift.js';
 import { makeRelease } from './release.js';
+import { applyMigrations } from './apply.js';
 import { supabaseSandbox } from './sandbox-supabase.js';
 import { compactAfterBackup, exportTables } from './nightly.js';
 import { enqueue, PRIORITY } from './jobs.js';
@@ -47,7 +48,7 @@ async function ensureClone(dir: string) {
 try {
   switch (cmd) {
     case 'dispatch':
-      console.log(JSON.stringify(await dispatch({ sql, gh, roles, roleErrors: errors })));
+      console.log(JSON.stringify(await dispatch({ sql, gh, roles, roleErrors: errors, cfg })));
       break;
     case 'shift': {
       await ensureClone(workDir);
@@ -62,29 +63,11 @@ try {
           env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' },
           mainMigrations: () => gh.mainMigrations(),
         }),
-        applyMigrations: async (dir) => {
+        applyMigrations: async (main, pending) => {
           if (!env.QUAD_DB_URL) throw new Error('QUAD_DB_URL is not set, so migrations cannot be applied');
-          // The PR's own supabase/ folder is never the workdir: its config.toml and .env would load next to the password.
-          // Build a project folder here from a config the harness writes and the vetted regular .sql files only.
-          const proj = await mkdtemp(join(tmpdir(), 'quad-db-push-'));
-          try {
-            await mkdir(join(proj, 'supabase/migrations'), { recursive: true });
-            await writeFile(join(proj, 'supabase/config.toml'), 'project_id = "quad-release"\n');
-            const src = join(dir, 'supabase/migrations');
-            for (const name of (await readdir(src)).filter(n => /\.sql$/i.test(n))) {
-              const st = await lstat(join(src, name));
-              if (!st.isFile()) throw new Error(`${name} is not a regular file, so migrations cannot be applied`);
-              await copyFile(join(src, name), join(proj, 'supabase/migrations', name));
-            }
-            // The password travels in PGPASSWORD, never in argv. cwd is the harness's own package folder, no npx.
-            const url = new URL(env.QUAD_DB_URL);
-            const password = decodeURIComponent(url.password);
-            url.password = '';
-            await exec(join(pkg, 'node_modules/.bin/supabase'), ['db', 'push', '--workdir', proj, '--db-url', url.toString(), '--yes'],
-              { cwd: pkg, env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '', PGPASSWORD: password }, timeout: 10 * 60_000 });
-          } finally {
-            await rm(proj, { recursive: true, force: true });
-          }
+          // A harness-written project folder (main's files plus the pending ones), a dump to the backups repo first.
+          await applyMigrations({ supabaseBin: join(pkg, 'node_modules/.bin/supabase'), cwd: pkg, dbUrl: env.QUAD_DB_URL,
+            env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' }, backup: (name, gz) => gh.saveBackup(name, gz) }, main, pending);
         },
       });
       // An empty LIVE_URL must not look like a failed deploy and trigger a revert: refuse, and say why.

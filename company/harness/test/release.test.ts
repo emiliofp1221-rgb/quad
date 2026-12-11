@@ -97,10 +97,12 @@ describe('release', () => {
     const log: string[] = [];
     const gh = migrationPr('2027_x.sql', dir, log);
     const applied: string[] = [];
-    expect(await makeRelease(await deps(gh, { applyMigrations: async (d: string) => { applied.push(d); } }))(await item(), 'release-manager'))
+    // I2: apply gets main's migrations plus the pending files read from the checkout, never the PR's folder itself.
+    expect(await makeRelease(await deps(gh, { applyMigrations: async (main: { name: string }[], pending: { name: string; sql: string }[]) => {
+      applied.push(`${main.length} on main; ${pending.map(f => `${f.name}:${f.sql}`).join()}`); } }))(await item(), 'release-manager'))
       .toMatch(/Released #1/);
     expect(log).toEqual(['checkoutPr 7@sha1']);
-    expect(applied).toEqual([dir]);
+    expect(applied).toEqual([`0 on main; supabase/migrations/2027_x.sql:${NOTES_SQL}`]);
     expect(gh.calls).toEqual(['merge 7@sha1']);
   });
 
@@ -155,27 +157,40 @@ describe('release safety', () => {
     expect(beats).toBe(3);
   });
 
-  it('a failed revert marks the item broken, raises an alert and queues a top-priority fix for the release manager', async () => {
+  it('a failed revert marks the item broken, raises an alert and queues a top-priority revert for the release manager', async () => {
     await passAll();
     const gh = fakeGitHub({ productionStatus: async () => 'failure', revert: async () => { throw new Error('git failed: conflict'); } });
     expect(await rel(gh)).toMatch(/revert .* failed too/);
     expect((await item()).stage).toBe('broken');
     expect((await alerts())[0]).toMatch(/revert of merged1 failed too: Error: git failed: conflict/);
-    expect(await jobs()).toEqual(['release-manager:fix/10']);
+    expect(await jobs()).toEqual(['release-manager:revert/10']); // I4: the job uses the revert tool, with its own hint
+    expect((await item()).merged_sha).toBe('merged1');
   });
 
-  it('a deploy check that throws is treated as a failed release and reverted', async () => {
+  it('I9: a deploy check that throws is unobservable: nothing is reverted, releases pause, a check is queued', async () => {
     await passAll();
     const gh = fakeGitHub({ productionStatus: async () => { throw new Error('API down'); } });
-    expect(await rel(gh)).toMatch(/reverted/);
-    expect(gh.calls).toEqual(['merge 7@sha1', 'revert merged1']);
+    expect(await rel(gh)).toMatch(/Nothing was reverted/);
+    expect(gh.calls).toEqual(['merge 7@sha1']);
+    expect(await jobs()).toEqual(['release-manager:release/10']);
   });
 
-  it('CI that failed sends a fix to the builder and stops, without a retry', async () => {
+  it('I12: CI that failed is re-run once; failing again sends a fix to the builder and stops, without a retry', async () => {
     await passAll();
     const gh = fakeGitHub({ ciState: async () => 'failure' });
+    expect(await rel(gh)).toMatch(/running again/);
+    expect(gh.calls).toEqual(['rerun sha1']);
+    expect(await jobs()).toEqual(['release-manager:release/10']);
+    await sql.q("update jobs set state = 'done'");
     expect(await rel(gh)).toMatch(/CI failed/);
-    expect(gh.calls).toEqual([]);
+    expect(gh.calls).toEqual(['rerun sha1']);
+    expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']);
+  });
+
+  it('I12: with no failed run to re-run, CI failure goes straight to the builder', async () => {
+    await passAll();
+    const gh = fakeGitHub({ ciState: async () => 'failure', rerunFailedCi: async () => false });
+    expect(await rel(gh)).toMatch(/CI failed/);
     expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']);
   });
 
@@ -193,7 +208,8 @@ describe('release safety', () => {
   });
 
   it('refuses a PR that touches only locked files for the lock, before anything else', async () => {
-    for (const path of ['company/harness/src/shift.ts', 'Company/Harness/src/shift.ts', '.GitHub/workflows/ci.yml']) {
+    for (const path of ['company/harness/src/shift.ts', 'Company/Harness/src/shift.ts', '.GitHub/workflows/ci.yml', '.claude/settings.json', '.mcp.json']) {
+      await sql.q("update work_items set stage = 'checks'"); // each refusal sends the item back to build
       const gh = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path, additions: 1, deletions: 0 }] }) });
       await expect(rel(gh)).rejects.toThrow(/touches locked files/);
       expect(gh.calls).toEqual([]);
@@ -243,7 +259,10 @@ describe('release migrations', () => {
     const dir = await prHead('2027_x.sql', 'create table notes (id int);\ndelete from essays;');
     await expect(rel(pr(dir, ['supabase/migrations/2027_x.sql']), apply)).rejects.toThrow(/delete from essays.*only add/s);
     expect(order).toEqual(['checkout', 'diff']);
-    expect(await alerts()).toEqual([]);
+    // I4: the refusal goes back to the builder, with the reason, instead of stranding the item in checks.
+    expect(await alerts()).toEqual([expect.stringMatching(/^Release of PR #7 refused: .*delete from essays.*Sent back to engineer-1\.$/s)]);
+    expect((await item()).stage).toBe('build');
+    expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']);
   });
 
   it('applies a vetted migration after the scan and before the merge', async () => {
@@ -264,14 +283,14 @@ describe('release migrations', () => {
       return 'On a copy of main\'s database, the migrations change table public.essays.';
     } };
     const gh = pr(dir, ['supabase/migrations/2027_x.sql', 'supabase/migrations/sub/2027_y.sql']);
-    for (let n = 0; n < 2; n++) {
-      await expect(makeRelease(await deps(gh, sandbox))(await item(), 'release-manager', () => { beats++; })).rejects.toThrow(/change table public\.essays.*only add/s);
-    }
-    expect(order).toEqual(['checkout', 'diff', 'sandbox', 'checkout', 'diff', 'sandbox']);
+    await expect(makeRelease(await deps(gh, sandbox))(await item(), 'release-manager', () => { beats++; })).rejects.toThrow(/change table public\.essays.*only add/s);
+    expect(order).toEqual(['checkout', 'diff', 'sandbox']);
     expect(seen[0]).toEqual([`supabase/migrations/2027_x.sql:${NOTES_SQL}`]);
     expect(beats).toBeGreaterThanOrEqual(2);
-    expect(await alerts()).toEqual([`The migration sandbox refused PR #7 (sha1): On a copy of main's database, the migrations change table public.essays. Nothing was applied or merged.`]);
-    expect((await item()).stage).toBe('checks');
+    // I4: a semantic refusal is the change's fault: back to the builder with the sandbox's reason, one alert.
+    expect(await alerts()).toEqual([expect.stringMatching(/^Release of PR #7 refused: The migration sandbox refused PR #7 \(sha1\): On a copy of main's database, the migrations change table public\.essays\. .*Nothing was applied or merged\./s)]);
+    expect((await item()).stage).toBe('build');
+    expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']);
   });
 
   it('a sandbox that cannot be built refuses the release (fails closed) and alerts once', async () => {
@@ -296,24 +315,141 @@ describe('release migrations', () => {
   it('checks row level security against the policies of every migration in the change', async () => {
     const dir = await prHead('2027_a.sql', 'create table notes (id int, user_id uuid); alter table notes enable row level security;');
     await expect(rel(pr(dir, ['supabase/migrations/2027_a.sql']), apply)).rejects.toThrow(/no permissive create policy/);
-    await writeFile(join(dir, 'supabase/migrations/2027_b.sql'), 'create policy p on notes for select using (auth.uid() = user_id);');
-    expect(await rel(pr(dir, ['supabase/migrations/2027_a.sql', 'supabase/migrations/2027_b.sql']), apply)).toMatch(/Released #1/);
-    expect(await summary()).toMatch(/with 2 migration/);
+    // The vetter still reads row level security across every file of the change; I2 then allows one pending file per change.
+    await sql.q("update work_items set stage = 'checks'");
+    await writeFile(join(dir, 'supabase/migrations/2028_b.sql'), 'create policy p on notes for select using (auth.uid() = user_id);');
+    await expect(rel(pr(dir, ['supabase/migrations/2027_a.sql', 'supabase/migrations/2028_b.sql']), apply)).rejects.toThrow(/adds 2 migrations.*one file/s);
+    await sql.q("update work_items set stage = 'checks'");
+    const one = await prHead('2027_a.sql', 'create table notes (id int, user_id uuid); alter table notes enable row level security;\n'
+      + 'create policy p on notes for select using (auth.uid() = user_id);');
+    expect(await rel(pr(one, ['supabase/migrations/2027_a.sql']), apply)).toMatch(/Released #1/);
+    expect(await summary()).toMatch(/with 1 migration/);
   });
 
   it('refuses a supabase folder that is a link, a link anywhere under it, and a case variant of it', async () => {
     const real = await prHead('2027_x.sql', NOTES_SQL);
     const linked = await mkdtemp(join(tmpdir(), 'rel-'));
     await symlink(join(real, 'supabase'), join(linked, 'supabase'));
+    const again = () => sql.q("update work_items set stage = 'checks'"); // each refusal sends the item back to build (I4)
     await expect(rel(pr(linked, ['supabase/migrations/2027_x.sql']), apply)).rejects.toThrow(/supabase\/ is not a real folder/);
+    await again();
     const inner = await prHead('2027_x.sql', NOTES_SQL);
     await symlink('/etc', join(inner, 'supabase/seed'));
     await expect(rel(pr(inner, ['supabase/config.toml']), apply)).rejects.toThrow(/supabase\/seed is a link/);
+    await again();
     const migLink = await prHead('2027_x.sql', NOTES_SQL);
     await rm(join(migLink, 'supabase/migrations'), { recursive: true });
     await symlink(join(real, 'supabase/migrations'), join(migLink, 'supabase/migrations'));
     await expect(rel(pr(migLink, ['supabase/migrations/2027_x.sql']), apply)).rejects.toThrow(/supabase\/migrations\/ is not a real folder/);
+    await again();
     await expect(rel(pr(real, ['Supabase/migrations/2027_x.sql']), apply)).rejects.toThrow(/only in case/);
     expect(order).not.toContain('apply');
+    expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']); // one fix job: a second is not queued while one is open
+  });
+});
+
+describe('release recovery (I2, I9, M7)', () => {
+  const MAIN = [{ name: 'supabase/migrations/20270101000000_base.sql', sql: 'create table base (id int);' }];
+  const migPr = (dir: string, extra: Partial<Parameters<typeof fakeGitHub>[0]> = {}) => fakeGitHub({
+    prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'supabase/migrations/20270201000000_x.sql', additions: 1, deletions: 0 }] }),
+    checkoutPr: async () => dir, mainMigrations: async () => MAIN, ...extra,
+  });
+  const newDir = () => prHead('20270201000000_x.sql', NOTES_SQL);
+  beforeEach(passMigrationChecks);
+
+  it('I2: refuses, back to the builder, a migration that is not newer than main', async () => {
+    const dir = await prHead('20261201000000_x.sql', NOTES_SQL);
+    const applied: string[] = [];
+    const gh = migPr(dir, { prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'supabase/migrations/20261201000000_x.sql', additions: 1, deletions: 0 }] }) });
+    await expect(rel(gh, { applyMigrations: async () => { applied.push('x'); } })).rejects.toThrow(/not newer than main's newest migration \(20270101000000\).*Rebase/s);
+    expect(applied).toEqual([]);
+    expect(gh.calls).toEqual([]);
+    expect((await item()).stage).toBe('build');
+    expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']);
+  });
+
+  it('I2: a failed apply merges nothing and sends the change back to its builder', async () => {
+    const gh = migPr(await newDir());
+    await expect(rel(gh, { applyMigrations: async () => { throw new Error('could not create unique index'); } }))
+      .rejects.toThrow(/Applying supabase\/migrations\/20270201000000_x\.sql to production failed: Error: could not create unique index/);
+    expect(gh.calls).toEqual([]);
+    expect((await item())).toMatchObject({ stage: 'build', applied_sha: null });
+    expect(await jobs()).toEqual(['engineer:fix@engineer-1/30']);
+  });
+
+  it('I2: applied but not merged is broken, with a retry that merges without applying again', async () => {
+    let fail = true;
+    const applied: number[] = [];
+    const gh = migPr(await newDir(), { merge: async () => { if (fail) throw new Error('405 Base branch was modified'); return 'merged1'; } });
+    const extra = { applyMigrations: async () => { applied.push(1); } };
+    expect(await rel(gh, extra)).toMatch(/applied but the merge failed.*broken/);
+    expect(await item()).toMatchObject({ stage: 'broken', applied_sha: 'sha1' });
+    expect(await jobs()).toEqual(['release-manager:release/10']);
+    expect(await alerts()).toEqual([expect.stringMatching(/migrations are applied to production, but its merge failed/)]);
+    // The retry: a broken item with applied_sha may be released; nothing is applied twice.
+    await sql.q("update jobs set state = 'done'");
+    fail = false;
+    expect(await rel(gh, extra)).toMatch(/Released #1/);
+    expect(applied).toEqual([1]);
+    expect(await item()).toMatchObject({ stage: 'released', applied_sha: null, merged_sha: 'merged1' });
+  });
+
+  it('I2: a retry refuses if the PR moved after its migrations were applied', async () => {
+    await sql.q("update work_items set stage = 'broken', applied_sha = 'sha0'");
+    await expect(rel(migPr(await newDir()))).rejects.toThrow(/applied from sha0, but PR #7 is now at sha1/);
+  });
+
+  it('I9: a deploy that is never reported is not reverted; releases pause until a deploy is seen working', async () => {
+    await passAll();
+    const missing = fakeGitHub({ productionStatus: async () => 'missing' });
+    expect(await rel(missing)).toMatch(/No production deployment was reported.*Nothing was reverted/s);
+    expect(missing.calls).toEqual(['merge 7@sha1']);
+    expect((await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused).toBe(true);
+    expect(await jobs()).toEqual(['release-manager:release/10']);
+    expect(await sql.q("select 1 from messages where kind = 'alert' and body like 'Releases are paused%'")).toHaveLength(1);
+    // Another item can't release meanwhile.
+    await sql.q("insert into work_items (kind, title, stage, author, owner, branch, pr) values ('idea','u','checks','ceo','engineer-2','w/2-u',8)");
+    const [w2] = await sql.q<WorkItem>('select * from work_items where id = 2');
+    await expect(makeRelease(await deps())(w2, 'release-manager')).rejects.toThrow(/Releases are paused/);
+    // M7: the re-check of the merged PR finds it deployed and working: released, and releases resume.
+    const merged = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'merged', files: [], mergeSha: 'merged1' }) });
+    expect(await rel(merged)).toMatch(/Released #1/);
+    expect(merged.calls).toEqual([]);
+    expect((await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused).toBe(false);
+  });
+
+  it('I9: a deploy still running at the deadline is not reverted either', async () => {
+    await passAll();
+    const gh = fakeGitHub({ productionStatus: async () => 'timeout' });
+    expect(await rel(gh)).toMatch(/did not finish in time.*Nothing was reverted/s);
+    expect(gh.calls).toEqual(['merge 7@sha1']);
+  });
+
+  it('I9: a failed live check while the previous deployment is down too is an outage: no revert', async () => {
+    await passAll();
+    const fetchFn = (async (u: URL) => String(u).startsWith('https://old.example') ? new Response('', { status: 503 }) : new Response('', { status: 502 })) as unknown as typeof fetch;
+    const gh = fakeGitHub({ previousProductionUrl: async () => 'https://old.example' });
+    expect(await rel(gh, { fetchFn })).toMatch(/previous deployment is down too.*Nothing was reverted/s);
+    expect(gh.calls).toEqual(['merge 7@sha1']);
+  });
+
+  it('I9: a failed live check while the previous deployment is protected (401) or up still reverts', async () => {
+    await passAll();
+    for (const old of [401, 200]) {
+      await sql.q("update work_items set stage = 'checks'");
+      const fetchFn = (async (u: URL) => String(u).startsWith('https://old.example')
+        ? new Response('<div id="root"></div>', { status: old }) : new Response('maintenance', { status: 200 })) as unknown as typeof fetch;
+      const gh = fakeGitHub({ previousProductionUrl: async () => 'https://old.example' });
+      expect(await rel(gh, { fetchFn })).toMatch(/reverted/);
+      expect(gh.calls).toEqual(['merge 7@sha1', 'revert merged1']);
+    }
+  });
+
+  it('M7: a merged PR left in checks by a dead release gets its deploy and live check, then is released', async () => {
+    await passAll();
+    const gh = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'merged', files: [], mergeSha: 'merged1' }) });
+    expect(await rel(gh)).toMatch(/Released #1 \(merged1\)/);
+    expect(gh.calls).toEqual([]);
+    expect(await item()).toMatchObject({ stage: 'released', merged_sha: 'merged1' });
   });
 });

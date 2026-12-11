@@ -12,7 +12,7 @@ export interface GitHubPort {
   /** The branch checked out in the employee's clone. */
   currentBranch(): Promise<string>;
   /** The employee's committed work compared with origin/main, plus whether uncommitted edits exist. Records the inspected commit for pushBranch. */
-  localChanges(): Promise<{ files: ChangedFile[]; diff: string; dirty: boolean }>;
+  localChanges(): Promise<{ files: ChangedFile[]; diff: string; dirty: boolean; messages: string }>;
   /** Shift start, before the employee runs. create=true: new branch from origin/main. create=false: the existing remote branch.
    *  Returns the commit checked out, read from the harness clone. */
   checkout(branch: string, create: boolean): Promise<string>;
@@ -20,7 +20,7 @@ export interface GitHubPort {
   pushBranch(branch: string, recordedBranch?: string): Promise<void>;
   openOrUpdatePr(branch: string, title: string, body: string): Promise<number>;
   /** files lists both sides of a rename. */
-  prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[] }>;
+  prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[]; mergeSha?: string | null }>;
   /** Checks out the PR head, which must be headSha, in a harness-owned clone and returns that directory. */
   checkoutPr(pr: number, headSha: string): Promise<string>;
   /** Paths whose content differs between origin/main and `sha`, from git in the harness-owned clone. */
@@ -33,7 +33,14 @@ export interface GitHubPort {
   ciState(sha: string): Promise<'success' | 'pending' | 'failure'>;
   merge(pr: number, headSha: string): Promise<string>;
   revert(sha: string): Promise<void>;
-  productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout'>;
+  /** 'missing': no production deployment record for the commit at all (the integration is off, or not reporting). */
+  productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout' | 'missing'>;
+  /** The URL of the newest successful production deployment of another commit, or null. */
+  previousProductionUrl(sha: string): Promise<string | null>;
+  /** Re-runs the failed jobs of the ci workflow for a commit. False if there was no failed run to re-run. */
+  rerunFailedCi(sha: string): Promise<boolean>;
+  /** Writes a file to the private backups repository, with a token scoped to that repository alone. */
+  saveBackup(path: string, content: Buffer): Promise<void>;
   dispatch(workflow: string, inputs: Record<string, string>): Promise<void>;
   /** Re-enables a workflow (PUT …/enable). GitHub disables scheduled workflows after 60 days without repository activity. */
   enableWorkflow(workflow: string): Promise<void>;
@@ -41,8 +48,14 @@ export interface GitHubPort {
   lastMainCommit(): Promise<Date | null>;
 }
 
+/** What the harness's token may do in quad (M3): push work branches, reverts and merges; open PRs; re-run and start
+ *  workflows; read CI and deployments. Nothing else, and no other repository. */
+export const REPO_PERMISSIONS = { contents: 'write', pull_requests: 'write', actions: 'write', checks: 'read', deployments: 'read', metadata: 'read' };
+
 export interface GitHubOptions {
   appId: string; privateKey: string; repo: string;
+  /** owner/name of the private backups repository. Default: <owner>/quad-company-backups. */
+  backupsRepo?: string;
   /** The harness-owned clone. Diffs, pushes, reverts and release checkouts happen only here. */
   harnessGitDir: string;
   /** The employee's clone. The harness never runs git against it: only `isolateAs` does, and the harness reads a bundle file the worker writes. */
@@ -162,6 +175,8 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
   const owner = o.repo.split('/')[0];
   const remote = o.remoteUrl ?? `https://github.com/${o.repo}.git`;
   const R = `/repos/${o.repo}`;
+  const repoName = o.repo.split('/')[1];
+  const backupsRepo = o.backupsRepo ?? `${owner}/quad-company-backups`;
   const gitTimeout = o.gitTimeoutMs ?? 300_000;
   let token: { value: string; expires: number } | null = null;
   let minting: Promise<string> | null = null;
@@ -200,13 +215,19 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
     return (res.status === 204 ? undefined : await res.json()) as T;
   }
 
+  /** An installation token for only `repos` and only `permissions` (M3): never every repository the App is on. */
+  async function mint(repos: string[], permissions: Record<string, string>) {
+    const j = jwt();
+    const inst = await api<{ id: number }>(`${R}/installation`, {}, j);
+    return api<{ token: string; expires_at: string }>(`/app/installations/${inst.id}/access_tokens`,
+      { method: 'POST', body: JSON.stringify({ repositories: repos, permissions }) }, j);
+  }
+
   /** The installation token. Concurrent callers share one mint; it is renewed 5 minutes before it expires. */
   function tok(): Promise<string> {
     if (token && token.expires - now() > 5 * 60_000) return Promise.resolve(token.value);
     minting ??= (async () => {
-      const j = jwt();
-      const inst = await api<{ id: number }>(`${R}/installation`, {}, j);
-      const t = await api<{ token: string; expires_at: string }>(`/app/installations/${inst.id}/access_tokens`, { method: 'POST' }, j);
+      const t = await mint([repoName], REPO_PERMISSIONS);
       token = { value: t.token, expires: Date.parse(t.expires_at) };
       return t.token;
     })().finally(() => { minting = null; });
@@ -293,6 +314,8 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
         files: parseNumstatZ(await hgit(['diff', '--numstat', ...DIFF, '-z', range])),
         diff: await hgit(['diff', ...DIFF, range]),
         dirty,
+        // Commit messages go to the public repository too, so the secret scan reads them (M2).
+        messages: await hgit(['log', '--no-show-signature', '--format=%B', 'origin/main..refs/company/work']),
       };
     },
     async checkout(branch, create) {
@@ -323,7 +346,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       return pr.number;
     },
     async prInfo(pr) {
-      const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number }>(`${R}/pulls/${pr}`);
+      const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number; merge_commit_sha?: string | null }>(`${R}/pulls/${pr}`);
       const files: ChangedFile[] = [];
       let listed = 0;
       for (let page = 1; page <= 30; page++) {
@@ -338,7 +361,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       }
       if (p.changed_files != null && listed < p.changed_files)
         throw new Error(`PR #${pr} changes ${p.changed_files} files but only ${listed} could be listed.`);
-      return { headSha: p.head.sha, state: p.merged ? 'merged' : (p.state as 'open' | 'closed'), files };
+      return { headSha: p.head.sha, state: p.merged ? 'merged' : (p.state as 'open' | 'closed'), files, mergeSha: p.merged ? p.merge_commit_sha ?? null : null };
     },
     async checkoutPr(pr, headSha) {
       if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error(`Bad commit id: ${headSha.slice(0, 50)}`);
@@ -404,11 +427,14 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       await hgit(['push', '--quiet', remote, 'HEAD:refs/heads/main'], true);
     },
     async productionStatus(sha, timeoutMs) {
+      if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
       const until = now() + timeoutMs;
+      let seen = false;
       while (now() < until) {
         try {
           const deps = await api<Array<{ id: number }>>(`${R}/deployments?sha=${sha}&environment=Production`);
           if (deps[0]) {
+            seen = true;
             const [st] = await api<Array<{ state: string }>>(`${R}/deployments/${deps[0].id}/statuses?per_page=1`);
             if (st?.state === 'success') return 'success';
             if (st && ['failure', 'error'].includes(st.state)) return 'failure';
@@ -416,7 +442,34 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
         } catch { /* a passing API error: keep polling until the deadline */ }
         await sleep(o.pollMs ?? 15_000);
       }
-      return 'timeout';
+      return seen ? 'timeout' : 'missing';
+    },
+    async previousProductionUrl(sha) {
+      const deps = await api<Array<{ id: number; sha: string }>>(`${R}/deployments?environment=Production&per_page=20`);
+      for (const d of deps.filter(x => x.sha !== sha)) {
+        const [st] = await api<Array<{ state: string; environment_url?: string; target_url?: string }>>(`${R}/deployments/${d.id}/statuses?per_page=1`);
+        if (st?.state === 'success') {
+          const u = st.environment_url || st.target_url;
+          return u && /^https:\/\//.test(u) ? u : null;
+        }
+      }
+      return null;
+    },
+    async rerunFailedCi(sha) {
+      if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
+      const r = await api<{ workflow_runs: Array<{ id: number; name: string; conclusion: string | null }> }>(
+        `${R}/actions/runs?head_sha=${sha}&per_page=20`);
+      const failed = r.workflow_runs.find(w => w.name === 'ci' && w.conclusion === 'failure');
+      if (!failed) return false;
+      await api(`${R}/actions/runs/${failed.id}/rerun-failed-jobs`, { method: 'POST' });
+      return true;
+    },
+    async saveBackup(path, content) {
+      if (!/^[a-z0-9][a-z0-9/_.-]*$/i.test(path) || path.includes('..')) throw new Error(`Bad backup path: ${path.slice(0, 80)}`);
+      // A token for the backups repository alone, with contents only: never the token that can write quad.
+      const t = await mint([backupsRepo.split('/')[1]], { contents: 'write' });
+      await api(`/repos/${backupsRepo}/contents/${path}`, { method: 'PUT',
+        body: JSON.stringify({ message: `Backup ${path}`, content: content.toString('base64') }) }, t.token);
     },
     async dispatch(workflow, inputs) {
       await api(`${R}/actions/workflows/${workflow}/dispatches`, { method: 'POST', body: JSON.stringify({ ref: 'main', inputs }) });
@@ -444,6 +497,7 @@ export function noGitHub(workDir: string): GitHubPort {
         files: parseNumstatZ(await git(['diff', '--numstat', ...DIFF, '-z', 'origin/main...HEAD'])),
         diff: await git(['diff', ...DIFF, 'origin/main...HEAD']),
         dirty: (await git(['status', '--porcelain'])).trim().length > 0,
+        messages: await git(['log', '--format=%B', 'origin/main..HEAD']),
       };
     },
     async checkout(branch, create) {
@@ -452,6 +506,7 @@ export function noGitHub(workDir: string): GitHubPort {
       return (await git(['rev-parse', 'HEAD'])).trim();
     },
     pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, productionStatus: off,
+    previousProductionUrl: off, rerunFailedCi: off, saveBackup: off,
     async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
     async enableWorkflow(workflow) { console.log(`[local] would enable ${workflow}`); },
     lastMainCommit: async () => null,

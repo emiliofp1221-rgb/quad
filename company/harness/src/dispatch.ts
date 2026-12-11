@@ -1,7 +1,9 @@
 import type { Sql } from './db.js';
 import type { GitHubPort } from './github.js';
-import { type Role, employeeIds } from './roles.js';
-import type { Job } from './types.js';
+import { type Role, employeeIds, roleIdOf } from './roles.js';
+import type { Job, WorkItem } from './types.js';
+import type { ChecksConfig } from './checks.js';
+import { evaluate, type Ctx } from './actions.js';
 import { readGate, getSettings, readUsage, hasHeadroom, tokensToday } from './governor.js';
 import { enqueue, PRIORITY, alertOnce } from './jobs.js';
 import { BOUND_KINDS } from './shift.js';
@@ -26,7 +28,9 @@ export function lastDue(every: string, now: Date): Date {
   return t <= now ? t : at(Y, M - 1, clamp(Y, M - 1));
 }
 
-type Deps = { sql: Sql; gh: GitHubPort; roles: Map<string, Role>; roleErrors?: { file: string; error: string }[]; now?: () => Date };
+type Deps = { sql: Sql; gh: GitHubPort; roles: Map<string, Role>; roleErrors?: { file: string; error: string }[]; now?: () => Date;
+  /** checks.json: the hourly sweep re-evaluates items waiting in checks. Without it the sweep skips them. */
+  cfg?: ChecksConfig };
 
 const alert = (sql: Sql, body: string) => alertOnce(sql, body);
 const DAY = 86_400_000;
@@ -99,6 +103,48 @@ async function failOrphans(d: Deps) {
   if (failed.length) await alert(d.sql, `Failed ${failed.length} queued job(s) whose role or employee no longer exists: ${failed.join(', ').slice(0, 500)}.`);
 }
 
+/** The job that moves an item on from a stage, when nothing is queued for it. */
+function stageJob(w: WorkItem): { role: string; kind: string; employee?: string; priority: number } | null {
+  if (w.stage === 'build') return w.owner ? { role: roleIdOf(w.owner), kind: 'fix', employee: w.owner, priority: PRIORITY.fix } : { role: 'engineer', kind: 'build', priority: PRIORITY.work };
+  if (w.stage === 'plan') return w.plan && w.size !== 'small' && !w.tech_plan ? { role: 'architect', kind: 'tech-plan', priority: PRIORITY.work } : { role: 'product-manager', kind: 'plan', priority: PRIORITY.work };
+  if (w.stage === 'design') return { role: 'product-designer', kind: 'design', priority: PRIORITY.work };
+  return null;
+}
+
+/**
+ * I4: hourly, nothing stays stranded.
+ * - checks with no open job: evaluate again (owed checks get jobs; all passed gets a release job).
+ * - build, plan or design untouched for 24 hours with no open job: the stage's job again.
+ * - broken: an alert to the owner, once a week.
+ */
+async function sweep(d: Deps, now: Date) {
+  if (!(await due(d.sql, 'sweep', 3_600_000, now))) return;
+  const items = await d.sql.q<WorkItem>(
+    `select * from work_items w where stage in ('checks','build','plan','design','broken')
+        and not exists (select 1 from jobs j where j.work_item = w.id and j.state in ('queued','running')) order by id`);
+  const ctx = { sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, employee: 'engine', role: undefined, release: async () => '' } as unknown as Ctx;
+  for (const w of items) {
+    try {
+      if (w.stage === 'checks') {
+        if (!d.cfg || !w.pr) continue;
+        const info = await d.gh.prInfo(w.pr);
+        if (info.state === 'closed') await alert(d.sql, `#${w.id} waits in checks, but PR #${w.pr} was closed. Reopen it or move the item on.`);
+        else await evaluate(ctx, w);
+      } else if (w.stage === 'broken') {
+        await alert(d.sql, `#${w.id} "${w.title}" is broken${w.applied_sha ? ': its migrations are applied to production but its PR is not merged'
+          : w.merged_sha ? `: its release failed and ${w.merged_sha.slice(0, 7)} may still be on main` : ''}. Fix it by hand, or have the chief of staff reopen it.`);
+      } else if (new Date(w.updated_at).getTime() < now.getTime() - DAY) {
+        const j = stageJob(w);
+        if (!j || !d.roles.has(j.role)) continue;
+        await enqueue(d.sql, { ...j, work_item: w.id, note: `#${w.id} sat in ${w.stage} for a day with nothing queued. Pick it up where it stopped.` });
+        await d.sql.q('update work_items set updated_at = $2 where id = $1', [w.id, now]);
+      }
+    } catch (e) {
+      console.error(`sweep: #${w.id}: ${String(e).slice(0, 200)}`);
+    }
+  }
+}
+
 /** I5 and I6: once a day, re-enable the scheduled workflows (GitHub disables them after 60 days without repository
  *  activity, and the nightly backup's pushes go to another repo), warn when main has been quiet for 45 days, and warn
  *  when the notebook nears the free tier's limit. */
@@ -144,6 +190,7 @@ async function run(d: Deps, now: Date) {
   await breaker(sql, now);
   await failOrphans(d);
   await daily(d, now);
+  await sweep(d, now);
 
   // 1. Reap shifts that stopped reporting.
   const cutoff = new Date(now.getTime() - REAP_MS);

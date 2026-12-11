@@ -74,7 +74,7 @@ describe('realGitHub API', () => {
   it('gets an installation token, then reads a PR, its files and CI', async () => {
     const api = fakeApi();
     const gh = realGitHub({ ...opts, fetchFn: api.fetchFn });
-    expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }] });
+    expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }], mergeSha: null });
     expect(await gh.ciGreen('abc')).toBe(true);
     expect([await gh.ciState('abc'), await gh.ciState('red'), await gh.ciState('busy'), await gh.ciState('none')])
       .toEqual(['success', 'failure', 'pending', 'pending']);
@@ -301,8 +301,74 @@ describe('timeouts and clocks', () => {
     const api = fakeApi({ clock: () => clock });
     const fetchFn = ((u: string, i?: RequestInit) => { clock += 10_000; return api.fetchFn(u, i); }) as typeof fetch;
     const gh = realGitHub({ ...opts, fetchFn, now: () => clock, pollMs: 1 });
-    expect(await gh.productionStatus('abc', 60_000)).toBe('timeout');
+    // No deployment record was ever read (every call failed): reported as missing, which never triggers a revert.
+    expect(await gh.productionStatus('abc1234', 60_000)).toBe('missing');
     expect(api.seen.filter(s => s.includes('/deployments')).length).toBeGreaterThan(1);
+  });
+
+});
+
+describe('release API (I2, I9, I12, M3, M7)', () => {
+  const A = 'a'.repeat(40), B = 'b'.repeat(40);
+  /** A fake API that records each call with its token and body. */
+  function api(routes: Record<string, unknown>) {
+    const calls: { method: string; path: string; auth: string; body: unknown }[] = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      const path = url.replace('https://api.github.com', '');
+      calls.push({ method: init?.method ?? 'GET', path, auth: String((init?.headers as Record<string, string>).authorization), body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (path === '/repos/o/r/installation') return new Response(JSON.stringify({ id: 9 }));
+      if (path === '/app/installations/9/access_tokens') {
+        const repos = (JSON.parse(String(init?.body)) as { repositories: string[] }).repositories;
+        return new Response(JSON.stringify({ token: `ghs_${repos.join('_')}`, expires_at: new Date(Date.now() + 3600e3).toISOString() }), { status: 201 });
+      }
+      const key = Object.keys(routes).find(k => path.startsWith(k));
+      return key ? (routes[key] == null ? new Response(null, { status: 204 }) : new Response(JSON.stringify(routes[key]))) : new Response('{"message":"nope"}', { status: 404 });
+    }) as typeof fetch;
+    return { calls, gh: realGitHub({ ...opts, fetchFn, pollMs: 1 }) };
+  }
+
+  it('M3: mints a token for quad alone, with only the permissions the harness uses', async () => {
+    const { calls, gh } = api({ '/repos/o/r/commits/abc/check-runs': { check_runs: [] } });
+    await gh.ciState('abc');
+    const mint = calls.find(c => c.path.endsWith('/access_tokens'))!;
+    expect(mint.body).toEqual({ repositories: ['r'], permissions: { contents: 'write', pull_requests: 'write', actions: 'write', checks: 'read', deployments: 'read', metadata: 'read' } });
+  });
+
+  it('I2: writes a backup to the backups repository with a token scoped to it alone', async () => {
+    const { calls, gh } = api({ '/repos/o/quad-company-backups/contents/': { content: {} } });
+    await gh.saveBackup('migrations/x.sql.gz', Buffer.from('dump'));
+    const mint = calls.find(c => c.path.endsWith('/access_tokens'))!;
+    expect(mint.body).toEqual({ repositories: ['quad-company-backups'], permissions: { contents: 'write' } });
+    const put = calls.find(c => c.method === 'PUT')!;
+    expect(put.path).toBe('/repos/o/quad-company-backups/contents/migrations/x.sql.gz');
+    expect(put.auth).toBe('Bearer ghs_quad-company-backups');
+    expect((put.body as { content: string }).content).toBe(Buffer.from('dump').toString('base64'));
+    await expect(gh.saveBackup('../x', Buffer.from(''))).rejects.toThrow(/Bad backup path/);
+  });
+
+  it('I9: tells a deploy that never appeared (missing) from one that did not finish (timeout)', async () => {
+    expect(await api({ [`/repos/o/r/deployments?sha=${A}`]: [] }).gh.productionStatus(A, 30)).toBe('missing');
+    expect(await api({ [`/repos/o/r/deployments?sha=${A}`]: [{ id: 1 }], '/repos/o/r/deployments/1/statuses': [{ state: 'in_progress' }] }).gh.productionStatus(A, 30)).toBe('timeout');
+    expect(await api({ [`/repos/o/r/deployments?sha=${A}`]: [{ id: 1 }], '/repos/o/r/deployments/1/statuses': [{ state: 'success' }] }).gh.productionStatus(A, 30)).toBe('success');
+  });
+
+  it("I9: finds the previous successful production deployment's URL", async () => {
+    const { gh } = api({ '/repos/o/r/deployments?environment=Production': [{ id: 1, sha: A }, { id: 2, sha: B }, { id: 3, sha: B }],
+      '/repos/o/r/deployments/2/statuses': [{ state: 'failure' }], '/repos/o/r/deployments/3/statuses': [{ state: 'success', environment_url: 'https://quad-old.vercel.app' }] });
+    expect(await gh.previousProductionUrl(A)).toBe('https://quad-old.vercel.app');
+  });
+
+  it('I12: re-runs only the failed jobs of a failed ci run', async () => {
+    const { calls, gh } = api({ '/repos/o/r/actions/runs?head_sha=': { workflow_runs: [{ id: 5, name: 'other', conclusion: 'failure' }, { id: 6, name: 'ci', conclusion: 'failure' }] },
+      '/repos/o/r/actions/runs/6/rerun-failed-jobs': null });
+    expect(await gh.rerunFailedCi(A)).toBe(true);
+    expect(calls.at(-1)).toMatchObject({ method: 'POST', path: '/repos/o/r/actions/runs/6/rerun-failed-jobs' });
+    expect(await api({ '/repos/o/r/actions/runs?head_sha=': { workflow_runs: [] } }).gh.rerunFailedCi(A)).toBe(false);
+  });
+
+  it("M7: gives a merged PR's merge commit", async () => {
+    const { gh } = api({ '/repos/o/r/pulls/7/files': [], '/repos/o/r/pulls/7': { state: 'closed', merged: true, merge_commit_sha: B, head: { sha: A }, changed_files: 0 } });
+    expect(await gh.prInfo(7)).toMatchObject({ state: 'merged', mergeSha: B });
   });
 });
 

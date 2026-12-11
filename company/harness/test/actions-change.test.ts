@@ -31,16 +31,63 @@ describe('open_change', () => {
   });
 
   it('refuses uncommitted work, locked files, secrets and other people\'s items', async () => {
-    const dirty = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'a.ts', additions: 1, deletions: 0 }], diff: '', dirty: true }) });
+    const dirty = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'a.ts', additions: 1, deletions: 0 }], diff: '', dirty: true, messages: '' }) });
     await expect(A.openChange(await as('engineer-1', dirty), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/Commit/);
-    const locked = fakeGitHub({ localChanges: async () => ({ files: [{ path: '.github/workflows/ci.yml', additions: 1, deletions: 0 }], diff: '', dirty: false }) });
+    const locked = fakeGitHub({ localChanges: async () => ({ files: [{ path: '.github/workflows/ci.yml', additions: 1, deletions: 0 }], diff: '', dirty: false, messages: '' }) });
     await expect(A.openChange(await as('engineer-1', locked), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/locked/);
-    const secret = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'src/x.ts', additions: 1, deletions: 0 }], diff: 'diff --git a/src/x.ts b/src/x.ts\n+++ b/src/x.ts\n+const k = "sk-ant-api03-abcdefghijklmnop";', dirty: false }) });
+    const secret = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'src/x.ts', additions: 1, deletions: 0 }], diff: 'diff --git a/src/x.ts b/src/x.ts\n+++ b/src/x.ts\n+const k = "sk-ant-api03-abcdefghijklmnop";', dirty: false, messages: '' }) });
     await expect(A.openChange(await as('engineer-1', secret), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/src\/x\.ts/);
     const elsewhere = fakeGitHub({ currentBranch: async () => 'w/9-other' });
     await expect(A.openChange(await as('engineer-1', elsewhere), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/w\/1-test/);
     await expect(A.openChange(await as('engineer-2'), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/engineer-1/);
     expect(gh.calls).toEqual([]);
+  });
+});
+
+describe('M2: the secret scan covers everything that goes public', () => {
+  it('refuses a secret in the PR title, the summary or a commit message', async () => {
+    const key = 'sk-ant-api03-abcdefghijklmnop';
+    await expect(A.openChange(await as('engineer-1'), { work_item: 1, title: `t ${key}`, summary: 's' })).rejects.toThrow(/the title/);
+    await expect(A.openChange(await as('engineer-1'), { work_item: 1, title: 't', summary: `uses ${key}` })).rejects.toThrow(/the summary/);
+    const msg = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'src/x.ts', additions: 1, deletions: 0 }], diff: '+ok', dirty: false, messages: `Add x\n\nkey: ${key}\n` }) });
+    await expect(A.openChange(await as('engineer-1', msg), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/a commit message/);
+    expect(gh.calls).toEqual([]);
+    expect(msg.calls).toEqual([]);
+  });
+});
+
+describe('I4: reopen and revert', () => {
+  it('the chief of staff reopens broken work, and parked work that has a plan, but not applied-but-unmerged work', async () => {
+    await sql.q("update work_items set stage = 'broken'");
+    expect(await A.reopen(await as('chief-of-staff'), 1, 'The revert landed by hand.')).toMatch(/back in build/);
+    expect(await queued()).toEqual(['engineer:fix@engineer-1']);
+    await sql.q("update work_items set stage = 'parked', plan = null, owner = null");
+    await expect(A.reopen(await as('chief-of-staff'), 1, 'x')).rejects.toThrow(/no plan/);
+    await sql.q("update work_items set plan = 'Do it.'");
+    await A.reopen(await as('chief-of-staff'), 1, 'Now is the time.');
+    expect(await queued()).toEqual(['engineer:fix@engineer-1', 'engineer:build']);
+    await sql.q("update work_items set stage = 'broken', applied_sha = 'sha1'");
+    await expect(A.reopen(await as('chief-of-staff'), 1, 'x')).rejects.toThrow(/merge failed/);
+    await sql.q("update work_items set stage = 'checks'");
+    await expect(A.reopen(await as('chief-of-staff'), 1, 'x')).rejects.toThrow(/Only broken or parked/);
+    await expect(A.reopen(await as('engineer-1'), 1, 'x')).rejects.toThrow(/Only the chief of staff/);
+  });
+
+  it('the release manager reverts a broken release and the builder gets a fix', async () => {
+    await sql.q("update work_items set stage = 'broken', merged_sha = 'abc1234'");
+    await expect(A.revert(await as('engineer-1'), 1)).rejects.toThrow(/Only the release manager/);
+    expect(await A.revert(await as('release-manager'), 1)).toMatch(/Reverted abc1234/);
+    expect(gh.calls).toEqual(['revert abc1234']);
+    expect((await sql.q('select stage, merged_sha from work_items'))[0]).toEqual({ stage: 'build', merged_sha: null });
+    expect(await queued()).toEqual(['engineer:fix@engineer-1']);
+    await expect(A.revert(await as('release-manager'), 1)).rejects.toThrow(/no failed release/);
+  });
+
+  it('a revert that fails again is refused with the reason, and the item stays broken', async () => {
+    await sql.q("update work_items set stage = 'broken', merged_sha = 'abc1234'");
+    const bad = fakeGitHub({ revert: async () => { throw new Error('conflict'); } });
+    await expect(A.revert(await as('release-manager', bad), 1)).rejects.toThrow(/failed again: Error: conflict.*by hand/s);
+    expect((await sql.q<{ stage: string }>('select stage from work_items'))[0].stage).toBe('broken');
   });
 });
 

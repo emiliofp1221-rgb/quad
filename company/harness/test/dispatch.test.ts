@@ -3,6 +3,7 @@ import { freshNotebook, fakeGitHub, ALL_ROLES, role } from './helpers.js';
 import { dispatch, lastDue } from '../src/dispatch.js';
 import type { Sql } from '../src/db.js';
 import type { Role } from '../src/roles.js';
+import { loadChecks } from '../src/checks.js';
 
 let sql: Sql;
 let gh: ReturnType<typeof fakeGitHub>;
@@ -234,6 +235,45 @@ describe('dispatch', () => {
     await sql.q('update settings set db_bytes = $1', [400 * 1024 * 1024]);
     await run();
     expect(await sql.q("select 1 from messages where kind = 'alert' and body like 'The notebook is 400 MB%'")).toHaveLength(1);
+  });
+
+  describe('I4 sweep', () => {
+    const sweepRun = async (at = now, g = gh) => dispatch({ sql, gh: g, roles, cfg: await loadChecks(), now: () => at });
+    const queued = async () => (await sql.q<{ s: string }>("select role || ':' || kind || coalesce('@' || employee, '') || '#' || work_item as s from jobs where state = 'queued' order by id")).map(r => r.s);
+    const item = (stage: string, extra = '', vals = '') =>
+      sql.q(`insert into work_items (kind, title, stage, author, updated_at${extra}) values ('idea','t',$1,'ceo','2027-01-04T00:00:00Z'${vals})`, [stage]);
+
+    it('re-evaluates items in checks with no open job: owed checks get jobs, and a fully passed item gets its release', async () => {
+      await sql.q('update settings set max_concurrent = 0'); // keep everything queued to read it
+      await item('checks', ', owner, branch, pr', ", 'engineer-1', 'w/1-t', 7");
+      await item('checks', ', owner, branch, pr', ", 'engineer-2', 'w/2-t', 8");
+      for (const c of ['code-review', 'tests']) await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (2,$1,'x','pass','sha1')", [c]);
+      await sweepRun();
+      expect(await queued()).toEqual(['code-reviewer:check:code-review#1', 'qa-tester:check:tests#1', 'release-manager:release#2']);
+      await sql.q("delete from jobs");
+      await sweepRun(new Date(now.getTime() + 30 * 60_000)); // hourly, not every run
+      expect(await queued()).toEqual([]);
+    });
+
+    it('restarts build, plan and design left a day with nothing queued, and leaves fresher work alone', async () => {
+      await sql.q('update settings set max_concurrent = 0');
+      await item('build', ', owner', ", 'engineer-1'"); await item('build'); await item('plan', ', plan, size', ", 'p', 'large'");
+      await item('design'); await item('plan');
+      await sql.q("update work_items set updated_at = $1 where id = 5", [now]);
+      await sweepRun();
+      expect(await queued()).toEqual(['engineer:fix@engineer-1#1', 'engineer:build#2', 'architect:tech-plan#3', 'product-designer:design#4']);
+    });
+
+    it('alerts about a broken item once a week, and about a closed PR waiting in checks', async () => {
+      await item('broken', ', applied_sha', ", 'sha1'");
+      await item('checks', ', pr', ', 9');
+      const closed = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'closed', files: [] }) });
+      await sweepRun(now, closed);
+      await sweepRun(new Date(now.getTime() + 2 * 3_600_000), closed);
+      const a = (await sql.q<{ body: string }>("select body from messages where kind = 'alert' order by id")).map(m => m.body);
+      expect(a).toEqual([expect.stringMatching(/^#1 "t" is broken: its migrations are applied to production but its PR is not merged/),
+        expect.stringMatching(/^#2 waits in checks, but PR #9 was closed/)]);
+    });
   });
 
   it('fails a job after two lost shifts and alerts once', async () => {

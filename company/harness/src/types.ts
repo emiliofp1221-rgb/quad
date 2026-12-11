@@ -7,6 +7,10 @@ export interface WorkItem {
   needs_design: boolean; touches_data: boolean;
   plan: string | null; tech_plan: string | null; design: string | null;
   branch: string | null; pr: number | null; created_at: Date; updated_at: Date;
+  /** The PR head whose migrations are applied to production but not yet merged (a failed merge). */
+  applied_sha?: string | null;
+  /** The commit the release merged to main: what revert undoes. */
+  merged_sha?: string | null;
 }
 
 export interface Finding { where: string; why: string; fix: string; ruling?: 'upheld' | 'narrowed' | 'refuted'; ruling_note?: string }

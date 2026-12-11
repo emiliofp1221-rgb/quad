@@ -19,6 +19,8 @@ const WHO: Record<string, string[] | typeof EVERYONE> = {
   contest: ['engineer', 'hr-lead', 'chief-of-staff', 'product-designer'],
   rule_on_finding: ['devils-advocate', 'architect', 'ceo'],
   release: ['release-manager'],
+  revert: ['release-manager'],
+  reopen: ['chief-of-staff'],
   set_roadmap: ['ceo'],
 };
 const NOT_PROGRESS = new Set(['set_status', 'read_thread', 'board', 'get_item', 'end_shift']);
@@ -85,6 +87,10 @@ export function officeTools(ctx: A.Ctx, h: Hooks): OfficeTool[] {
       a => run('rule_on_finding', () => A.ruleOnFinding(ctx, a.review, a.finding - 1, a.ruling, a.note))),
     t('release', 'Release a change whose checks have all passed: migrations, merge, live check, revert if broken.',
       { work_item: item }, a => run('release', () => A.release(ctx, a.work_item))),
+    t('revert', 'Undo a broken release whose automatic revert failed: reverts its merge commit on main and sends the work back to its builder.',
+      { work_item: item }, a => run('revert', () => A.revert(ctx, a.work_item))),
+    t('reopen', 'Send stranded work back to build: a broken item, or a parked item that already has a plan. Give the reason.',
+      { work_item: item, reason: z.string().min(1) }, a => run('reopen', () => A.reopen(ctx, a.work_item, a.reason))),
     t('set_roadmap', "Replace the company's roadmap.", { text: z.string().min(1) }, a => run('set_roadmap', () => A.setRoadmap(ctx, a.text))),
     t('write_notebook', 'Replace your private notebook: short notes your next shift needs. Under 2,000 words.',
       { text: z.string() }, a => run('write_notebook', () => A.writeNotebook(ctx, a.text))),

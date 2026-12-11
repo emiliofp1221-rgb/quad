@@ -19,7 +19,10 @@ describe('office tools', () => {
     expect(eng).not.toContain('release');
     expect(names(await ctxFor('code-reviewer'))).toContain('submit_review');
     expect(names(await ctxFor('ceo'))).toEqual(expect.arrayContaining(['decide', 'set_roadmap', 'rule_on_finding']));
-    expect(names(await ctxFor('release-manager'))).toContain('release');
+    expect(names(await ctxFor('release-manager'))).toEqual(expect.arrayContaining(['release', 'revert']));
+    expect(names(await ctxFor('chief-of-staff'))).toContain('reopen');
+    expect(eng).not.toContain('revert');
+    expect(eng).not.toContain('reopen');
   });
 
   it('refusals come back as tool errors; work counts as progress; end_shift reports', async () => {

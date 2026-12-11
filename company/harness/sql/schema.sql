@@ -149,3 +149,9 @@ alter table settings add column if not exists util_sample jsonb;
 alter table settings add column if not exists chores jsonb not null default '{}';
 -- Why the company paused itself (the breaker); null when the owner paused it or it runs.
 alter table settings add column if not exists paused_reason text;
+-- I2: a PR head whose migrations reached production while its merge failed; M7 and the revert tool: the merge commit.
+alter table work_items add column if not exists applied_sha text;
+alter table work_items add column if not exists merged_sha text;
+-- I9: releases stop while deploys can't be observed, until one is seen working.
+alter table settings add column if not exists releases_paused boolean not null default false;
+alter table settings add column if not exists releases_paused_reason text;

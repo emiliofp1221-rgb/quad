@@ -179,6 +179,14 @@ export function findSecrets(diff: string): string[] {
   return hits;
 }
 
+/** Lines of free text (a PR title, a summary, commit messages) that look like secrets, as "label: pattern" (M2). */
+export function findSecretsIn(text: string, label: string): string[] {
+  const hits: string[] = [];
+  for (const line of text.split('\n'))
+    for (const re of SECRET_PATTERNS) if (re.test(line)) { hits.push(`${label}: ${re.source.slice(0, 20)}…`); break; }
+  return hits;
+}
+
 export async function itemText(sql: Sql, id: number): Promise<string> {
   const [w] = await sql.q<WorkItem>('select * from work_items where id = $1', [id]);
   if (!w) return `There is no work item #${id}.`;
@@ -234,7 +242,9 @@ export async function openChange(ctx: Ctx, a: { work_item?: number; title: strin
   if (!local.files.length) refuse('There are no committed changes to publish.');
   const locked = touchesLocked(local.files);
   if (locked.length) refuse(`These files are locked: ${locked.join(', ')}. Undo those changes.`);
-  const secrets = findSecrets(local.diff);
+  // The diff, and everything else that goes to the public repository with it.
+  const secrets = [...findSecrets(local.diff), ...findSecretsIn(a.title, 'the title'), ...findSecretsIn(a.summary, 'the summary'),
+    ...findSecretsIn(local.messages, 'a commit message')];
   if (secrets.length) refuse(`This looks like a secret: ${secrets.join('; ')}. Remove it and rewrite your commits so it never reaches GitHub.`);
   let w: WorkItem;
   if (a.work_item != null) {
@@ -347,6 +357,41 @@ export async function ruleOnFinding(ctx: Ctx, reviewId: number, finding: number,
     await evaluate(ctx, w);
   }
   return 'Ruling recorded.';
+}
+
+/** I4: the chief of staff restarts stranded work. A broken item goes back to its builder; a parked item that already
+ *  has a plan goes to build. A broken item whose migrations are applied but not merged is the release manager's. */
+export async function reopen(ctx: Ctx, workItem: number, reason: string) {
+  if (!is(ctx, 'chief-of-staff')) refuse('Only the chief of staff reopens work.');
+  const w = await getItem(ctx, workItem);
+  if (!reason.trim()) refuse('Give a reason.');
+  if (w.stage === 'broken') {
+    if (w.applied_sha) refuse(`#${w.id}'s migrations are applied but its merge failed. The release manager retries the merge; reopening would lose that.`);
+  } else if (w.stage === 'parked') {
+    if (!w.plan) refuse(`#${w.id} has no plan. A parked pitch is the CEO's to decide.`);
+  } else refuse(`Only broken or parked work can be reopened (#${w.id} is ${w.stage}).`);
+  await setStage(ctx, w.id, 'build');
+  await post(ctx, w.id, `Reopened for building: ${reason}`, 'summary');
+  if (w.owner) await enqueueFor(ctx, roleIdOf(w.owner), { kind: 'fix', priority: PRIORITY.fix, work_item: w.id, employee: w.owner, note: `Reopened: ${reason}` });
+  else await enqueueFor(ctx, 'engineer', { kind: 'build', priority: PRIORITY.work, work_item: w.id, note: `Reopened: ${reason}` });
+  return `#${w.id} is back in build.`;
+}
+
+/** I4: the release manager undoes a broken release whose automatic revert failed. */
+export async function revert(ctx: Ctx, workItem: number) {
+  if (!is(ctx, 'release-manager')) refuse('Only the release manager reverts.');
+  const w = await getItem(ctx, workItem);
+  if (w.stage !== 'broken' || !w.merged_sha) refuse(`#${w.id} has no failed release to revert (stage: ${w.stage}).`);
+  try {
+    await ctx.gh.revert(w.merged_sha!);
+  } catch (e) {
+    refuse(`The revert of ${w.merged_sha!.slice(0, 7)} failed again: ${String(e).slice(0, 300)}. Post this on the item; the owner must revert it on main by hand.`);
+  }
+  await setStage(ctx, w.id, 'build', { merged_sha: null });
+  await post(ctx, w.id, `Reverted ${w.merged_sha!.slice(0, 7)}. The live site should be back to the previous version.`, 'alert');
+  if (w.owner) await enqueueFor(ctx, roleIdOf(w.owner), { kind: 'fix', priority: PRIORITY.fix, work_item: w.id, employee: w.owner,
+    note: 'The release failed and was reverted. Find out why, fix it, and open the change again.' });
+  return `Reverted ${w.merged_sha!.slice(0, 7)}. #${w.id} is back in build. Check the live site.`;
 }
 
 export async function release(ctx: Ctx, workItem: number) {

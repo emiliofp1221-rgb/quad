@@ -12,7 +12,7 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
   const calls: string[] = [];
   const base: GitHubPort = {
     currentBranch: async () => 'w/1-test',
-    localChanges: async () => ({ files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }], diff: '+const ok = 1;', dirty: false }),
+    localChanges: async () => ({ files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }], diff: '+const ok = 1;', dirty: false, messages: 'Add the planner.\n' }),
     checkout: async (b, c) => { calls.push(`checkout ${b}${c ? ' new' : ''}`); return 'sha1'; },
     pushBranch: async (b, recorded) => {
       if (b === 'main') throw new Error('refusing to push main');
@@ -29,6 +29,9 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     merge: async (pr, sha) => { calls.push(`merge ${pr}@${sha}`); return 'merged1'; },
     revert: async (s) => { calls.push(`revert ${s}`); },
     productionStatus: async () => 'success',
+    previousProductionUrl: async () => null,
+    rerunFailedCi: async (s) => { calls.push(`rerun ${s}`); return true; },
+    saveBackup: async (p) => { calls.push(`backup ${p}`); },
     dispatch: async (w) => { calls.push(`dispatch ${w}`); },
     enableWorkflow: async (w) => { calls.push(`enable ${w}`); },
     lastMainCommit: async () => null,

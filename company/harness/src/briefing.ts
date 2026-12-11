@@ -26,6 +26,7 @@ const HINTS: [RegExp, (j: Job) => string][] = [
   [/^contest$/, () => 'Test the contested finding against the code. Rule on it with rule_on_finding.'],
   [/^arbitrate$/, () => 'Three rounds have passed. Rule on every blocking finding with rule_on_finding.'],
   [/^release$/, () => 'Call release for this work item. If it refuses or fails, post what happened.'],
+  [/^revert$/, () => 'A release failed and its automatic revert failed too, so the live site may be broken. Call revert for this work item now, then check the live site. If revert refuses, post what happened and end the shift: the owner must revert by hand.'],
   [/^look-back$/, () => "Post three lines on the work item: what went well, what didn't, what to change."],
   [/^routine:(.+)$/, j => `Do your ${j.kind.slice(8)} routine as your job description says.`],
 ];
