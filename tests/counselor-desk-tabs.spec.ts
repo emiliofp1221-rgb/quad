@@ -152,6 +152,9 @@ test('picking a spot on the desk still updates the dock and the selected tab', a
     'true',
   )
   await expect(blurb).not.toHaveText(before)
+  const info = await activeInfo(page)
+  expect(info.role, 'focus stayed on the desk spot').not.toBe('tab')
+  expect(info.label).toBe('In the margins')
 })
 
 test('re-picking the selected tab does not pull focus off a later desk pick', async ({ page }) => {
@@ -181,4 +184,29 @@ test('arrow keys with Alt, Ctrl or Meta are left to the browser', async ({ page 
     await page.keyboard.press(key)
     await expect(folders, key).toHaveAttribute('aria-selected', 'true')
   }
+})
+
+test('Enter on the initially selected tab, then Enter on a desk spot, keeps focus on the spot', async ({
+  page,
+}) => {
+  // Review #108: keyboard-only path for the stale-flag regression.
+  const list = await open(page, 1280)
+  const selected = list.locator('[role="tab"][aria-selected="true"]')
+  await expect(selected).toHaveCount(1)
+  const startLabel = await selected.getAttribute('aria-label')
+  await selected.focus()
+  await page.keyboard.press('Enter')
+  await expect(list.getByRole('tab', { name: startLabel! })).toHaveAttribute('aria-selected', 'true')
+
+  const target = STOPS.find((s) => s !== startLabel)!
+  const blurb = page.locator('.ed-dock-blurb')
+  const before = await blurb.innerText()
+  const spot = page.locator('.mk-scene').getByRole('button', { name: target, exact: true }).first()
+  await spot.focus()
+  await page.keyboard.press('Enter')
+  await expect(list.getByRole('tab', { name: target })).toHaveAttribute('aria-selected', 'true')
+  await expect(blurb).not.toHaveText(before)
+  const info = await activeInfo(page)
+  expect(info.role, 'focus stayed off the tabs').not.toBe('tab')
+  expect(info.label).toBe(target)
 })
