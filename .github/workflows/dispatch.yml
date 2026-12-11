@@ -27,6 +27,11 @@ jobs:
       - name: Install the engine
         working-directory: company/harness
         run: npm ci
+      - name: Keep the roster in step with company/roles (idempotent; shows every employee on the dashboard)
+        working-directory: company/harness
+        run: npm run company -- seed
+        env:
+          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
       - name: Dispatch
         working-directory: company/harness
         run: npm run company -- dispatch
