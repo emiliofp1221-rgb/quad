@@ -711,8 +711,9 @@ export default function StudentsMarketing() {
             )}
           </div>
           <p className="ed-aside">
-            That is the whole model. Reviewers suggest; only you can change the essay. It is
-            enforced by the permission system, not by good manners.
+            That is the whole model. Reviewers suggest; you decide. No one you invite starts
+            above Comment, and no one gets Edit unless you grant it. The permission system
+            enforces the level you set.
           </p>
 
           <ul className="sm-people">
@@ -745,7 +746,8 @@ export default function StudentsMarketing() {
               <h3 className="display">Students drive</h3>
               <p>
                 Your list, your essays, your decisions. Reviewers suggest; only you accept.
-                Nothing is ever overwritten without you, and the workspace is yours to keep.
+                Nothing is overwritten unless you’ve given someone Edit, and the workspace is
+                yours to keep.
               </p>
             </div>
             <div className="ed-card">
@@ -828,9 +830,11 @@ export default function StudentsMarketing() {
             <div className="ed-faq-item">
               <h3>Can my parents change my essay?</h3>
               <p>
-                No. Anyone you invite can comment and suggest; nothing touches your draft
-                until you press Accept. That is enforced by the permission system, not by
-                politeness.
+                Not unless you let them. No one you invite starts above Comment on essays.
+                They can suggest, but nothing touches your draft until you press Accept. Only
+                you can give the people you invite Edit. Anyone with Edit can also share an
+                edit link, so give it with care. The permission system enforces the level you
+                set.
               </p>
             </div>
             <div className="ed-faq-item">
