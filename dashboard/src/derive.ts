@@ -4,7 +4,8 @@ import { elapsed, pct, tokens } from './format';
 
 const DAY = 86_400_000;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const utcDay = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+/** The viewer's own calendar day (the page shows local times). */
+const localDay = (d: Date | string) => { const x = new Date(d); return `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`; };
 
 /** "review-board" → "Review board" */
 export const sentence = (s: string) => {
@@ -47,7 +48,7 @@ export function headline(s: Snapshot, roles: RoleMap, now: Date): Kpi[] {
       note: `New shifts stop at ${pct(effectiveCap(s.settings, now))}${boostActive(s.settings, now) ? ' (boosted)' : ''}` },
     { label: 'Tokens today', value: tokens(today), note: top && top.today > 0 ? `Most: ${nameOf(top.employee, s, roles)}` : 'No shifts yet today' },
     { label: 'Ideas being debated', value: String(stage('debate').length),
-      note: `${plural(s.decisions.filter(d => utcDay(d.created_at) === utcDay(now)).length, 'decision')} today` },
+      note: `${plural(s.decisions.filter(d => localDay(d.created_at) === localDay(now)).length, 'decision')} today` },
     { label: 'Changes in review', value: String(review.length), note: review.length ? review.map(w => `#${w.id}`).join(', ') : 'None' },
     { label: 'Shipped this week', value: String(shipped), note: broken ? `${plural(broken, 'release')} broken` : 'None broken' },
   ];
@@ -112,16 +113,20 @@ const CHECK_LABEL: Record<string, string> = { 'ceo-approval': 'CEO approval' };
  * refuted counts as passed.
  */
 export function checksFor(item: number, reviews: Review[], jobs: Job[]): CheckRow[] {
-  const mine = reviews.filter(r => r.work_item === item);
+  // Like the engine's checkStatus, only reviews of the newest reviewed commit count: a fix pushed since makes older ones stale.
+  const all = reviews.filter(r => r.work_item === item);
+  const sha = all.sort((a, b) => b.id - a.id)[0]?.commit_sha;
+  const mine = all.filter(r => r.commit_sha === sha);
   const pending = jobs.filter(j => j.work_item === item && j.kind.startsWith('check:') && (j.state === 'queued' || j.state === 'running'));
-  const names = new Set([...mine.map(r => r.check_name), ...pending.map(j => j.kind.slice('check:'.length))]);
+  const names = new Set([...all.map(r => r.check_name), ...pending.map(j => j.kind.slice('check:'.length))]);
   const rank = (c: string) => (CHECK_ORDER.includes(c) ? CHECK_ORDER.indexOf(c) : CHECK_ORDER.length);
   return [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).map((check): CheckRow => {
     const label = CHECK_LABEL[check] ?? sentence(check);
     const jobsFor = pending.filter(j => j.kind === `check:${check}`);
     const job = jobsFor.find(j => j.state === 'running') ?? jobsFor[0];
     if (job) return { check, label, by: job.employee ?? job.role, state: job.state === 'running' ? 'running' : 'waiting' };
-    const last = mine.filter(r => r.check_name === check).sort((a, b) => b.id - a.id)[0]!;
+    const last = mine.filter(r => r.check_name === check).sort((a, b) => b.id - a.id)[0];
+    if (!last) return { check, label, by: all.filter(r => r.check_name === check).sort((a, b) => b.id - a.id)[0]!.reviewer, state: 'waiting' };
     const passed = last.verdict === 'pass' || (last.findings.length > 0 && last.findings.every(f => f.ruling === 'refuted'));
     return { check, label, by: last.reviewer, state: passed ? 'passed' : 'blocked' };
   });

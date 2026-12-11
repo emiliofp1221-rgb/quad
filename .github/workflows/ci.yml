@@ -29,4 +29,8 @@ jobs:
         run: npm ci && npm run typecheck && npm test -- --retry=1
       - name: Test and build the dashboard
         working-directory: dashboard
+        env:
+          # Dummy, anon-shaped settings so the bundle check scans the whole app, as the Vercel build does.
+          VITE_SUPABASE_URL: https://ci.supabase.co
+          VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0.c2lnbmF0dXJl
         run: npm ci && npm test && npm run build

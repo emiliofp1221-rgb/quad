@@ -57,6 +57,11 @@ describe('derive', () => {
     expect(checksFor(12, SNAP.reviews, []).map(c => [c.check, c.state])).toEqual([['design', 'passed'], ['code-review', 'blocked'], ['tests', 'passed']]);
   });
 
+  it('counts only reviews of the newest reviewed commit, as the engine does', () => {
+    const newer = [...SNAP.reviews, { id: 9, work_item: 12, check_name: 'code-review', reviewer: 'code-reviewer', verdict: 'pass' as const, findings: [], commit_sha: 'b2', created_at: '2026-12-10T13:00:00Z' }];
+    expect(checksFor(12, newer, []).map(c => [c.check, c.state])).toEqual([['design', 'waiting'], ['code-review', 'passed'], ['tests', 'waiting']]);
+  });
+
   it('writes timeline events plainly', () => {
     expect(EVENTS.map(eventText)).toEqual([
       'Edit src/app/EssayPage.tsx',

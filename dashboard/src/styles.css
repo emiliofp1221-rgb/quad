@@ -15,7 +15,7 @@ select, input { min-height: 44px; padding: 0 10px; border: 1px solid var(--line)
 .primary { background: var(--ink); color: #F9FAFB; border: 1px solid var(--ink); }
 .plain { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
 .ghost { background: transparent; color: #F9FAFB; border: 1px solid #4B5563; }
-.linkish { min-height: 0; padding: 10px 0; margin: -10px 0; border: none; background: none; color: var(--link); font: 500 13px var(--sans); text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.linkish { display: inline-flex; align-items: center; min-height: 44px; padding: 0; margin: -10px 0; border: none; background: none; color: var(--link); font: 500 13px var(--sans); text-align: left; text-decoration: underline; text-underline-offset: 2px; }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 28px; background: var(--head); color: #F9FAFB; }
 .top h1 { margin: 0; font-size: 18px; font-weight: 600; }

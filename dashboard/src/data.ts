@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Decision, Employee, EventRow, Job, Review, Settings, Snapshot, UsageReport, UsageRow, WorkItem } from './types';
 
-/** Tables whose changes reload the page (spec §7's five, plus settings, jobs and decisions). */
-export const LIVE_TABLES = ['employees', 'work_items', 'reviews', 'usage', 'settings', 'jobs', 'decisions'];
+/** Tables whose changes reload the page (spec §7's five, plus settings, jobs, decisions and shifts, which the usage tables sum). */
+export const LIVE_TABLES = ['employees', 'work_items', 'reviews', 'usage', 'settings', 'jobs', 'decisions', 'shifts'];
 
 const SETTINGS = 'paused,paused_reason,releases_paused,releases_paused_reason,usage_cap,boost_cap,boost_until,auth_mode,auth_retry_at,max_concurrent';
 const ITEMS = 'id,kind,title,stage,author,owner,size,pr,created_at,updated_at';
@@ -57,12 +57,16 @@ let channels = 0;
 export function useNotebook(db: SupabaseClient) {
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
   const reload = useCallback(async () => {
+    const mine = ++seq.current; // an older reload that finishes late must not overwrite a newer one
     try {
-      setSnap(await loadSnapshot(db));
+      const next = await loadSnapshot(db);
+      if (mine !== seq.current) return;
+      setSnap(next);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (mine === seq.current) setError(e instanceof Error ? e.message : String(e));
     }
   }, [db]);
 
