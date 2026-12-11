@@ -3,6 +3,7 @@
 //   node scripts/setup-db.mjs notebook     load sql/schema.sql + sql/supabase.sql into quad-company (twice: proves it re-runs)
 //   node scripts/setup-db.mjs quad-check   read-only facts about Quad's production database
 //   node scripts/setup-db.mjs quad-wipe    delete every account and all user data; keeps the college list
+//   node scripts/setup-db.mjs owner-link   sign the owner in to the dashboard without an email (opens the link)
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,7 +104,30 @@ async function quadWipe() {
   } finally { await sql.end(); }
 }
 
+// Supabase's built-in mailer sends about two emails an hour. This asks Auth's admin API for the owner's
+// sign-in link instead and opens it in the browser; the link is never printed.
+async function ownerLink() {
+  const ref = 'cdfwdoldqyhejhnobhsa';
+  const site = 'https://quad-control-room.vercel.app';
+  const key = await ask("quad-company secret key (service_role or sb_secret_…, hidden): ", true);
+  const email = await ask('Your email (the owner): ', false);
+  if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error('That does not look like an email.');
+  // A legacy service_role key is a JWT and also goes in Authorization; a new sb_secret_ key goes in apikey only.
+  const h = { apikey: key, 'content-type': 'application/json', ...(key.startsWith('eyJ') ? { Authorization: `Bearer ${key}` } : {}) };
+  const base = `https://${ref}.supabase.co/auth/v1/admin`;
+  const made = await fetch(`${base}/users`, { method: 'POST', headers: h, body: JSON.stringify({ email, email_confirm: true }) });
+  if (!made.ok && made.status !== 422) throw new Error(`creating the owner's account failed: HTTP ${made.status}`);
+  const r = await fetch(`${base}/generate_link`, { method: 'POST', headers: h, body: JSON.stringify({ type: 'magiclink', email, redirect_to: site }) });
+  if (!r.ok) throw new Error(`making the link failed: HTTP ${r.status}`);
+  const body = await r.json();
+  const link = body.action_link ?? body.properties?.action_link;
+  if (!link || !link.startsWith(`https://${ref}.supabase.co/`)) throw new Error('Supabase did not return a sign-in link.');
+  const { execFileSync } = await import('node:child_process');
+  execFileSync('open', [link]);
+  console.log('Opened your sign-in link in the browser. It works once, for one hour.');
+}
+
 const cmd = process.argv[2];
-const run = { notebook, 'quad-check': quadCheck, 'quad-wipe': quadWipe }[cmd];
-if (!run) { console.error('usage: node scripts/setup-db.mjs notebook|quad-check|quad-wipe'); process.exit(2); }
-run().catch((e) => { console.error('FAILED:', String(e.message).replace(/postgres(ql)?:\/\/[^\s]+/g, '[url]')); process.exit(1); });
+const run = { notebook, 'quad-check': quadCheck, 'quad-wipe': quadWipe, 'owner-link': ownerLink }[cmd];
+if (!run) { console.error('usage: node scripts/setup-db.mjs notebook|quad-check|quad-wipe|owner-link'); process.exit(2); }
+run().catch((e) => { console.error('FAILED:', String(e.message).replace(/postgres(ql)?:\/\/[^\s]+/g, '[url]').replace(/https:\/\/\S*token\S*/g, '[link]')); process.exit(1); });
