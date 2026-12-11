@@ -74,7 +74,8 @@ jobs:
           # following links to what they name and dropping extra ACL entries.
           for d in /opt/hostedtoolcache "$NODE_DIR" /usr/local/bin; do
             [ -e "$d" ] || continue
-            sudo -n -u "$WORKER_USER" find "$d" -maxdepth 6 -writable -print 2>/dev/null | while IFS= read -r f; do
+            # find exits 1 on the folders the worker is now refused (intended); pipefail must not stop the step for that.
+            { sudo -n -u "$WORKER_USER" find "$d" -maxdepth 6 -writable -print 2>/dev/null || true; } | while IFS= read -r f; do
               t="$(readlink -f "$f")"
               sudo chmod go-w "$t"
               sudo setfacl -b "$t" 2>/dev/null || true
