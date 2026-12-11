@@ -99,3 +99,21 @@ say    My shift is over: I posted the hello, and the save to `dashboard/engine-t
 end    success
 ```
 Usage rows: `five_hour` allowed 0.20, `seven_day` allowed 0.14.
+
+# Roles dry run (plan 2, Task 5)
+
+Run on 2026-12-11, owner's Mac, local PGlite notebook with `usage_cap` set to 0.9 in that throwaway notebook only (the owner's five-hour window was above the 0.5 cap), keychain login, CLI 2.1.341. Engine changes under test: `excludeDynamicSections`, one built-in tool list without NotebookEdit and TodoWrite, a system prompt with no employee id.
+
+| Shift | Role, job | Model | Outcome | Turns | total_tokens | cache creation | cache read |
+|---|---|---|---|---|---|---|---|
+| 1 | hello, routine:manual | sonnet | done | 5 | 32,206 | 19,941 | 107,001 |
+| 2 | hello, routine:manual | sonnet | done | 5 | 32,593 | 19,476 | 114,997 |
+| 3 | product-manager, triage #1 | opus | done | 19 | 83,995 | 41,524 | 356,878 |
+| 4 | chief-of-staff, routine:daily-summary (job 5) | opus | done | 9 | 45,369 | 27,327 | 149,416 |
+
+Fixed per-shift cost: plan 1's warm hello shift was 21,795–23,887 tokens (19,656–21,818 cache creation). Shift 2 here: 32,593 with 19,476 cache creation. The 15,000 target was not met: the hello shifts are heavier than plan 1's, and cache creation is the same as before, so neither the static prompt nor the smaller tool list reduced it. Shift 2's second shift did not read the first's prompt cache back as a saving. Shift 4's cache creation (27,327) was lower than shift 3's (41,524), but shift 3 ran 19 turns, so this doesn't show that the two Opus roles shared a cached prompt. If the fixed cost is still this high in the first live week, consider a custom system prompt in place of the `claude_code` preset.
+
+Events, shift 3: office.set_status, office.decide (reject, with the reasons), office.file_bug (a separate possible bug it found), office.write_notebook, office.end_shift.
+Events, shift 4: office.set_status, office.board, office.get_item, office.read_thread, office.post (a daily summary that cites the queue and the 4 shifts, about 130 words), office.write_notebook, office.end_shift.
+
+Notes: the triage decision queued a second triage job (#4) for the bug the product manager filed. My first `shift 4` call named that job by mistake, was not claimed and returned `gated` with no tokens spent. The summary shift ran as job 5.
