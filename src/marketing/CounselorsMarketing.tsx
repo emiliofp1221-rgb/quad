@@ -108,7 +108,7 @@ const CSPOTS: CSpot[] = [
     place: 'The note card',
     title: `Free this season. Then ${money(PRICING.counselorBase)} + ${money(PRICING.counselorSeat)} a student.`,
     blurb:
-      'No student ever pays — every student you add gets Quad Plus, on you. Counselors are free at least through the 2026–27 application season; after that it is a flat monthly base plus a few dollars per student, and nothing else. No tiers.',
+      'Your students don’t pay. Every student you add gets Quad Plus, on you. Counselors are free at least through the 2026–27 application season; after that it is a flat monthly base plus a few dollars per student, and nothing else. No tiers.',
     icon: <CircleDollarSign />,
     mock: 'plus',
   },
@@ -330,7 +330,7 @@ export default function CounselorsMarketing() {
           </div>
           <p className="ed-fine">
             Free for counselors at least through the {COUNSELOR_FREE_THROUGH} application
-            season · no student ever pays
+            season · your students never pay
           </p>
         </div>
       </section>

@@ -135,7 +135,7 @@ export default function PricingMarketing() {
             <span>For students</span>
             <span>{STUDENT_PLUS_FREE ? 'Free' : money(PRICING.studentPlusMonthly)}</span>
           </div>
-          <h2 className="ed-h2 display">Students never pay to apply.</h2>
+          <h2 className="ed-h2 display">Students don’t pay to apply.</h2>
           <p className="ed-lede">
             Not a limited tier, not a trial, not a version with the good parts removed — the
             whole product. There is no student plan to choose between, because there is only
