@@ -32,8 +32,24 @@ const HINTS: [RegExp, (j: Job) => string][] = [
 ];
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + '\n…(trimmed)' : s);
+const DAY = 86_400_000;
 
-export async function buildBriefing(sql: Sql, job: Job, role: Role, employee: string, handbook: string, now = new Date()) {
+/** What happened in the company since `since`: shifts per employee, and the newest 20 company-wide messages (engine
+ *  alerts, summaries, the user tester's reports). Shown to routines whose role file asks for it with activity_days. */
+export async function activityText(sql: Sql, since: Date): Promise<string> {
+  const shifts = await sql.q<{ employee: string; n: number; done: number; tokens: number }>(
+    `select employee, count(*)::int as n, (count(*) filter (where outcome = 'done'))::int as done,
+            coalesce(sum(total_tokens), 0)::float8 as tokens
+       from shifts where started_at >= $1 group by employee order by employee`, [since]);
+  const msgs = await sql.q<{ author: string; kind: string; body: string; created_at: Date }>(
+    `select author, kind, body, created_at from messages
+      where work_item is null and created_at >= $1 order by id desc limit 20`, [since]);
+  const s = shifts.map(r => `- ${r.employee}: ${r.n} shifts, ${r.done} done, ${Math.round(Number(r.tokens))} tokens`).join('\n') || 'No shifts.';
+  const m = msgs.reverse().map(r => `- ${r.created_at.toISOString().slice(0, 16)} ${r.author} (${r.kind}): ${r.body}`).join('\n') || 'None.';
+  return `## Shifts by employee\n${s}\n\n## Company-wide messages, newest last\n${m}`;
+}
+
+export async function buildBriefing(sql: Sql, job: Job, role: Role, employee: string, handbook: string, now = new Date(), liveUrl?: string) {
   const system = `${handbook.trim()}\n\n---\n# Your job: ${role.title} (${employee})\n${role.prompt}\n${SHIFT_RULES(employee)}`;
   const hint = HINTS.find(([re]) => re.test(job.kind))?.[1](job) ?? 'Do the job described in the note.';
   const [nb] = await sql.q<{ body: string }>('select body from notebooks where employee = $1', [employee]);
@@ -41,8 +57,10 @@ export async function buildBriefing(sql: Sql, job: Job, role: Role, employee: st
     'select summary, outcome, ended_at from shifts where employee = $1 and ended_at is not null order by id desc limit 1', [employee]);
   const wide = job.work_item == null || job.kind.startsWith('routine:');
   const [roadmap] = await sql.q<{ body: string }>('select body from roadmap where id = 1');
+  const routine = job.kind.startsWith('routine:') ? role.routines.find(r => r.name === job.kind.slice(8)) : undefined;
+  const days = routine?.activity_days;
   const parts = [
-    `You are ${employee} (${role.title}). Today is ${now.toISOString().slice(0, 10)} (UTC).`,
+    `You are ${employee} (${role.title}). Today is ${now.toISOString().slice(0, 10)} (UTC).${liveUrl ? ` The live site is ${liveUrl}.` : ''}`,
     `# This shift's job\nJob #${job.id}: ${job.kind}${job.note ? `. Note: ${job.note}` : ''}\n${hint}`,
     job.work_item != null ? `# Work item\n${clip(await itemText(sql, job.work_item), 12_000)}` : '',
     job.work_item != null ? `# Thread\n${clip(await threadText(sql, job.work_item), 8_000)}` : '',
@@ -50,6 +68,7 @@ export async function buildBriefing(sql: Sql, job: Job, role: Role, employee: st
     last ? `# Your last shift (${last.outcome}, ${last.ended_at?.toISOString().slice(0, 16)})\n${last.summary ?? '(no summary)'}` : '',
     wide ? `# Company board\n${clip(await boardText(sql), 6_000)}` : '',
     wide && roadmap?.body ? `# Roadmap\n${clip(roadmap.body, 4_000)}` : '',
+    days ? `# Company activity, last ${days} day${days === 1 ? '' : 's'}\n${clip(await activityText(sql, new Date(now.getTime() - days * DAY)), 8_000)}` : '',
   ];
   return { system, prompt: parts.filter(Boolean).join('\n\n') };
 }

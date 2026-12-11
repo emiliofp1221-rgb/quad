@@ -25,6 +25,13 @@ describe('roles', () => {
     expect(() => parseRole('other.md', file(`id: ceo\n${base}`))).toThrow(/file name/);
   });
 
+  it('lets a routine ask for days of company activity, and nothing unknown', () => {
+    const r = parseRole('ceo.md', file(`id: ceo\n${base}\nroutines: [{name: weekly-plan, every: "weekly mon 09:00", activity_days: 7}]`));
+    expect(r.routines).toEqual([{ name: 'weekly-plan', every: 'weekly mon 09:00', activity_days: 7 }]);
+    expect(() => parseRole('ceo.md', file(`id: ceo\n${base}\nroutines: [{name: weekly-plan, every: "weekly mon 09:00", activity_days: 0}]`))).toThrow();
+    expect(() => parseRole('ceo.md', file(`id: ceo\n${base}\nroutines: [{name: weekly-plan, every: "weekly mon 09:00", activty_days: 7}]`))).toThrow();
+  });
+
   it('refuses local-db for a role that holds the release tool', () => {
     const rm = (needs: string) => file(`id: release-manager\n${base.replace('Code reviewer', 'Release manager')}\nneeds: [${needs}]`);
     expect(() => parseRole('release-manager.md', rm('local-db'))).toThrow(/releases may not need local-db/);

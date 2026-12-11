@@ -57,4 +57,25 @@ describe('briefing', () => {
     expect(b.prompt).toMatch(/Watch for empty lists\./);
     expect(b.prompt).toMatch(/2027-01-05/);
   });
+
+  it('shows a routine that asks for it the company activity, and every shift the live site', async () => {
+    const ctx = await ctxFor('chief-of-staff');
+    const role = { ...ctx.role, routines: [{ name: 'daily-summary', every: 'daily 22:00', activity_days: 1 }] };
+    await ctx.sql.q("insert into jobs (role, kind, priority) values ('chief-of-staff','routine:daily-summary',60)");
+    await ctx.sql.q(`insert into shifts (job, employee, model, billing, total_tokens, outcome) values
+      (1,'engineer-1','opus','subscription',1500,'done'), (1,'engineer-1','opus','subscription',500,'stalled')`);
+    await ctx.sql.q("insert into shifts (job, employee, model, billing, total_tokens, outcome, started_at) values (1,'qa-tester','sonnet','subscription',900,'done', now() - interval '3 days')");
+    await ctx.sql.q("insert into messages (author, kind, body) values ('engine','alert','Job #4 failed twice.')");
+    const b = await buildBriefing(ctx.sql, await getJob(ctx.sql, 1), role, 'chief-of-staff', '# H', new Date(), 'https://quad.example');
+    expect(b.prompt).toMatch(/# Company activity, last 1 day\n/);
+    expect(b.prompt).toMatch(/- engineer-1: 2 shifts, 1 done, 2000 tokens/);
+    expect(b.prompt).not.toMatch(/qa-tester/);
+    expect(b.prompt).toMatch(/engine \(alert\): Job #4 failed twice\./);
+    expect(b.prompt).toMatch(/The live site is https:\/\/quad\.example\./);
+    // A routine that doesn't ask gets no activity; with no live site there is no live-site line.
+    await ctx.sql.q("insert into jobs (role, kind, priority) values ('chief-of-staff','routine:weekly-retro',60)");
+    const plain = await buildBriefing(ctx.sql, await getJob(ctx.sql, 2), role, 'chief-of-staff', '# H', new Date());
+    expect(plain.prompt).not.toMatch(/Company activity/);
+    expect(plain.prompt).not.toMatch(/live site/);
+  });
 });

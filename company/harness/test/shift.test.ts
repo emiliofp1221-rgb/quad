@@ -22,6 +22,16 @@ beforeEach(async () => {
 });
 
 describe('runShift', () => {
+  it('tells the employee the live site', async () => {
+    let prompt = '';
+    await runShift(await deps(async function* (p, _o, tools) {
+      prompt = p;
+      await callTool(tools, 'end_shift', { summary: 'Done.', next_steps: 'None.' });
+      yield msg.result();
+    }, { liveUrl: 'https://quad.example' }), 1);
+    expect(prompt).toMatch(/The live site is https:\/\/quad\.example\./);
+  });
+
   it('runs the employee, records events and tokens, and finishes the job', async () => {
     let sawOptions: Record<string, unknown> = {};
     const out = await runShift(await deps(async function* (_p, o, tools) {

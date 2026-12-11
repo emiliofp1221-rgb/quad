@@ -28,6 +28,8 @@ export interface ShiftDeps {
   /** I8: run every Bash command in Claude Code's sandbox (bubblewrap on Linux), with network only to these hosts.
    *  On Actions. Unset (the Mac, tests): no sandbox. */
   sandbox?: { liveUrl?: string };
+  /** Quad's production URL, named in every briefing. Not a secret: it is a repository variable. */
+  liveUrl?: string;
   run?: (prompt: string, options: Options, tools: OfficeTool[]) => AsyncIterable<SDKMessage>;
   limits?: { stallMs?: number; hardStopMs?: number; tickMs?: number; beatMs?: number; gateMs?: number; endGraceMs?: number; abortWaitMs?: number };
   now?: () => Date;
@@ -228,7 +230,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       st.ended = { summary, next }; st.endedAt = Date.now();
       if (!abort.signal.aborted) outcome = 'done'; // the result message may still follow; it is waited for, not cut off
     } });
-    const brief = await buildBriefing(d.sql, job, role, employee, d.handbook, now());
+    const brief = await buildBriefing(d.sql, job, role, employee, d.handbook, now(), d.liveUrl);
     const guardDenied = new Set<string>(); // tool_use ids the guards refused; the CLI lists them again in permission_denials
     const hooks = guardHooks(d.workDir, (tool, reason, input, id) => {
       guardDenied.add(id);

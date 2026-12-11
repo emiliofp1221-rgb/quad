@@ -46,7 +46,12 @@ const Front = z.object({
   billing: z.enum(['subscription', 'credits']).default('subscription'),
   owns_checks: z.array(z.string()).default([]),
   needs: z.array(z.enum(['browser', 'local-db'])).default([]),
-  routines: z.array(z.object({ name: z.string().regex(/^[a-z-]+$/), every: z.string().regex(CADENCE) })).default([]),
+  routines: z.array(z.object({
+    name: z.string().regex(/^[a-z-]+$/),
+    every: z.string().regex(CADENCE),
+    /** Days of company activity (shifts per employee, company-wide messages) this routine's briefing shows. */
+    activity_days: z.number().int().min(1).max(31).optional(),
+  }).strict()).default([]),
 }).strict();
 
 export type Role = z.infer<typeof Front> & { prompt: string; file: string };

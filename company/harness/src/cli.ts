@@ -81,7 +81,7 @@ try {
           throw new Refusal(body);
         };
       const outcome = await runShift({
-        sql, gh, cfg, roles, workDir, release, isolateAs, claudeBin: env.CLAUDE_BIN || undefined,
+        sql, gh, cfg, roles, workDir, release, isolateAs, claudeBin: env.CLAUDE_BIN || undefined, liveUrl: liveUrl || undefined,
         // On Actions (isolated), Bash runs in Claude Code's sandbox with a network allowlist (I8).
         sandbox: isolateAs ? { liveUrl } : undefined,
         handbook: await readFile(join(harnessDir, 'company/HANDBOOK.md'), 'utf8'),
