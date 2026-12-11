@@ -155,6 +155,13 @@
   font-weight: 600;
 }
 
+/* Onboarding moves focus to the new step's heading so screen readers announce
+   it (#10). The heading is a landing point, not a control: no focus ring. */
+.flow-card h1[tabindex='-1']:focus {
+  outline: none;
+  box-shadow: none;
+}
+
 /* Definitional help text under a control — reach/target/safety, the seven
    application rounds. Quad shipped with none of these words defined anywhere;
    the vocabulary is free at home and expensive if it isn't. */

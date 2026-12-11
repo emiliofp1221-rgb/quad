@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   BackpackIcon,
@@ -41,6 +41,23 @@ export default function OnboardingPage() {
   const [pasted, setPasted] = useState('')
   const [pasteError, setPasteError] = useState<string | null>(null)
   const [cLinks, setCLinks] = useState<Array<{ id?: string; url: string }>>([])
+  // Each step swaps the whole card, so the control that had focus disappears.
+  // A step the person moved to gets focus on its heading, so a screen reader
+  // announces the new step and Tab continues from inside it. Loading the page,
+  // including the automatic resume past the role step, leaves focus alone.
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const focusHeadingOnStep = useRef(false)
+
+  function goToStep(next: number) {
+    focusHeadingOnStep.current = true
+    setStep(next)
+  }
+
+  useEffect(() => {
+    if (!focusHeadingOnStep.current) return
+    focusHeadingOnStep.current = false
+    headingRef.current?.focus()
+  }, [step])
 
   const userId = session?.user.id
   const firstName = profile?.name.split(' ')[0] ?? 'My'
@@ -76,7 +93,7 @@ export default function OnboardingPage() {
     setRoleHint(r)
     if (userId) await supabase.from('profiles').update({ role_hint: r }).eq('id', userId)
     if (r === 'student' && !wsName) setWsName(`${firstName}’s applications`)
-    setStep(1)
+    goToStep(1)
   }
 
   async function makeCounselorInvite() {
@@ -110,7 +127,7 @@ export default function OnboardingPage() {
     setWsId(wsId as string)
     await refreshMemberships()
     setBusy(false)
-    setStep(2)
+    goToStep(2)
   }
 
   async function makeLink(role: 'supporter' | 'advisor' | 'teacher' | 'viewer') {
@@ -145,7 +162,7 @@ export default function OnboardingPage() {
     // On a failed count, fall through to /app rather than stranding someone who
     // does have a workspace — the guard's bounce is the old behaviour, not worse.
     if (!error && !count && !createdWsId) {
-      setStep(4)
+      goToStep(4)
       return
     }
     navigate('/app', { replace: true })
@@ -180,7 +197,7 @@ export default function OnboardingPage() {
 
         {step === 0 && (
           <>
-            <h1>Welcome to Quad</h1>
+            <h1 ref={headingRef} tabIndex={-1}>Welcome to Quad</h1>
             <p className="flow-sub">Tell us who you are so we can set things up right.</p>
             <div className="role-grid">
               {ROLE_OPTIONS.map((o) => (
@@ -201,7 +218,7 @@ export default function OnboardingPage() {
 
         {step === 1 && isStudent && (
           <>
-            <h1>Name your workspace</h1>
+            <h1 ref={headingRef} tabIndex={-1}>Name your workspace</h1>
             <p className="flow-sub">
               Your workspace holds everything — schools, deadlines, essays — and you decide
               who else can see it.
@@ -246,7 +263,7 @@ export default function OnboardingPage() {
 
         {step === 1 && isCounselor && (
           <>
-            <h1>Bring a student onto Quad</h1>
+            <h1 ref={headingRef} tabIndex={-1}>Bring a student onto Quad</h1>
             <p className="flow-sub">
               Send a student their own invite link. They create an account, get their own
               workspace with <strong>Quad Plus</strong> on you, and show up on your
@@ -289,7 +306,7 @@ export default function OnboardingPage() {
                 A student invited <em>you</em> to their workspace instead?{' '}
                 <button
                   style={{ color: 'var(--moss)', fontWeight: 600 }}
-                  onClick={() => setStep(3)}
+                  onClick={() => goToStep(3)}
                 >
                   Paste their link
                 </button>
@@ -301,7 +318,7 @@ export default function OnboardingPage() {
 
         {((step === 1 && !isStudent && !isCounselor) || step === 3) && (
           <>
-            <h1>Join your student</h1>
+            <h1 ref={headingRef} tabIndex={-1}>Join your student</h1>
             <p className="flow-sub">
               Quad workspaces belong to students. Paste the invite link your student sent
               you and you’ll land right in their workspace.
@@ -339,7 +356,7 @@ export default function OnboardingPage() {
                     {' '}or{' '}
                     <button
                       style={{ color: 'var(--moss)', fontWeight: 600 }}
-                      onClick={() => setStep(1)}
+                      onClick={() => goToStep(1)}
                     >
                       go back to inviting a student
                     </button>
@@ -353,7 +370,7 @@ export default function OnboardingPage() {
 
         {step === 2 && (
           <>
-            <h1>Invite your people</h1>
+            <h1 ref={headingRef} tabIndex={-1}>Invite your people</h1>
             <p className="flow-sub">
               Quad is better together — a parent for the money questions, a counselor for
               the essays. Each link is single-use and sets that person’s role.
@@ -398,7 +415,7 @@ export default function OnboardingPage() {
 
         {step === 4 && (
           <>
-            <h1>Nothing to open yet</h1>
+            <h1 ref={headingRef} tabIndex={-1}>Nothing to open yet</h1>
             <p className="flow-sub">
               Your account is saved. Quad workspaces belong to students, so{' '}
               {isCounselor
@@ -410,13 +427,13 @@ export default function OnboardingPage() {
                 className="btn btn-primary btn-lg"
                 onClick={() => {
                   setPasteError(null)
-                  setStep(3)
+                  goToStep(3)
                 }}
               >
                 <Link2 /> I have an invite link
               </button>
               {isCounselor && (
-                <button className="btn btn-secondary btn-lg" onClick={() => setStep(1)}>
+                <button className="btn btn-secondary btn-lg" onClick={() => goToStep(1)}>
                   <Briefcase /> Invite another student
                 </button>
               )}

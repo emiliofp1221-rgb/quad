@@ -107,6 +107,13 @@ test('student: role and create-workspace land focus on the new heading', async (
   await chooseRoleWithEnter(page, /Student/)
   await expect(heading(page, 'Name your workspace')).toBeFocused()
 
+  // Sighted users see no change: the focused heading draws no ring or outline.
+  const ring = await heading(page, 'Name your workspace').evaluate((el) => {
+    const cs = getComputedStyle(el)
+    return { boxShadow: cs.boxShadow, outlineStyle: cs.outlineStyle }
+  })
+  expect(ring).toEqual({ boxShadow: 'none', outlineStyle: 'none' })
+
   // Tab from the heading reaches the step's first control, not the page top.
   await page.keyboard.press('Tab')
   await expect(page.getByRole('textbox', { name: 'Workspace name' })).toBeFocused()
