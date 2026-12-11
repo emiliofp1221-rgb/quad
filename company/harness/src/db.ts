@@ -26,9 +26,24 @@ export async function pgliteSql(dir?: string): Promise<Sql> {
   };
 }
 
+/** Supabase's direct host (db.<ref>.supabase.co) is IPv6-only, which GitHub's runners cannot reach. Given the
+ *  project's session-pooler host (a repository variable, not a secret), rewrite a direct URL to the pooler: same
+ *  password and database, user postgres.<ref>, port 5432 (session mode). Any other URL is returned unchanged. */
+export function viaPooler(url: string, poolerHost: string | undefined): string {
+  if (!poolerHost || !/^[a-z0-9.-]+\.pooler\.supabase\.com$/.test(poolerHost)) return url;
+  let u: URL;
+  try { u = new URL(url); } catch { return url; }
+  const m = /^db\.([a-z0-9]+)\.supabase\.co$/.exec(u.hostname);
+  if (!m || !/^postgres(ql)?:$/.test(u.protocol)) return url;
+  u.hostname = poolerHost;
+  u.port = '5432';
+  if (u.username === 'postgres') u.username = `postgres.${m[1]}`;
+  return u.toString();
+}
+
 /** NOTEBOOK_URL is a postgres:// URL (the live Supabase session pooler) or pglite:<dir> for local runs. */
 export async function openSql(url = process.env.NOTEBOOK_URL): Promise<Sql> {
   if (!url) throw new Error('NOTEBOOK_URL is not set');
   if (url.startsWith('pglite:')) return pgliteSql(url.slice('pglite:'.length) || undefined);
-  return pgSql(url);
+  return pgSql(viaPooler(url, process.env.NOTEBOOK_POOLER_HOST));
 }

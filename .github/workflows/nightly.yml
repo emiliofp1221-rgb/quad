@@ -45,6 +45,7 @@ jobs:
         run: npm run company -- nightly "$GITHUB_WORKSPACE/backups/latest"
         env:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
       - name: Push the backup
         id: push
         working-directory: backups
@@ -62,4 +63,5 @@ jobs:
         run: npm run company -- compact
         env:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
           BACKUP_OK: ${{ steps.push.outcome == 'success' }}

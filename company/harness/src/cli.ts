@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { openSql } from './db.js';
+import { openSql, viaPooler } from './db.js';
 import { loadRoles, employeeIds } from './roles.js';
 import { loadChecks } from './checks.js';
 import { Refusal } from './actions.js';
@@ -66,7 +66,7 @@ try {
         applyMigrations: async (main, pending) => {
           if (!env.QUAD_DB_URL) throw new Error('QUAD_DB_URL is not set, so migrations cannot be applied');
           // A harness-written project folder (main's files plus the pending ones), a dump to the backups repo first.
-          await applyMigrations({ supabaseBin: join(pkg, 'node_modules/.bin/supabase'), cwd: pkg, dbUrl: env.QUAD_DB_URL,
+          await applyMigrations({ supabaseBin: join(pkg, 'node_modules/.bin/supabase'), cwd: pkg, dbUrl: viaPooler(env.QUAD_DB_URL, env.QUAD_POOLER_HOST),
             env: { PATH: env.PATH ?? '', HOME: env.HOME ?? '' }, backup: (name, gz) => gh.saveBackup(name, gz) }, main, pending);
         },
       });

@@ -32,10 +32,12 @@ jobs:
         run: npm run company -- seed
         env:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
       - name: Dispatch
         working-directory: company/harness
         run: npm run company -- dispatch
         env:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
           GH_APP_ID: ${{ secrets.GH_APP_ID }}
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}

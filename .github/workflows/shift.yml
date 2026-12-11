@@ -176,10 +176,12 @@ jobs:
           JOB: ${{ inputs.job }}
           HARNESS_DIR: ${{ github.workspace }}
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
           GH_APP_ID: ${{ secrets.GH_APP_ID }}
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           QUAD_DB_URL: ${{ secrets.QUAD_DB_URL }}
+          QUAD_POOLER_HOST: ${{ vars.QUAD_POOLER_HOST }}
           LIVE_URL: ${{ vars.LIVE_URL }}
           CODE_MODE: ${{ vars.CODE_MODE }}
