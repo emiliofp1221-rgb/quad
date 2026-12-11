@@ -60,6 +60,14 @@ jobs:
           # Nor write any program the harness runs with its secrets: the node toolcache (setup-node), the node in PATH,
           # and /usr/local/bin. A worker-writable node would hand it every secret of the "Run the shift" step.
           NODE_DIR="$(dirname "$(readlink -f "$(command -v node)")")"
+          # The worker needs nothing in the toolcache but node (Python, Java, Go and the rest are never run with the
+          # harness's secrets). Take every other tool's folder out of its reach, so it can't even enter them: the scans
+          # below then cover only node's folder instead of the whole toolcache, which took about 8 minutes a shift.
+          for t in /opt/hostedtoolcache/*; do
+            [ -d "$t" ] && [ "$(basename "$t")" != node ] || continue
+            sudo chmod o-rwx "$t"
+            sudo setfacl -b "$t" 2>/dev/null || true
+          done
           # Runner images leave parts of these group- or world-writable. Take that away first (owners keep write),
           # then the check below proves it worked.
           # Close whatever the worker could write there (seen: toolcache JDK links into world-writable /usr/lib/jvm),
