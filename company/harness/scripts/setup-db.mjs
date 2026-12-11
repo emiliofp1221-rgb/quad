@@ -2,6 +2,7 @@
 // so no password lands in shell history, argv or anyone's chat.
 //   node scripts/setup-db.mjs notebook     load sql/schema.sql + sql/supabase.sql into quad-company (twice: proves it re-runs)
 //   node scripts/setup-db.mjs quad-check   read-only facts about Quad's production database
+//   node scripts/setup-db.mjs quad-wipe    delete every account and all user data; keeps the college list
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +67,43 @@ async function quadCheck() {
   } finally { await sql.end(); }
 }
 
+// Tables whose rows are not anyone's data: the college list and the billing settings.
+const KEEP = ['schools_catalog', 'billing_config'];
+
+async function quadWipe() {
+  const url = process.env.QUAD_DB_URL || (await ask('Quad production connection string (hidden): ', true));
+  const sql = connect(url);
+  try {
+    const all = (await sql`select tablename from pg_tables where schemaname = 'public' order by tablename`).map((r) => r.tablename);
+    const wipe = all.filter((t) => !KEEP.includes(t));
+    const count = async (q, t) => (await q`select count(*)::int as n from ${q('public.' + t)}`)[0].n;
+    const [u] = await sql`select count(*)::int as n from auth.users`;
+    const kept = {}; for (const t of KEEP) kept[t] = await count(sql, t);
+    let rows = 0; for (const t of wipe) rows += await count(sql, t);
+    console.log(`Will delete: ${u.n} accounts, and ${rows} rows across ${wipe.length} tables.`);
+    console.log(`Will keep:   ${KEEP.map((t) => `${t}=${kept[t]}`).join(', ')}.`);
+    const answer = await ask('This cannot be undone. Type  wipe quad  to go ahead (anything else stops): ', false);
+    if (answer !== 'wipe quad') { console.log('Stopped. Nothing was deleted.'); return; }
+    await sql.begin(async (tx) => {
+      // Empty user data first, so no public row can block deleting the accounts; then empty again
+      // in case a trigger on account deletion wrote a row.
+      const truncate = `truncate ${wipe.map((t) => `public.${t}`).join(', ')} restrict`;
+      await tx.unsafe(truncate);
+      await tx`delete from auth.users`;
+      await tx.unsafe(truncate);
+      for (const t of KEEP) if ((await count(tx, t)) !== kept[t]) throw new Error(`${t} changed; rolled back, nothing deleted`);
+      const [left] = await tx`select count(*)::int as n from auth.users`;
+      if (left.n !== 0) throw new Error('accounts remain; rolled back, nothing deleted');
+    });
+    let after = 0; for (const t of wipe) after += await count(sql, t);
+    const [ua] = await sql`select count(*)::int as n from auth.users`;
+    console.log(`Done. accounts: ${ua.n}, rows left in wiped tables: ${after}, kept: ${KEEP.map((t) => `${t}=${kept[t]}`).join(', ')}.`);
+    const files = await sql`select bucket_id, count(*)::int as n from storage.objects group by bucket_id order by bucket_id`;
+    console.log('Uploaded files still in storage: ' + (files.map((f) => `${f.bucket_id}=${f.n}`).join(', ') || 'none'));
+  } finally { await sql.end(); }
+}
+
 const cmd = process.argv[2];
-const run = cmd === 'notebook' ? notebook : cmd === 'quad-check' ? quadCheck : null;
-if (!run) { console.error('usage: node scripts/setup-db.mjs notebook|quad-check'); process.exit(2); }
+const run = { notebook, 'quad-check': quadCheck, 'quad-wipe': quadWipe }[cmd];
+if (!run) { console.error('usage: node scripts/setup-db.mjs notebook|quad-check|quad-wipe'); process.exit(2); }
 run().catch((e) => { console.error('FAILED:', String(e.message).replace(/postgres(ql)?:\/\/[^\s]+/g, '[url]')); process.exit(1); });
