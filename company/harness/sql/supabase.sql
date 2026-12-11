@@ -15,7 +15,7 @@
 --   * Probe with the anon key, and expect all six of these (docs/company/setup-day-checklist.md has the commands):
 --       1. anon GET  /rest/v1/settings        is denied (401 or 403, "permission denied")
 --       2. anon POST /rest/v1/messages        is denied
---       3. anon POST /rest/v1/rpc/set_paused  is denied
+--       3. anon POST /rest/v1/rpc/set_paused (and set_boost, set_usage_cap)  is denied
 --       4. select has_schema_privilege('anon','private','usage')   is false
 --       5. a throwaway signed-in user (not the owner) reads nothing
 --       6. the owner, signed in, reads rows (GET /rest/v1/settings returns the one row): proves is_owner() can read auth.users
@@ -40,8 +40,75 @@ create or replace function public.set_paused(p boolean) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
   if not public.is_owner() then raise exception 'not allowed'; end if;
-  update public.settings set paused = p where id = 1;
+  -- paused_reason explains a pause the company made itself (the breaker). The owner's own pause or resume replaces it.
+  update public.settings set paused = p, paused_reason = null where id = 1;
 end $$;
+
+-- The owner's other dashboard controls. Each checks for the owner itself and validates as the engine does.
+-- set_boost mirrors governor.ts setBoost: a cap from 0.5 to 0.9 that lasts until the next weekly reset (the seven_day
+-- usage row's resets_at when it is in the future, else 7 days from now). recordRateLimit may end it sooner.
+create or replace function public.set_boost(p_cap double precision) returns timestamptz
+language plpgsql security definer set search_path = '' as $$
+declare v_reset timestamptz; v_until timestamptz;
+begin
+  if not public.is_owner() then raise exception 'not allowed'; end if;
+  if p_cap is null or not (p_cap >= 0.5 and p_cap <= 0.9) then
+    raise exception 'boost cap must be between 0.5 and 0.9, got %', p_cap;
+  end if;
+  select resets_at into v_reset from public.usage where window_type = 'seven_day';
+  v_until := case when v_reset > now() then v_reset else now() + interval '7 days' end;
+  update public.settings set boost_cap = p_cap, boost_until = v_until where id = 1;
+  return v_until;
+end $$;
+
+create or replace function public.clear_boost() returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_owner() then raise exception 'not allowed'; end if;
+  update public.settings set boost_cap = null, boost_until = null where id = 1;
+end $$;
+
+create or replace function public.set_usage_cap(p_cap double precision) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_owner() then raise exception 'not allowed'; end if;
+  if p_cap is null or not (p_cap >= 0.1 and p_cap <= 0.9) then
+    raise exception 'usage cap must be between 0.1 and 0.9, got %', p_cap;
+  end if;
+  update public.settings set usage_cap = p_cap where id = 1;
+end $$;
+
+-- The dashboard's usage view: weighted tokens by employee (today and the last 7 days), by work item (7 days) and by
+-- day (14 days), in UTC days like the governor. PostgREST returns at most 1000 rows, so the sums are made here.
+-- It runs as the caller (no security definer), so row-level security leaves a non-owner empty lists.
+create or replace function public.usage_report() returns jsonb
+language sql stable set search_path = '' as $$
+  with d as (select (now() at time zone 'utc')::date as today),
+  s as (
+    select sh.employee, sh.total_tokens as tokens, (sh.started_at at time zone 'utc')::date as day, j.work_item
+      from public.shifts sh
+      left join public.jobs j on j.id = sh.job
+     where sh.started_at >= ((select today from d) - 13)::timestamp at time zone 'utc'
+  )
+  select jsonb_build_object(
+    'by_employee', coalesce((select jsonb_agg(x order by x.week desc, x.employee) from (
+       select s.employee,
+              coalesce(sum(s.tokens) filter (where s.day = d.today), 0) as today,
+              coalesce(sum(s.tokens) filter (where s.day > d.today - 7), 0) as week,
+              count(*) filter (where s.day > d.today - 7) as shifts
+         from s cross join d
+        group by s.employee) x), '[]'::jsonb),
+    'by_task', coalesce((select jsonb_agg(x order by x.tokens desc, x.work_item) from (
+       select s.work_item, w.title, sum(s.tokens) as tokens, count(*) as shifts
+         from s cross join d
+         left join public.work_items w on w.id = s.work_item
+        where s.day > d.today - 7
+        group by s.work_item, w.title
+        order by tokens desc
+        limit 15) x), '[]'::jsonb),
+    'by_day', coalesce((select jsonb_agg(x order by x.day) from (
+       select s.day, sum(s.tokens) as tokens, count(*) as shifts from s group by s.day) x), '[]'::jsonb));
+$$;
 
 -- Row-level security and realtime, for every table in public.
 do $$
@@ -65,6 +132,11 @@ revoke all on all sequences in schema public from anon, authenticated;
 revoke all on all functions in schema public from public, anon, authenticated;
 grant execute on function public.is_owner() to authenticated;
 grant execute on function public.set_paused(boolean) to authenticated;
+grant execute on function public.set_boost(double precision) to authenticated;
+grant execute on function public.clear_boost() to authenticated;
+grant execute on function public.set_usage_cap(double precision) to authenticated;
+-- usage_report runs as the caller: row-level security limits it to the owner.
+grant execute on function public.usage_report() to authenticated;
 
 alter default privileges for role postgres in schema public revoke all on tables from anon, authenticated;
 alter default privileges for role postgres in schema public revoke all on sequences from anon, authenticated;
