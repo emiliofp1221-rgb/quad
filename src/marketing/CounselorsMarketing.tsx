@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -291,6 +291,35 @@ export default function CounselorsMarketing() {
     setActive(s)
   }
 
+  // The dock is keyed by the stop so it fades in again, which remounts the
+  // tabs inside it. A pick made from a tab hands focus to the new tab.
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const focusTab = useRef(false)
+  useEffect(() => {
+    if (!focusTab.current) return
+    focusTab.current = false
+    tabRefs.current[active.id]?.focus()
+  }, [active.id])
+
+  function pickTab(id: string) {
+    focusTab.current = true
+    pick(id)
+  }
+
+  function onTabKey(e: React.KeyboardEvent<HTMLButtonElement>) {
+    const i = CSPOTS.findIndex((s) => s.id === active.id)
+    const n = CSPOTS.length
+    const next =
+      e.key === 'ArrowRight' ? (i + 1) % n
+      : e.key === 'ArrowLeft' ? (i - 1 + n) % n
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? n - 1
+      : -1
+    if (next < 0) return
+    e.preventDefault()
+    pickTab(CSPOTS[next].id)
+  }
+
   // A quiet auto-tour until the visitor takes over.
   useEffect(() => {
     if (touched) return
@@ -561,7 +590,13 @@ export default function CounselorsMarketing() {
               )}
             </div>
 
-            <div className="ed-dock" key={active.id}>
+            <div
+              className="ed-dock"
+              key={active.id}
+              id="desk-stop-panel"
+              role="tabpanel"
+              aria-labelledby={`desk-stop-tab-${active.id}`}
+            >
               <div className="ed-dock-copy">
                 <p className="ed-place">
                   {active.icon} <span>{active.place}</span>
@@ -569,15 +604,27 @@ export default function CounselorsMarketing() {
                 </p>
                 <h3 className="display">{active.title}</h3>
                 <p className="ed-dock-blurb">{active.blurb}</p>
-                <div className="ed-dots" role="tablist" aria-label="Desk stops">
+                <div
+                  className="ed-dots"
+                  role="tablist"
+                  aria-label="Desk stops"
+                  onFocus={() => setTouched(true)}
+                >
                   {CSPOTS.map((s) => (
                     <button
                       key={s.id}
+                      ref={(el) => {
+                        tabRefs.current[s.id] = el
+                      }}
+                      id={`desk-stop-tab-${s.id}`}
                       role="tab"
                       aria-selected={active.id === s.id}
+                      aria-controls="desk-stop-panel"
+                      tabIndex={active.id === s.id ? 0 : -1}
                       aria-label={s.place}
                       className={active.id === s.id ? 'on' : ''}
-                      onClick={() => pick(s.id)}
+                      onClick={() => pickTab(s.id)}
+                      onKeyDown={onTabKey}
                     />
                   ))}
                 </div>
