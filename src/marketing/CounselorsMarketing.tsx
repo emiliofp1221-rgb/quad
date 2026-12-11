@@ -885,7 +885,7 @@ export default function CounselorsMarketing() {
             <div className="ed-faq-item">
               <h3>Is there AI feedback on essays?</h3>
               <p>
-                No, and there is not going to be. Quad makes no model calls at all. Every word
+                No. Quad makes no model calls at all. Every word
                 of feedback comes from a human in the margins.
               </p>
             </div>
