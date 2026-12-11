@@ -238,7 +238,13 @@ async function run(d: Deps, now: Date) {
   // M5: the shifts started in this run reserve against the daily and Fable caps for the next pick, as the gate would.
   const today = await tokensToday(sql, now);
 
-  const queued = await sql.q<Job>("select * from jobs where state = 'queued' and not_before <= $1 order by priority, created_at, id limit 200", [now]);
+  // Aging: each hour a job has been due moves it one priority level (10) up, to no higher than a release's. Without it a
+  // steady stream of checks keeps every slot, and routines (the CEO deciding debated pitches) and planned work never run.
+  // Ties keep the original priority order.
+  const queued = await sql.q<Job>(
+    `select * from jobs where state = 'queued' and not_before <= $1
+      order by greatest(priority - 10 * floor(extract(epoch from ($1::timestamptz - not_before)) / 3600), ${PRIORITY.release}),
+               priority, created_at, id limit 200`, [now]);
   for (const j of queued) {
     if (slots <= 0) break;
     if (!hasHeadroom(now, settings, usage, active)) { out.gate = `open; no headroom for another shift (${active} running)`; break; }

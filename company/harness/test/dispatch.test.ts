@@ -48,6 +48,18 @@ describe('dispatch', () => {
     expect((await run()).started).toEqual([2]);
   });
 
+  it('ages waiting jobs so a stream of checks cannot starve routines', async () => {
+    await sql.q('update settings set max_concurrent = 1');
+    const at = (h: number) => new Date(now.getTime() - h * 3_600_000);
+    await sql.q("insert into jobs (role, kind, priority, not_before) values ('qa-tester','check:tests',20,$1)", [at(0)]);
+    await sql.q("insert into jobs (role, kind, priority, not_before) values ('ceo','routine:decide-pitches',60,$1)", [at(1)]);
+    expect((await run()).started).toEqual([1]); // an hour of waiting is not yet enough to pass a check
+    await sql.q("update jobs set state = 'done' where id = 1");
+    await sql.q("insert into jobs (role, kind, priority, not_before) values ('qa-tester','check:tests',20,$1)", [at(0)]);
+    await sql.q("update jobs set not_before = $1 where id = 2", [at(5)]);
+    expect((await run()).started).toEqual([2]); // five hours waiting: ahead of a fresh check
+  });
+
   it('keeps bound jobs for their employee and waits while that employee is busy', async () => {
     await add('engineer', 'fix', 30, 'employee=engineer-2');
     await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('engineer','build',50,'running','engineer-2', $1)", [now]);
