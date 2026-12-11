@@ -346,6 +346,15 @@ describe('release API (I2, I9, I12, M3, M7)', () => {
     await expect(gh.saveBackup('../x', Buffer.from(''))).rejects.toThrow(/Bad backup path/);
   });
 
+  it('asks GitHub for the environment Vercel names after the quad project', async () => {
+    const { calls, gh } = api({ [`/repos/o/r/deployments?sha=${A}`]: [{ id: 1 }], '/repos/o/r/deployments/1/statuses': [{ state: 'success' }], '/repos/o/r/deployments?environment=': [] });
+    await gh.productionStatus(A, 30);
+    await gh.previousProductionUrl(A);
+    const env = encodeURIComponent('Production – quad');
+    expect(calls.some(c => c.path === `/repos/o/r/deployments?sha=${A}&environment=${env}`)).toBe(true);
+    expect(calls.some(c => c.path === `/repos/o/r/deployments?environment=${env}&per_page=20`)).toBe(true);
+  });
+
   it('I9: tells a deploy that never appeared (missing) from one that did not finish (timeout)', async () => {
     expect(await api({ [`/repos/o/r/deployments?sha=${A}`]: [] }).gh.productionStatus(A, 30)).toBe('missing');
     expect(await api({ [`/repos/o/r/deployments?sha=${A}`]: [{ id: 1 }], '/repos/o/r/deployments/1/statuses': [{ state: 'in_progress' }] }).gh.productionStatus(A, 30)).toBe('timeout');

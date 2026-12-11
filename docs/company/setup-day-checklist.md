@@ -61,7 +61,7 @@ Never paste a secret's value into an issue, a PR, a commit or this file.
     - Give it the same Ignored Build Step as step 11.
 
     Check:
-    - The next push to `main` deploys production, and `gh api "repos/emiliofp1221-rgb/quad/deployments?sha=<that commit>" -q '.[].environment'` lists exactly `Production` for the `quad` project. `release` asks GitHub for `environment=Production`; without that record, releases pause instead of reverting (I9). If Vercel names the environments after each project (for example `Production – quad`), stop: `release` must be taught the new name before the company starts.
+    - The next push to `main` deploys production, and `gh api "repos/emiliofp1221-rgb/quad/deployments?sha=<that commit>" -q '.[].environment'` lists `Production – quad` for the `quad` project (with two Vercel projects on one repository, Vercel names the environment after the project; confirmed on setup day). `release` asks GitHub for exactly that name (`productionEnvironment` in `company/harness/src/github.ts`); without that record, releases pause instead of reverting (I9). If the name ever differs, change that one setting before the company starts.
     - The dashboard's build log ends with `check-bundle: … no secrets`, and its URL shows the sign-in form.
 
 ## 4. Supabase: Quad's production project

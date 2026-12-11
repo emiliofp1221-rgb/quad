@@ -69,6 +69,9 @@ export interface GitHubOptions {
   /** Where git fetches and pushes. Default https://github.com/<repo>.git; tests use a local bare repo. */
   remoteUrl?: string;
   fetchFn?: typeof fetch; pollMs?: number; now?: () => number;
+  /** GitHub deployment environment Vercel writes for Quad's live site. With two Vercel projects on one
+   *  repository Vercel names it after the project (observed on setup day, 2026-12-11). */
+  productionEnvironment?: string;
   httpTimeoutMs?: number; gitTimeoutMs?: number;
 }
 
@@ -175,6 +178,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
   const owner = o.repo.split('/')[0];
   const remote = o.remoteUrl ?? `https://github.com/${o.repo}.git`;
   const R = `/repos/${o.repo}`;
+  const PROD_ENV = encodeURIComponent(o.productionEnvironment ?? 'Production – quad');
   const repoName = o.repo.split('/')[1];
   const backupsRepo = o.backupsRepo ?? `${owner}/quad-company-backups`;
   const gitTimeout = o.gitTimeoutMs ?? 300_000;
@@ -432,7 +436,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       let seen = false;
       while (now() < until) {
         try {
-          const deps = await api<Array<{ id: number }>>(`${R}/deployments?sha=${sha}&environment=Production`);
+          const deps = await api<Array<{ id: number }>>(`${R}/deployments?sha=${sha}&environment=${PROD_ENV}`);
           if (deps[0]) {
             seen = true;
             const [st] = await api<Array<{ state: string }>>(`${R}/deployments/${deps[0].id}/statuses?per_page=1`);
@@ -445,7 +449,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       return seen ? 'timeout' : 'missing';
     },
     async previousProductionUrl(sha) {
-      const deps = await api<Array<{ id: number; sha: string }>>(`${R}/deployments?environment=Production&per_page=20`);
+      const deps = await api<Array<{ id: number; sha: string }>>(`${R}/deployments?environment=${PROD_ENV}&per_page=20`);
       for (const d of deps.filter(x => x.sha !== sha)) {
         const [st] = await api<Array<{ state: string; environment_url?: string; target_url?: string }>>(`${R}/deployments/${d.id}/statuses?per_page=1`);
         if (st?.state === 'success') {
