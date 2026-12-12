@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { freshNotebook } from './helpers.js';
-import { compactEvents, exportTables, compactAfterBackup, PAGE } from '../src/nightly.js';
+import { freshNotebook, signalsNotebook } from './helpers.js';
+import { MODEL, type ParseApi } from '../src/credits/client.js';
+import { compactEvents, exportTables, compactAfterBackup, nightlySignals, PAGE } from '../src/nightly.js';
 
 describe('nightly', () => {
   it('summarises and deletes old events, keeping recent ones', async () => {
@@ -83,5 +84,47 @@ describe('nightly', () => {
     expect(await compactAfterBackup(sql, now, false, 1)).toBe(1); // over the size limit: prune anyway
     await sql.q("insert into events (shift, employee, kind, at) values (1,'hello','tool','2026-10-01')");
     expect(await compactAfterBackup(sql, now, true)).toBe(1);
+  });
+});
+
+describe('nightly signals', { timeout: 60_000 }, () => {
+  const AUDIT = JSON.stringify({ auditReportVersion: 2, vulnerabilities: { ws: { name: 'ws', severity: 'high',
+    via: [{ name: 'ws', title: 'DoS', url: 'https://github.com/advisories/GHSA-1', severity: 'high' }], fixAvailable: true } } });
+  const ok = vi.fn<ParseApi>(async () => ({ model: MODEL, stop_reason: 'end_turn', parsed_output: { duplicates: [], text: 'Quiet week.' },
+    usage: { input_tokens: 10, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as never);
+  const now = new Date('2026-12-11T04:17:00Z');
+
+  it('skips each job cleanly when its table or secret is missing, one line each', async () => {
+    const sql = await freshNotebook(); // no signals tables
+    const log: string[] = [];
+    const audit = vi.fn(async () => AUDIT);
+    await nightlySignals({ sql, env: { ANTHROPIC_API_KEY: 'k' }, now, audit, api: ok, log: s => log.push(s) });
+    expect(audit).not.toHaveBeenCalled();
+    expect(ok).not.toHaveBeenCalled();
+    expect(log).toEqual([
+      'advisories: skipped, the advisories table is missing',
+      'duplicates: skipped, the credits_ledger table is missing',
+      'digest: skipped, the credits_ledger table is missing',
+    ]);
+    const log2: string[] = [];
+    await nightlySignals({ sql: await signalsNotebook(), env: {}, now, audit, api: ok, log: s => log2.push(s) });
+    expect(log2.slice(1)).toEqual(['duplicates: skipped, ANTHROPIC_API_KEY is not set', 'digest: skipped, ANTHROPIC_API_KEY is not set']);
+  });
+
+  it('runs all three, and one failing never stops the others', async () => {
+    const sql = await signalsNotebook();
+    await sql.q("insert into work_items (kind, title, stage, author, created_at) values ('bug','New bug','decided','qa-1',$1)", [new Date(now.getTime() - 3_600_000)]);
+    const log: string[] = [];
+    const api = vi.fn<ParseApi>(async () => { throw new Error('boom'); });
+    await nightlySignals({ sql, env: { ANTHROPIC_API_KEY: 'k' }, now, audit: async () => { throw new Error('npm is down'); }, api, log: s => log.push(s) });
+    expect(log).toHaveLength(3);
+    expect(log[0]).toMatch(/^advisories: failed: npm is down/);
+    expect(log[1]).toMatch(/^duplicates: failed: /);
+    expect(log[2]).toBe("digest: skipped, the notebook does not allow 'digest' messages yet");
+    const log2: string[] = [];
+    await nightlySignals({ sql, env: { ANTHROPIC_API_KEY: 'k' }, now, audit: async () => AUDIT, api: ok, log: s => log2.push(s) });
+    expect(log2[0]).toBe('advisories: 1 open');
+    expect(log2[1]).toBe('duplicates: checked 1 new items, posted 0 notes');
+    expect(await sql.q('select package from advisories')).toEqual([{ package: 'ws' }]);
   });
 });

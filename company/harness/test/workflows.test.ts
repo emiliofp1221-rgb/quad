@@ -52,6 +52,35 @@ describe('workflows', () => {
     expect(i).toBeLessThan(steps.findIndex(s => s.name === 'Run the shift'));
   });
 
+  it('metrics.yml measures each app change on main with no secrets, and records it from a separate job', async () => {
+    const text = await raw('metrics.yml');
+    const w = parse(text) as Workflow & { on: Record<string, { branches?: string[]; paths?: string[] }>; permissions: Record<string, string>;
+      jobs: Record<string, { if?: string; needs?: string; permissions?: Record<string, string>; steps: Step[] }> };
+    // Pushes to main only: never pull requests, never a trigger that runs a fork's code with secrets.
+    expect(Object.keys(w.on)).toEqual(['push']);
+    expect(w.on.push.branches).toEqual(['main']);
+    expect(w.on.push.paths).toEqual(expect.arrayContaining(['src/**', 'api/**', 'index.html', 'public/**', 'package*.json', 'vite.config.ts']));
+    expect(w.permissions).toEqual({ contents: 'read' });
+    const { measure, record } = w.jobs;
+    for (const j of [measure, record]) {
+      expect(j.if).toBe("github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'");
+      expect(j.permissions ?? {}).toEqual({});
+    }
+    expect(record.needs).toBe('measure');
+    // The job that installs and runs the app's code never sees a secret.
+    expect(JSON.stringify(measure)).not.toMatch(/secrets\./);
+    // Every action is pinned to a full commit SHA, and no checkout keeps its credentials.
+    for (const s of [...measure.steps, ...record.steps].filter(s => s.uses)) {
+      expect(s.uses, s.uses).toMatch(/^[\w-]+\/[\w-]+@[0-9a-f]{40}( |$)/);
+      if (s.uses!.startsWith('actions/checkout')) expect(s.with?.['persist-credentials']).toBe(false);
+    }
+    // The record job installs the engine before the notebook's secret appears, and only the record step has it.
+    const withSecrets = record.steps.filter(s => JSON.stringify(s).includes('secrets.'));
+    expect(withSecrets.map(s => s.name)).toEqual(['Record the numbers']);
+    expect(record.steps.findIndex(s => s.name === 'Install the engine')).toBeLessThan(record.steps.indexOf(withSecrets[0]));
+    expect(text).not.toMatch(/pull_request/);
+  });
+
   it("CI retries the engine's own tests once", async () => {
     expect((await step('ci.yml', 'Test the company engine')).run).toMatch(/npm test -- --retry=1/);
   });
