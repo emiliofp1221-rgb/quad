@@ -52,6 +52,35 @@ describe('workflows', () => {
     expect(i).toBeLessThan(steps.findIndex(s => s.name === 'Run the shift'));
   });
 
+  it('wake.yml: one sleeping waker at a time, gated, bounded under the 6-hour limit, then it starts the dispatcher', async () => {
+    const w = parse(await raw('wake.yml')) as Workflow & { on: Record<string, unknown>; concurrency: unknown; permissions: unknown };
+    const j = Object.values(w.jobs)[0] as { if?: string; steps: Step[]; 'timeout-minutes': number };
+    expect(Object.keys(w.on)).toEqual(['workflow_dispatch']);
+    expect(w.concurrency).toEqual({ group: 'wake', 'cancel-in-progress': true });
+    expect(w.permissions).toEqual({ actions: 'write' });
+    expect(j.if).toBe("github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'");
+    expect(j['timeout-minutes']).toBeLessThan(360);
+    const s = j.steps[0];
+    expect(j.steps).toHaveLength(1);
+    expect(s.env?.AT).toBe('${{ inputs.at }}'); // never interpolated into the script
+    expect(s.run).not.toMatch(/\$\{\{/);
+    expect(s.run).toMatch(/=~ \^\[0-9\]\{4\}/);
+    expect(s.run).toMatch(/if \[ "\$wait" -gt 18000 \]; then wait=18000; fi/);
+    expect(s.run).toMatch(/gh workflow run dispatch\.yml --repo "\$REPO" --ref main\s*$/);
+    expect(await raw('wake.yml')).not.toMatch(/secrets\./);
+  });
+
+  it('dispatch.yml closes fork pull requests in its own job, with no checkout, and nothing uses pull_request_target', async () => {
+    const w = parse(await raw('dispatch.yml')) as { jobs: Record<string, { if?: string; permissions?: unknown; steps: Step[] }> };
+    const o = w.jobs.outsiders;
+    expect(Object.keys(w.jobs)[0]).toBe('dispatch');
+    expect(o.if).toBe("github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'");
+    expect(o.permissions).toEqual({ 'pull-requests': 'write' });
+    expect(o.steps.every(s => !s.uses)).toBe(true);
+    expect(o.steps[0].run).toMatch(/select\(\.isCrossRepository\)/);
+    for (const f of ['ci.yml', 'dispatch.yml', 'nightly.yml', 'shift.yml', 'wake.yml']) expect(Object.keys((parse(await raw(f)) as { on: object }).on), f).not.toContain('pull_request_target');
+  });
+
   it("CI retries the engine's own tests once", async () => {
     expect((await step('ci.yml', 'Test the company engine')).run).toMatch(/npm test -- --retry=1/);
   });
