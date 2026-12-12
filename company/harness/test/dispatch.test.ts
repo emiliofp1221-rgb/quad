@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES, role } from './helpers.js';
-import { dispatch, lastDue } from '../src/dispatch.js';
+import { dispatch, lastDue, nextDue, wakeAt, seedRoster } from '../src/dispatch.js';
 import type { Sql } from '../src/db.js';
 import type { Role } from '../src/roles.js';
 import { loadChecks } from '../src/checks.js';
@@ -23,6 +23,41 @@ describe('lastDue', () => {
     expect(lastDue('weekly wed 13:00', now).toISOString()).toBe('2026-12-30T13:00:00.000Z');
     expect(lastDue('monthly 1 09:00', now).toISOString()).toBe('2027-01-01T09:00:00.000Z');
     expect(lastDue('monthly 10 09:00', now).toISOString()).toBe('2026-12-10T09:00:00.000Z');
+  });
+});
+
+describe('nextDue', () => {
+  it('finds the next due time after now', () => {
+    expect(nextDue('daily 13:00', now).toISOString()).toBe('2027-01-06T13:00:00.000Z');
+    expect(nextDue('daily 09:30', now).toISOString()).toBe('2027-01-07T09:30:00.000Z');
+    expect(nextDue('weekly mon 09:00', now).toISOString()).toBe('2027-01-11T09:00:00.000Z');
+    expect(nextDue('weekly wed 13:00', now).toISOString()).toBe('2027-01-06T13:00:00.000Z');
+    expect(nextDue('monthly 1 09:00', now).toISOString()).toBe('2027-02-01T09:00:00.000Z');
+    expect(nextDue('monthly 31 09:00', now).toISOString()).toBe('2027-01-31T09:00:00.000Z');
+  });
+});
+
+describe('wakeAt', () => {
+  const min = (m: number) => new Date(now.getTime() + m * 60_000);
+  const base = { gate: { open: true, retryAt: null }, running: 0, waiting: false, nextNotBefore: null, nextRoutine: null };
+  it('wakes the dispatcher within the hour even when nothing is waiting (the hourly sweep and chores)', () => {
+    expect(wakeAt(now, base)).toEqual(min(60));
+  });
+  it('wakes at the gate\'s retry time when work waits behind a closed gate', () => {
+    expect(wakeAt(now, { ...base, waiting: true, gate: { open: false, retryAt: min(37) } })).toEqual(min(37));
+    expect(wakeAt(now, { ...base, waiting: true, gate: { open: false, retryAt: min(300) } })).toEqual(min(60));
+    expect(wakeAt(now, { ...base, waiting: true, gate: { open: false, retryAt: null } })).toEqual(min(60)); // paused
+  });
+  it('polls while work that is due waits behind an open gate with nothing running to call the dispatcher back', () => {
+    expect(wakeAt(now, { ...base, waiting: true })).toEqual(min(15));
+  });
+  it('keeps a backstop while shifts run, in case one dies without calling the dispatcher', () => {
+    expect(wakeAt(now, { ...base, running: 2, waiting: true })).toEqual(min(25));
+  });
+  it('wakes for the next job that comes due and the next routine, never sooner than a minute', () => {
+    expect(wakeAt(now, { ...base, nextNotBefore: min(12), nextRoutine: min(40) })).toEqual(min(12));
+    expect(wakeAt(now, { ...base, nextRoutine: min(40) })).toEqual(min(40));
+    expect(wakeAt(now, { ...base, nextNotBefore: new Date(now.getTime() + 5000) })).toEqual(min(1));
   });
 });
 
@@ -148,7 +183,7 @@ describe('dispatch', () => {
     } };
     const r = await dispatch({ sql: racing, gh, roles, now: () => now });
     expect(r.started).toEqual([]);
-    expect(gh.calls.filter(c => c.startsWith('dispatch'))).toEqual([]);
+    expect(gh.calls.filter(c => c === 'dispatch shift.yml')).toEqual([]);
     expect(await sql.q('select 1 from employees')).toHaveLength(0);
   });
 
@@ -183,10 +218,29 @@ describe('dispatch', () => {
     await add('qa-tester', 'check:tests', 20); await add('code-reviewer', 'check:code-review', 20);
     await add('copywriter', 'check:words', 20); await add('counsel', 'check:legal', 20);
     expect((await run()).started).toEqual([1, 2, 3]);
-    await sql.q("update settings set daily_token_budget = 10000000, fable_daily_tokens = 60000");
+    await sql.q("update settings set daily_token_budget = 10000000, fable_daily_tokens = 150000");
     await sql.q("update jobs set state = 'done'");
     await add('security-reviewer', 'check:security', 20); await add('architect', 'tech-plan', 20);
-    expect((await run()).started).toEqual([5]); // the first fable shift's reservation leaves no room for the second
+    expect((await run()).started).toEqual([5]); // a Fable shift reserves its whole budget: no room for the second
+  });
+
+  it('starts a Fable shift only when its whole budget fits in the daily Fable share, counting running ones in full', async () => {
+    await sql.q('update settings set fable_daily_tokens = 150000');
+    // A running security review whose shift reserved only half its budget (50k) still counts as 100k.
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('security-reviewer','check:security',20,'running','security-reviewer',$1)", [now]);
+    await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at, tokens) values (1,'security-reviewer','fable','subscription',$1,$1,'{\"reserved\": 50000}')", [now]);
+    await add('architect', 'tech-plan', 50);
+    expect((await run()).started).toEqual([]);
+    await sql.q("update settings set fable_daily_tokens = 200000");
+    expect((await run()).started).toEqual([2]);
+  });
+
+  it('alerts once when a Fable role\'s shift budget is larger than the whole daily Fable share', async () => {
+    await sql.q('update settings set fable_daily_tokens = 60000');
+    await add('architect', 'tech-plan', 50);
+    await run(); await run();
+    expect((await run()).started).toEqual([]);
+    expect(await sql.q("select 1 from messages where kind = 'alert' and body like 'architect%Fable share%'")).toHaveLength(1);
   });
 
   it('I3: gives a job with no shift row yet 45 minutes before reaping it (runner queued or still in setup)', async () => {
@@ -292,6 +346,58 @@ describe('dispatch', () => {
       expect(await queued()).toEqual(['engineer:fix@engineer-1#1', 'engineer:build#2', 'architect:tech-plan#3', 'product-designer:design#4']);
     });
 
+    describe('does not repeat what failed or was refused for a reason that still holds', () => {
+      const passed = async (at = '2027-01-01') => { for (const c of ['code-review', 'tests'])
+        await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha, created_at) values (1,$1,'x','pass','sha1',$2)", [c, at]); };
+      const tried = (at = '2027-01-02') => sql.q("insert into jobs (role, kind, priority, work_item, state, created_at) values ('release-manager','release',10,1,'done',$1)", [at]);
+      const alerts = async () => (await sql.q<{ body: string }>("select body from messages where kind = 'alert' order by id")).map(m => m.body);
+      const hours = (h: number) => new Date(now.getTime() + h * 3_600_000);
+      beforeEach(async () => {
+        await sql.q('update settings set max_concurrent = 0');
+        await item('checks', ', owner, branch, pr', ", 'engineer-1', 'w/1-t', 7");
+      });
+
+      it('a release refused because releases are paused: one alert, no hourly release, and it goes again once they resume', async () => {
+        await passed(); await tried();
+        await sql.q('update settings set releases_paused = true');
+        await sweepRun(); await sweepRun(hours(2));
+        expect(await queued()).toEqual([]);
+        expect(await alerts()).toEqual([expect.stringMatching(/^#1 "t" passed every check, but releases are paused/)]);
+        await sql.q('update settings set releases_paused = false');
+        await sweepRun(hours(4));
+        expect(await queued()).toEqual(['release-manager:release#1']);
+      });
+
+      it('a release stopped while CI has not passed: held until CI on that commit passes', async () => {
+        await passed(); await tried();
+        let ci: 'pending' | 'failure' | 'success' = 'pending';
+        const g = fakeGitHub({ ciState: async () => ci });
+        await sweepRun(now, g);
+        ci = 'failure';
+        await sweepRun(hours(2), g);
+        expect(await queued()).toEqual([]);
+        expect(await alerts()).toEqual([expect.stringMatching(/CI on PR #7 has not finished/), expect.stringMatching(/CI failed on PR #7/)]);
+        ci = 'success';
+        await sweepRun(hours(4), g);
+        expect(await queued()).toEqual(['release-manager:release#1']);
+      });
+
+      it('a new review after the last release attempt lets the release go', async () => {
+        await passed('2027-01-03'); await tried();
+        await sql.q('update settings set releases_paused = true');
+        await sweepRun();
+        expect(await queued()).toEqual(['release-manager:release#1']);
+      });
+
+      it('a check job that failed for good: one alert, and no hourly re-queue', async () => {
+        await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,'tests','x','pass','sha1')");
+        await sql.q("insert into jobs (role, kind, priority, work_item, state) values ('code-reviewer','check:code-review',20,1,'failed')");
+        await sweepRun(); await sweepRun(hours(2));
+        expect(await queued()).toEqual([]);
+        expect(await alerts()).toEqual([expect.stringMatching(/^#1 "t" is stuck in checks: its code-review review job failed/)]);
+      });
+    });
+
     it('alerts about a broken item once a week, and about a closed PR waiting in checks', async () => {
       await item('broken', ', applied_sha', ", 'sha1'");
       await item('checks', ', pr', ', 9');
@@ -302,6 +408,130 @@ describe('dispatch', () => {
       expect(a).toEqual([expect.stringMatching(/^#1 "t" is broken: its migrations are applied to production but its PR is not merged/),
         expect.stringMatching(/^#2 waits in checks, but PR #9 was closed/)]);
     });
+  });
+
+  describe('the waker (the company never stalls waiting for a cron that may not fire)', () => {
+    const woke: string[] = [];
+    const waking = (o: Partial<Parameters<typeof fakeGitHub>[0]> = {}) => {
+      woke.length = 0;
+      return fakeGitHub({ dispatch: async (w, i) => { if (w === 'wake.yml') woke.push(i.at); }, ...o });
+    };
+    const at = (m: number) => new Date(now.getTime() + m * 60_000);
+    const runAt = (t: Date) => dispatch({ sql, gh, roles, now: () => t });
+
+    it('arms the waker for the gate\'s retry time when the gate is closed and no shift is left to call the dispatcher', async () => {
+      gh = waking();
+      await sql.q("insert into usage (window_type, status, utilization, resets_at) values ('five_hour','allowed',0.75,$1)", [at(40)]);
+      await add('engineer', 'build', 50);
+      const r = await run();
+      expect(r.started).toEqual([]);
+      expect(r.wake).toBe(at(40).toISOString());
+      expect(woke).toEqual([at(40).toISOString()]);
+    });
+
+    it('re-arms only for an earlier time, or once the armed time has passed', async () => {
+      gh = waking();
+      await run(); // nothing to do: the hourly backstop
+      expect(woke).toEqual([at(60).toISOString()]);
+      await runAt(at(10)); // its own backstop (13:10) is later than the armed 13:00: that waker stays
+      expect(woke).toHaveLength(1);
+      await sql.q("insert into jobs (role, kind, priority, not_before) values ('engineer','build',50,$1)", [at(30)]);
+      await runAt(at(11));
+      expect(woke).toEqual([at(60).toISOString(), at(30).toISOString()]);
+      await runAt(at(31)); // the waker fired: the job started, and the next wake is armed
+      expect(woke).toHaveLength(3);
+      expect(woke[2]).toBe(at(31 + 25).toISOString()); // a shift is running: the backstop in case it dies
+    });
+
+    it('keeps going when the waker cannot be armed, and tries again next run', async () => {
+      gh = waking({ dispatch: async (w) => { if (w === 'wake.yml') throw new Error('github down'); } });
+      await add('engineer', 'build', 50);
+      expect((await run()).started).toEqual([1]);
+      gh = waking();
+      await run();
+      expect(woke).toHaveLength(1);
+    });
+  });
+
+  describe('a fix waits for the reviews of its item', () => {
+    beforeEach(async () => {
+      await sql.q("insert into work_items (kind, title, stage, author, owner, pr) values ('idea','a','checks','ceo','engineer-1',7), ('idea','b','checks','ceo','engineer-2',8)");
+    });
+    const fix = (item: number, emp: string, hoursAgo = 0) => sql.q(
+      "insert into jobs (role, kind, priority, work_item, employee, not_before) values ('engineer','fix',30,$1,$2,$3) returning id",
+      [item, emp, new Date(now.getTime() - hoursAgo * 3_600_000)]);
+    const check = (item: number, kind: string, state = 'queued') => sql.q(
+      `insert into jobs (role, kind, priority, work_item, state, employee, started_at, not_before) values ($1,$2,20,$3,$4,$5,$6,'2027-01-01')`,
+      [kind === 'check:tests' ? 'qa-tester' : 'code-reviewer', kind, item, state, state === 'running' ? 'x' : null, state === 'running' ? now : null]);
+
+    it('does not start a fix while a check of the same item is queued or running, however long the fix has waited', async () => {
+      await fix(1, 'engineer-1', 10); // aged far past every check
+      await check(1, 'check:tests', 'running');
+      await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at) values (2,'x','sonnet','subscription',$1,$1)", [now]);
+      await check(1, 'check:code-review');
+      await fix(2, 'engineer-2'); // another item's fix is free to go
+      const r = await run();
+      expect(r.started).toEqual([3, 4]);
+      await sql.q("update jobs set state = 'done' where id in (2, 3)");
+      expect((await run()).started).toEqual([1]);
+    });
+
+    it('is not held by a check that failed for good', async () => {
+      await fix(1, 'engineer-1');
+      await check(1, 'check:tests', 'failed');
+      expect((await run()).started).toEqual([1]);
+    });
+
+    it('holds a redesign the same way', async () => {
+      await sql.q("insert into jobs (role, kind, priority, work_item, not_before) values ('product-designer','redesign',30,1,'2027-01-01')");
+      await sql.q("insert into jobs (role, kind, priority, work_item, not_before, state) values ('design-critic','check:design',20,1,'2027-01-01','queued')");
+      expect((await run()).started).toEqual([2]);
+    });
+  });
+
+  describe('routines with nothing to do', () => {
+    const withRoutines = new Map(roles);
+    withRoutines.set('ceo', role('ceo', { routines: [{ name: 'decide-pitches', every: 'daily 13:00' }] }));
+    withRoutines.set('chief-of-staff', role('chief-of-staff', { routines: [{ name: 'daily-summary', every: 'daily 22:00' }] }));
+    const routineJobs = async () => (await sql.q<{ s: string }>("select role || ':' || kind as s from jobs order by id")).map(r => r.s);
+    const day = (d: number, h = 23, m = 0) => new Date(Date.UTC(2027, 0, 6 + d, h, m));
+    beforeEach(async () => { await sql.q('update settings set paused = true'); });
+    const runOn = (t: Date) => dispatch({ sql, gh, roles: withRoutines, now: () => t });
+
+    it("skips the CEO's decide-pitches when nothing is in debate, counts it as done for the day, and runs it when something is", async () => {
+      await sql.q("insert into jobs (role, kind, priority, state, created_at) values ('chief-of-staff','routine:daily-summary',60,'done',$1)", [day(0, 22)]);
+      await runOn(day(0)); await runOn(day(0));
+      expect(await routineJobs()).toEqual(['chief-of-staff:routine:daily-summary']);
+      await sql.q("insert into work_items (kind, title, stage, author) values ('idea','t','debate','ceo')");
+      await runOn(day(0));
+      expect(await routineJobs()).toHaveLength(1); // today's was skipped: it does not pile up
+      await runOn(day(1));
+      expect((await routineJobs()).slice(1)).toEqual(['ceo:routine:decide-pitches']);
+    });
+
+    it("skips the chief of staff's daily summary when no shift ran and nobody posted since the last one", async () => {
+      await sql.q("insert into work_items (kind, title, stage, author) values ('idea','t','debate','ceo')"); // keep the CEO's routine out of the way
+      await runOn(day(0));
+      expect(await routineJobs()).toEqual(['ceo:routine:decide-pitches', 'chief-of-staff:routine:daily-summary']); // never ran: it runs
+      await sql.q("update jobs set state = 'done'");
+      await sql.q("insert into shifts (job, employee, model, billing, started_at, ended_at, outcome) values (2,'chief-of-staff','opus','subscription',$1,$2,'done')", [day(0, 22), day(0, 22, 30)]);
+      await sql.q("insert into messages (author, kind, body, created_at) values ('chief-of-staff','summary','the day',$1)", [day(0, 22, 15)]);
+      await runOn(day(1));
+      expect(await routineJobs()).toHaveLength(3); // only the CEO's
+      await sql.q("insert into messages (author, kind, body, created_at) values ('engineer-1','note','hi',$1)", [day(1, 23, 30)]);
+      await sql.q("update jobs set state = 'done'");
+      await runOn(day(2));
+      expect((await routineJobs()).slice(3)).toEqual(['ceo:routine:decide-pitches', 'chief-of-staff:routine:daily-summary']);
+    });
+  });
+
+  it('seeds the roster only when the role files change', async () => {
+    expect(await seedRoster(sql, roles)).toBe(true);
+    expect(await sql.q('select 1 from employees')).toHaveLength(22);
+    expect(await seedRoster(sql, roles)).toBe(false);
+    const more = new Map(roles); more.set('engineer', role('engineer', { headcount: 3 }));
+    expect(await seedRoster(sql, more)).toBe(true);
+    expect(await sql.q("select 1 from employees where id = 'engineer-3'")).toHaveLength(1);
   });
 
   it('fails a job after two lost shifts and alerts once', async () => {
