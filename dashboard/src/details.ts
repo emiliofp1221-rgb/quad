@@ -7,7 +7,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Decision, EmployeeRecord, EventRow, ItemRecord, Message, Notebook, Shift, WorkItem } from './types';
 
 export const SHIFTS_PAGE = 40;
-const SHIFT = 'id,employee,model,started_at,ended_at,turns,total_tokens,outcome,summary,work:jobs(kind,work_item)';
+const SHIFT = 'id,employee,model,started_at,ended_at,turns,total_tokens,cost_usd,outcome,summary,work:jobs(kind,work_item)';
+/** The same, only for shifts whose job is on one work item (an inner join, filtered through the alias). */
+const ITEM_SHIFT = 'id,employee,model,started_at,ended_at,turns,total_tokens,cost_usd,outcome,summary,work:jobs!inner(kind,work_item)';
 const ITEMS = 'id,kind,title,stage,author,owner,size,pr,created_at,updated_at';
 const MESSAGE = 'id,work_item,author,kind,body,created_at';
 const EVENTS = 'id,shift,at,kind,tool,target,text';
@@ -61,16 +63,17 @@ export function fetchText(url: string, f: typeof fetch = fetch): Promise<string>
 export function notebookSource(db: SupabaseClient): Source {
   return {
     async item(id) {
-      const [item, messages, reviews, decisions, jobs] = await Promise.all([
+      const [item, messages, reviews, decisions, jobs, shifts] = await Promise.all([
         db.from('work_items').select('*').eq('id', id).maybeSingle(),
         db.from('messages').select(MESSAGE).eq('work_item', id).order('id').limit(500),
         db.from('reviews').select('*').eq('work_item', id).order('id').limit(500),
         db.from('decisions').select('*').eq('work_item', id).order('id').limit(200),
-        db.from('jobs').select('id,role,employee,work_item,kind,state,created_at,started_at').eq('work_item', id).order('id').limit(500),
+        db.from('jobs').select('id,role,employee,work_item,kind,state,priority,not_before,created_at,started_at').eq('work_item', id).order('id').limit(500),
+        db.from('shifts').select(ITEM_SHIFT).eq('work.work_item', id).order('id').limit(500),
       ]);
       return {
         item: must('work_items', item), messages: must('messages', messages), reviews: must('reviews', reviews),
-        decisions: must('decisions', decisions), jobs: must('jobs', jobs),
+        decisions: must('decisions', decisions), jobs: must('jobs', jobs), shifts: must('shifts', shifts),
       };
     },
     async employee(id) {
@@ -124,8 +127,8 @@ export function notebookSource(db: SupabaseClient): Source {
 export interface Loaded<T> { data: T | undefined; error: string | null; loading: boolean }
 
 /**
- * Loads `key`'s data, and again (quietly, keeping what is on screen) whenever `refresh` changes: the app passes the
- * overview's snapshot, so a detail page follows the same realtime, polling and 12-second shift throttle.
+ * Loads `key`'s data once, and again (quietly, keeping what is on screen) whenever `refresh` changes: the app passes
+ * a counter from useRefresh that goes up only when this page's own rows change.
  */
 export function useLoad<T>(key: string, load: () => Promise<T>, refresh?: unknown): Loaded<T> {
   const [state, setState] = useState<Loaded<T> & { key: string }>({ key, data: undefined, error: null, loading: true });

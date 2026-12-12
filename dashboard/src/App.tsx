@@ -41,13 +41,13 @@ export function App() {
 }
 
 function Live() {
-  const { snap, error, reload } = useNotebook(supabase);
+  const { snap, log, error, reload, bus } = useNotebook(supabase);
   const route = useRoute();
   // Only an open employee page follows that employee's events live.
-  const events = useTimeline(supabase, route.page === 'employee' ? route.id : null);
+  const events = useTimeline(supabase, bus, route.page === 'employee' ? route.id : null);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 30_000);
+    const t = setInterval(() => setNow(new Date()), 15_000);
     return () => clearInterval(t);
   }, []);
   const actions = useMemo(() => makeActions(rpc, reload), [reload]);
@@ -56,7 +56,7 @@ function Live() {
   }, [route, snap]);
   if (!snap) return <Waiting text={error ? `The notebook did not answer: ${error}. Trying again every minute.` : 'Loading the company…'} />;
   return (
-    <Dashboard snap={snap} roles={ROLES} now={now} error={error} actions={actions} route={route} source={source} events={events}
-      onSignOut={signOut} />
+    <Dashboard snap={snap} roles={ROLES} now={now} error={error} actions={actions} route={route} source={source} bus={bus} events={events}
+      log={log} onSignOut={signOut} />
   );
 }

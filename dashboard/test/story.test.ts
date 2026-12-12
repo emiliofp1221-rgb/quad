@@ -30,7 +30,8 @@ describe('a work item’s story', () => {
     expect(s.commits).toEqual(['a1']);
     expect(s.checks.map(c => [c.check, c.state])).toEqual([['design', 'passed'], ['code-review', 'running'], ['security', 'waiting'], ['tests', 'passed']]);
     // "Decision: …" and "Ruling on …" posts are shown with the decision and the finding, not twice.
-    expect(s.notes.map(m => m.body.slice(0, 20))).toEqual(['Started on w/12-coun', 'Contesting review #3']);
+    expect(s.notes.map(m => m.body.slice(0, 20))).toEqual(['Started on w/12-coun', 'Keep the invite emai', 'Contesting review #3']);
+    expect(s.rulings.map(d => d.what)).toEqual(['refuted finding 1 of review #3']);
     expect(s.release).toEqual([]);
     expect(s.lookback).toEqual([]);
   });
