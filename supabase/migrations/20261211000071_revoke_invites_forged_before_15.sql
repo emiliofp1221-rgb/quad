@@ -96,3 +96,31 @@ begin
     r1, r2, r3, r4, r5, total;
 end
 $$;
+
+-- Revocation is one-way (security review #128). In the #15 gap the forger is
+-- an owner of the invite's workspace, and invites_all_owner lets an owner
+-- update its invites, so without this the forger could set revoked = false
+-- and undo the step above, or switch on a forged row they revoked themselves
+-- beforehand (which the step above skips). The app never un-revokes
+-- (PeoplePage.tsx:444 only sets true); an owner who wants an invite back makes
+-- a new one. Applies to every caller, including the service role.
+create or replace function public.invites_revoke_is_final()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if old.revoked and not new.revoked then
+    raise exception 'invite_revoke_is_final'
+      using errcode = '42501',
+            hint = 'A revoked invite cannot be switched back on. Create a new invite.';
+  end if;
+  return new;
+end
+$$;
+revoke all on function public.invites_revoke_is_final() from public, anon, authenticated;
+
+drop trigger if exists invites_revoke_is_final on public.invites;
+create trigger invites_revoke_is_final
+  before update of revoked on public.invites
+  for each row execute function public.invites_revoke_is_final();
