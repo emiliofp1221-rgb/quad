@@ -188,6 +188,33 @@ test('privacy notice discloses read times, the activity log, counselor seat link
   const leavesOut = src.slice(src.search(/leaves out/i))
   expect(leavesOut).toMatch(/last opened[^.]*essay/i)
   expect(leavesOut).toMatch(/counselor seat/i)
+  // counselor_invites.student_email + label (20260719000018_billing.sql:150-160): a not-yet-signed-up
+  // student's email typed by a counselor. Not in EXPORT_TABLES either.
+  expect(src).toMatch(/counselor invites a new student[^.]*email/i)
+  expect(leavesOut).toMatch(/invites[^<]*new students/i)
+})
+
+test('/privacy has a "Your data" section: Settings labels, a link to Settings, and no other request channel', async ({ page }) => {
+  await page.goto('/privacy')
+  const section = page.locator('section', { has: page.locator('h2#your-data') })
+  await expect(section).toBeVisible()
+  // CEO amended condition 4: the exact Settings labels, taken from SettingsPage so a rename fails here.
+  const settings = readFileSync(join(process.cwd(), 'src', 'app', 'SettingsPage.tsx'), 'utf8')
+  for (const label of ['Export your data', 'Delete account…']) {
+    expect(settings).toContain(label)
+    await expect(section).toContainText(label)
+  }
+  await expect(section.locator('a[href="/app/settings"]')).toHaveCount(1)
+  // Says plainly that no other channel exists, and offers none: no address, no form.
+  await expect(section).toContainText(/no other way/i)
+  await expect(page.locator('main a[href^="mailto:"]')).toHaveCount(0)
+  await expect(page.locator('main form, main input, main textarea')).toHaveCount(0)
+  // Listed in "On this page", before "Changes to this notice".
+  const toc = await page.getByRole('navigation', { name: 'On this page' }).getByRole('link').evaluateAll(
+    (as) => as.map((a) => a.getAttribute('href')),
+  )
+  expect(toc).toContain('#your-data')
+  expect(toc.indexOf('#your-data')).toBeLessThan(toc.indexOf('#changes'))
 })
 
 test('privacy notice makes no response-time promise and no SOPIPA, FERPA or DPA statement', () => {

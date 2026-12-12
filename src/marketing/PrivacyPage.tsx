@@ -13,8 +13,10 @@ import { LEGAL_DOC_TITLES, LEGAL_TITLES } from '../lib/legal-copy'
  *   has a recorded age confirmation until it is.
  * - #12 (export completeness) is not live: "what export leaves out" is written
  *   from EXPORT_TABLES in src/lib/account.ts. Update it when that list changes.
- * - Name exactly one contact channel, and only one counsel has confirmed is
- *   monitored. Until then there is no contact section, and no placeholder.
+ * - CEO amended condition 4 (2026-12-12): name one monitored contact channel, or
+ *   say plainly that none exists yet. None does, so the "Your data" section points
+ *   to the Settings tools and says there is no other way to ask. Never add an
+ *   address, form or placeholder until counsel confirms a channel someone reads.
  */
 
 const UPDATED = '2026-12-12'
@@ -105,7 +107,8 @@ const SECTIONS: LegalSection[] = [
             <strong>Billing.</strong> If you pay for Quad Plus or a counselor plan, Quad keeps your
             Stripe customer reference and the plan’s status. Stripe holds your card details; Quad
             never sees them. For a counselor plan, Quad records which students each counselor seat
-            is linked to.
+            is linked to. When a counselor invites a new student, Quad keeps the email and label
+            the counselor typed, and whether the invite was used.
           </li>
           <li>
             <strong>Guests.</strong> A guest who opens an essay share link signs in with an emailed
@@ -220,7 +223,7 @@ const SECTIONS: LegalSection[] = [
           <li>essay review requests and your workspace’s spelling dictionary</li>
           <li>your notification settings and billing records</li>
           <li>when people last opened essays and the chat</li>
-          <li>counselor seat links</li>
+          <li>counselor seat links, and invites counselors have sent to new students</li>
           <li>
             the contents of uploaded files, which are listed by name only. You can download each
             file from Materials.
@@ -256,6 +259,26 @@ const SECTIONS: LegalSection[] = [
         Quad is for people 13 or older. The sign-up form asks you to confirm your age before you
         create an account.
       </p>
+    ),
+  },
+  {
+    id: 'your-data',
+    heading: 'Your data',
+    body: (
+      <>
+        <p>
+          If you have a Quad account, you can download or delete your data yourself in{' '}
+          <Link to="/app/settings" className="inline-link">
+            Settings
+          </Link>
+          : use <strong>Export your data</strong> for a copy, and <strong>Delete account…</strong>{' '}
+          to delete your account. The sections above say what each one covers.
+        </p>
+        <p>
+          Quad has no other way to make a privacy request yet. There is no email address or form
+          for it.
+        </p>
+      </>
     ),
   },
   {
