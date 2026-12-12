@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import { logActivity, notifyUsers } from '../lib/activity'
 import { cls, fmtMoney } from '../lib/utils'
+import { PLANNER_LINKS } from '../lib/deadlines-shape'
 import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
 import { confettiBurst } from '../components/confetti'
 import type { Decision, ListSchool } from '../lib/types'
@@ -250,7 +251,7 @@ export default function DecisionsPage() {
           <div style={{ flex: 1 }}>
             <strong>Committed to {committedSchool.name}</strong>
             <p className="u-sm" style={{ opacity: 0.85 }}>
-              The enrollment checklist is on the <Link to="/app/tasks" style={{ color: 'inherit', textDecoration: 'underline' }}>task board</Link>. Go be great.
+              The enrollment checklist is in your <Link to={PLANNER_LINKS.todos} style={{ color: 'inherit', textDecoration: 'underline' }}>to-dos</Link>. Go be great.
             </p>
           </div>
           {editable && (

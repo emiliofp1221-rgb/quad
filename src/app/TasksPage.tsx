@@ -15,6 +15,7 @@ import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import { logActivity, notifyUsers } from '../lib/activity'
 import { cls, fmtDate, fmtDaysUntil } from '../lib/utils'
+import { PLANNER_LINKS } from '../lib/deadlines-shape'
 import { Avatar, Dialog, EmptyState, useToast } from '../components/ui'
 import { CommentThread } from '../components/CommentThread'
 import type { ListSchool, Task } from '../lib/types'
@@ -75,7 +76,7 @@ function TaskDialog({
           userIds: [assignee],
           kind: 'assigned',
           title: `You were assigned “${title.trim()}”`,
-          link: '/app/tasks',
+          link: PLANNER_LINKS.todos,
         })
       }
     } else {
@@ -101,7 +102,7 @@ function TaskDialog({
           userIds: [assignee],
           kind: 'assigned',
           title: `You were assigned “${title.trim()}”`,
-          link: '/app/tasks',
+          link: PLANNER_LINKS.todos,
         })
       }
     }
@@ -191,7 +192,7 @@ function TaskDialog({
           entityType="task"
           entityId={task.id}
           entityLabel={`“${task.title}”`}
-          link="/app/tasks"
+          link={PLANNER_LINKS.todos}
         />
       )}
     </Dialog>

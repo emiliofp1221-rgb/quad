@@ -21,7 +21,7 @@
  */
 import {
   andList, cap, conditions, decayed, FLOURISH, flourishAllowed, pick, plural,
-  spell, todayKey, TURNS,
+  LATE_ACTION, spell, todayKey, TURNS,
 } from './brief-copy'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
@@ -304,7 +304,11 @@ export function composeBrief(input: BriefInput): Brief {
         o.schoolName ? { text: `${o.schoolName}'s checklist`, to: o.link } : '',
         `. ${cap(pick(TURNS.shortJob, `${seedBase}:late`))}, and tonight is a fine night for it.`,
       ],
-      action: { label: 'Open the checklist', to: o.link, spotlight: spotlight() },
+      action: {
+        label: o.kind === 'task' && !o.schoolName ? LATE_ACTION.todos : LATE_ACTION.checklist,
+        to: o.link,
+        spotlight: spotlight(),
+      },
     })
   } else if (onDesk.length > 0) {
     items.push({
