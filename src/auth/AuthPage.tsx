@@ -202,6 +202,11 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
       </aside>
       <main className="auth-panel">
         <div className="auth-card rise-in">
+          {/* Shown only ≤860px, where the side panel (and its brand link) is hidden. */}
+          <Link to="/" className="flow-brand auth-mobile-brand">
+            <QuadMark size={24} />
+            Quad
+          </Link>
           <h1>{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h1>
           <p className="u-muted">
             {mode === 'signup'
