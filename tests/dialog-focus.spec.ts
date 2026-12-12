@@ -101,7 +101,7 @@ async function openSettings(page: Page, tab = 'Your data') {
   await stubBackend(page)
   await page.goto('/login')
   await page.getByPlaceholder('you@example.com').fill(EMAIL)
-  await page.getByPlaceholder('••••••••').fill('quadtest123')
+  await page.getByLabel('Password', { exact: true }).fill('quadtest123')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL(/\/app/)
   await page.goto('/app/settings')

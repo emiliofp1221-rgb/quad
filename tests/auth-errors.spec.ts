@@ -23,14 +23,14 @@ function stubAuth(page: Page, path: 'token' | 'signup', status: number, body: ob
 
 async function fillLogin(page: Page) {
   await page.getByPlaceholder('you@example.com').fill('someone@quadtest.dev')
-  await page.getByPlaceholder('••••••••').fill('wrongpassword')
+  await page.getByLabel('Password', { exact: true }).fill('wrongpassword')
   await page.getByRole('button', { name: 'Sign in' }).click()
 }
 
 async function fillSignup(page: Page, ageOk = true) {
   await page.getByPlaceholder('Jordan Rivera').fill('Test Student')
   await page.getByPlaceholder('you@example.com').fill('taken@quadtest.dev')
-  await page.getByPlaceholder('At least 8 characters').fill('quadtest123')
+  await page.getByLabel('Password', { exact: true }).fill('quadtest123')
   if (ageOk) await page.getByRole('checkbox').check()
 }
 

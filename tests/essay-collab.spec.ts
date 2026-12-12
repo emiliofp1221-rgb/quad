@@ -86,7 +86,7 @@ test.afterAll(async () => {
 async function login(page: Page, email: string) {
   await page.goto('/login')
   await page.getByPlaceholder('you@example.com').fill(email)
-  await page.getByPlaceholder('••••••••').fill(PASSWORD)
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL(/\/app/, { timeout: 15_000 })
 }

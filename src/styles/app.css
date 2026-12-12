@@ -97,11 +97,21 @@
 
 .auth-error {
   background: var(--danger-tint);
-  color: var(--danger);
+  /* rose-700 on the tint is 6.55:1; --danger is only 4.20:1 here (#11). */
+  color: var(--rose-700);
   font-size: var(--text-sm);
   font-weight: 550;
   border-radius: var(--r-sm);
   padding: 10px 12px;
+}
+
+/* Placeholders and hints on the auth and onboarding forms reach 4.5:1 (#11).
+   Scoped here: the global ink-3 placeholder is out of this change's scope. */
+.auth-card .input::placeholder,
+.flow-card .input::placeholder,
+.auth-card .field-hint,
+.flow-card .field-hint {
+  color: var(--ink-2);
 }
 
 /* Phone/tablet brand link — the side panel that carries it on desktop is hidden ≤860px. */
@@ -4166,7 +4176,7 @@ a.aw-box:hover {
   align-items: center;
   gap: 10px;
   margin: 12px 0;
-  color: var(--ink-3);
+  color: var(--ink-2); /* ink-3 is 3.80:1 on paper (#11) */
   font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
