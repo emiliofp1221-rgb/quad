@@ -1,5 +1,6 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { PGlite } from '@electric-sql/pglite';
+import { readFile } from 'node:fs/promises';
 import type { SandboxDb } from '../src/sandbox.js';
 import type { OfficeTool } from '../src/office.js';
 import { pgliteSql, type Sql } from '../src/db.js';
@@ -7,6 +8,14 @@ import type { GitHubPort } from '../src/github.js';
 import type { Role } from '../src/roles.js';
 
 export async function freshNotebook(): Promise<Sql> { return pgliteSql(); }
+
+/** A fresh notebook with the signals tables (sql/signals.sql) applied too. */
+export async function signalsNotebook(): Promise<Sql> {
+  const sql = await freshNotebook();
+  const text = await readFile(new URL('../sql/signals.sql', import.meta.url), 'utf8');
+  for (const s of text.replace(/^--.*$/gm, '').split(/;\s*$/m)) if (s.trim()) await sql.q(s);
+  return sql;
+}
 
 export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: string[] } {
   const calls: string[] = [];
