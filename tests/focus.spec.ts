@@ -41,7 +41,7 @@ for (const path of ['/login', '/signup']) {
 
     for (const btn of [primary, google]) {
       await page.goto(path) // start each Tab walk from the top of the page
-      // /signup keeps Google disabled until the age box is ticked.
+      // Tick the /signup age box so the walk matches a real sign-up.
       const age = page.getByRole('checkbox')
       if (await age.count()) await age.check()
       await tabTo(page, btn)

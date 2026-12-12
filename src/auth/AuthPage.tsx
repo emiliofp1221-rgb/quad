@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
@@ -40,6 +40,8 @@ export function AuthForm({
   const [errorSeq, setErrorSeq] = useState(0)
   const [busy, setBusy] = useState(false)
   const errorId = useId()
+  const ageRef = useRef<HTMLInputElement>(null)
+  const ageError = error === AGE_ERROR
 
   function setError(msg: string | null) {
     setErrorText(msg)
@@ -49,8 +51,11 @@ export function AuthForm({
   async function googleSignIn() {
     // The 13+ age gate applies to Google signups too — the OAuth button doesn't
     // pass through the form submit, so enforce the attestation here.
+    // The button stays enabled so it can explain itself: set the error first, so
+    // the alert holds it when focus lands on the box that fixes it.
     if (mode === 'signup' && !ageOk) {
       setError(AGE_ERROR)
+      ageRef.current?.focus()
       return
     }
     setError(null)
@@ -152,10 +157,17 @@ export function AuthForm({
       {mode === 'signup' && (
         <label className="field-check">
           <input
+            ref={ageRef}
             type="checkbox"
             checked={ageOk}
-            onChange={(e) => setAgeOk(e.target.checked)}
+            onChange={(e) => {
+              setAgeOk(e.target.checked)
+              // Ticking answers the age error, and only that one.
+              if (e.target.checked && ageError) setError(null)
+            }}
             required
+            aria-invalid={ageError || undefined}
+            aria-describedby={ageError ? errorId : undefined}
           />
           <span>I’m 13 years or older.</span>
         </label>
@@ -170,7 +182,7 @@ export function AuthForm({
         type="button"
         className="btn btn-secondary btn-lg"
         onClick={googleSignIn}
-        disabled={busy || (mode === 'signup' && !ageOk)}
+        disabled={busy}
       >
         <GoogleG /> Continue with Google
       </button>
