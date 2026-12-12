@@ -472,7 +472,7 @@ export function composeBrief(input: BriefInput): Brief {
       ? `${cap(spell(overdue.length))} late things stand between you and a finished file.`
       : o.title.length <= HEADLINE_TITLE_MAX
         ? `${o.title} is the only thing standing between you and a finished file.`
-        : 'One late thing is all that stands between you and a finished file.'
+        : 'One late thing to finish.'
     deck = `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
   } else if (onDesk.length > 0 || openWriting.length > 0) {
     const n = onDesk.length || openWriting.length

@@ -173,11 +173,6 @@ test.describe('student Today, one late task with a 110-character title', () => {
     })
 
     test(`at ${size.width}px "${LATE_ACTION.checklist}" is fully on the first screen`, async ({ page }) => {
-      // KNOWN GAP (#29, posted on the item): at 375×740 the designed 3-line
-      // fallback headline leaves the button's bottom 16px below the fold (756 of
-      // 740). A 2-line headline clears it (686). The fallback's words are the
-      // copywriter's call; remove this line once a shorter fallback lands.
-      test.fail(size.width === PHONE.width, 'designed 3-line fallback leaves the button 16px below the fold at 375×740')
       await page.setViewportSize(size)
       await setup(page, { as: 'student', lateTitles: [LONG_TITLE] })
       await page.goto('/app')
