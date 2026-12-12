@@ -4,6 +4,8 @@ import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
 import { safeNextPath } from '../lib/utils'
 import { friendlyAuthError } from './authErrors'
+import { PAGE_TITLES, PASSWORD_HINT } from '../lib/auth-copy'
+import { usePageTitle } from '../lib/usePageTitle'
 
 /** Google's four-color G, inline so no external asset is needed. */
 export function GoogleG({ size = 15 }: { size?: number }) {
@@ -37,6 +39,8 @@ export function AuthForm({
   const [errorSeq, setErrorSeq] = useState(0)
   const [busy, setBusy] = useState(false)
   const errorId = useId()
+  const pwId = useId()
+  const pwHintId = useId()
 
   function setError(msg: string | null) {
     setErrorText(msg)
@@ -132,20 +136,41 @@ export function AuthForm({
           aria-describedby={error ? errorId : undefined}
         />
       </label>
-      <label className="field">
-        <span className="field-label">Password</span>
-        <input
-          className="input"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder={mode === 'signup' ? 'At least 8 characters' : '••••••••'}
-          required
-          minLength={mode === 'signup' ? 8 : undefined}
-          autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-          aria-describedby={error ? errorId : undefined}
-        />
-      </label>
+      {mode === 'signup' ? (
+        // Not a wrapping <label>: the hint would become part of the field's name.
+        <div className="field">
+          <label className="field-label" htmlFor={pwId}>
+            Password
+          </label>
+          <input
+            id={pwId}
+            className="input"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            minLength={8}
+            autoComplete="new-password"
+            aria-describedby={error ? `${errorId} ${pwHintId}` : pwHintId}
+          />
+          <span className="field-hint" id={pwHintId}>
+            {PASSWORD_HINT}
+          </span>
+        </div>
+      ) : (
+        <label className="field">
+          <span className="field-label">Password</span>
+          <input
+            className="input"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            autoComplete="current-password"
+            aria-describedby={error ? errorId : undefined}
+          />
+        </label>
+      )}
       {mode === 'signup' && (
         <label className="field-check">
           <input
@@ -180,6 +205,7 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const [params] = useSearchParams()
   // Only same-origin relative paths — a `?next=` pointing off-site is a phishing redirect.
   const next = safeNextPath(params.get('next'))
+  usePageTitle(mode === 'signup' ? PAGE_TITLES.signup : PAGE_TITLES.login)
 
   return (
     <div className="auth-layout">
@@ -218,12 +244,16 @@ export default function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
             {mode === 'signup' ? (
               <>
                 Already have an account?{' '}
-                <Link to={`/login?next=${encodeURIComponent(next)}`}>Sign in</Link>
+                <Link className="inline-link" to={`/login?next=${encodeURIComponent(next)}`}>
+                  Sign in
+                </Link>
               </>
             ) : (
               <>
                 New to Quad?{' '}
-                <Link to={`/signup?next=${encodeURIComponent(next)}`}>Create an account</Link>
+                <Link className="inline-link" to={`/signup?next=${encodeURIComponent(next)}`}>
+                  Create an account
+                </Link>
               </>
             )}
           </p>
