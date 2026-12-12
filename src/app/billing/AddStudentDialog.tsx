@@ -12,6 +12,7 @@ import {
 } from '../../lib/billing'
 import { Dialog, useToast } from '../../components/ui'
 import type { CounselorInvite } from '../../lib/types'
+import { revealFocusedTab } from '../../lib/tabs'
 
 /* The counselor's "add a student" surface, used from the billing tab and the
    roster. Two ways in, both land the student on Quad Plus and add a seat (free
@@ -106,7 +107,7 @@ export function AddStudentDialog({
       {/* The gap sits on a wrapper: at narrow widths .tabs sets its own
           negative margins to make room for the focus outline (#34). */}
       <div style={{ marginTop: 12 }}>
-        <div className="tabs" role="tablist">
+        <div className="tabs" role="tablist" onFocus={revealFocusedTab}>
           <button
             role="tab"
             className="tab"

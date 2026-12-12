@@ -143,8 +143,6 @@ const clippedBy = (el: Locator) =>
         right: ar.left + a.clientLeft + a.clientWidth,
       }
       const sides: string[] = []
-      // A strip that scrolls sideways may hide a tab off to the side; only the
-      // block axis has to fit there. Scroll the tab into view first.
       if (box.top < v.top - 0.5) sides.push('top')
       if (box.bottom > v.bottom + 0.5) sides.push('bottom')
       if (box.left < v.left - 0.5) sides.push('left')
@@ -172,9 +170,12 @@ async function expectEveryTabOutlineWhole(page: Page, strip: Locator) {
   expect(n).toBeGreaterThan(1)
   for (let i = 0; i < n; i++) {
     const tab = tabs.nth(i)
-    await keyboardFocus(page, tab)
-    await tab.evaluate((t) => t.scrollIntoView({ block: 'nearest', inline: 'nearest' }))
-    // Scrolled flush to an edge, the side outline needs the strip's inline padding too.
+    // Real Tab presses, as a keyboard user moves: the strip itself has to bring
+    // a partly hidden tab into view (review #285). The spec must not scroll it.
+    if (i === 0) await keyboardFocus(page, tab)
+    else await page.keyboard.press('Tab')
+    await expect(tab).toBeFocused()
+    await page.waitForTimeout(500) // let any smooth scroll settle
     const l = await look(tab)
     expect(l.outlineStyle).toBe('solid')
     expect(l.outlineColor).toBe(IVY_600)
