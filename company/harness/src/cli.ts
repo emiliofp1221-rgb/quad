@@ -10,7 +10,7 @@ import { loadRoles, employeeIds } from './roles.js';
 import { loadChecks } from './checks.js';
 import { Refusal } from './actions.js';
 import { realGitHub, noGitHub } from './github.js';
-import { dispatch } from './dispatch.js';
+import { dispatch, seedRoster } from './dispatch.js';
 import { runShift } from './shift.js';
 import { makeRelease } from './release.js';
 import { applyMigrations } from './apply.js';
@@ -48,6 +48,8 @@ async function ensureClone(dir: string) {
 try {
   switch (cmd) {
     case 'dispatch':
+      // The roster first, so the dashboard shows every employee; written only when the role files changed.
+      if (await seedRoster(sql, roles)) console.log('seeded the roster from company/roles');
       console.log(JSON.stringify(await dispatch({ sql, gh, roles, roleErrors: errors, cfg })));
       break;
     case 'shift': {

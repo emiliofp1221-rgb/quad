@@ -1,10 +1,10 @@
 import type { Sql } from './db.js';
 import type { GitHubPort } from './github.js';
 import { type Role, employeeIds, roleIdOf } from './roles.js';
-import type { Job, WorkItem } from './types.js';
-import type { ChecksConfig } from './checks.js';
+import type { Job, Review, WorkItem } from './types.js';
+import { type ChecksConfig, checkStatus, owedChecks, allPassed } from './checks.js';
 import { evaluate, type Ctx } from './actions.js';
-import { readGate, getSettings, readUsage, hasHeadroom, tokensToday } from './governor.js';
+import { readGate, getSettings, readUsage, hasHeadroom, tokensToday, utcMidnight, type Gate } from './governor.js';
 import { enqueue, PRIORITY, alertOnce } from './jobs.js';
 import { BOUND_KINDS } from './shift.js';
 
@@ -28,6 +28,38 @@ export function lastDue(every: string, now: Date): Date {
   return t <= now ? t : at(Y, M - 1, clamp(Y, M - 1));
 }
 
+/** The first due time after `now`. */
+export function nextDue(every: string, now: Date): Date {
+  let t = lastDue(every, new Date(now.getTime() + 32 * 86_400_000));
+  for (let p = lastDue(every, new Date(t.getTime() - 1)); p > now; p = lastDue(every, new Date(t.getTime() - 1))) t = p;
+  return t;
+}
+
+const MIN = 60_000;
+/** The longest the dispatcher sleeps: the sweep and the daily chores run on the hour even when nothing else calls it. */
+export const WAKE_MAX_MS = 60 * MIN;
+/** While shifts run they call the dispatcher when they end; this backstop covers one that dies without calling. */
+export const WAKE_RUNNING_MS = 25 * MIN;
+/** Work that is due waits behind an open gate (headroom, a daily share) with nothing running: look again this often. */
+export const WAKE_POLL_MS = 15 * MIN;
+
+/**
+ * When the dispatcher must run next, whatever else happens: GitHub's cron may never fire (it didn't, for this repo's first
+ * day), and a closed gate with nothing running would otherwise stall the company until someone started it by hand.
+ */
+export function wakeAt(now: Date, s: { gate: Pick<Gate, 'open' | 'retryAt'>; running: number; waiting: boolean;
+  nextNotBefore: Date | null; nextRoutine: Date | null }): Date {
+  const t = now.getTime();
+  const at = [t + WAKE_MAX_MS];
+  if (s.running > 0) at.push(t + WAKE_RUNNING_MS);
+  if (s.waiting) {
+    if (!s.gate.open && s.gate.retryAt) at.push(s.gate.retryAt.getTime());
+    else if (s.gate.open && s.running === 0) at.push(t + WAKE_POLL_MS);
+  }
+  for (const d of [s.nextNotBefore, s.nextRoutine]) if (d) at.push(d.getTime());
+  return new Date(Math.max(Math.min(...at), t + MIN));
+}
+
 type Deps = { sql: Sql; gh: GitHubPort; roles: Map<string, Role>; roleErrors?: { file: string; error: string }[]; now?: () => Date;
   /** checks.json: the hourly sweep re-evaluates items waiting in checks. Without it the sweep skips them. */
   cfg?: ChecksConfig };
@@ -49,6 +81,18 @@ export async function due(sql: Sql, name: string, everyMs: number, now: Date): P
       where id = 1 and (chores->>$1 is null or (chores->>$1)::timestamptz <= $3) returning id`,
     [name, now.toISOString(), new Date(now.getTime() - everyMs)]);
   return r.length > 0;
+}
+
+/** Keeps the employees table in step with the role files: only when the roster (role ids and employee ids) changed since
+ *  the last seed. Returns whether it wrote. */
+export async function seedRoster(sql: Sql, roles: Map<string, Role>): Promise<boolean> {
+  const roster = JSON.stringify([...roles.values()].map(r => [r.id, employeeIds(r)]).sort());
+  const [{ last }] = await sql.q<{ last: string | null }>("select chores->>'roster' as last from settings where id = 1");
+  if (last === roster) return false;
+  for (const r of roles.values()) for (const id of employeeIds(r))
+    await sql.q('insert into employees (id, role) values ($1,$2) on conflict (id) do update set role = excluded.role', [id, r.id]);
+  await sql.q("update settings set chores = jsonb_set(chores, '{roster}', to_jsonb($1::text)) where id = 1", [roster]);
+  return true;
 }
 
 /** The likely cause of a run of failed shifts, from their outcomes and what they recorded. */
@@ -84,6 +128,26 @@ async function breaker(sql: Sql, now: Date) {
     : `The last ${BREAKER_SHIFTS} shifts, over several jobs, failed before they could start. Likely cause: ${cause.text}.`);
 }
 
+/** When the routine's last shift ended (or, with no shift, when its last job was queued); null if it never ran. */
+async function lastRun(sql: Sql, role: string, kind: string): Promise<Date | null> {
+  const [{ at }] = await sql.q<{ at: Date | null }>(
+    'select max(coalesce(s.ended_at, j.created_at)) as at from jobs j left join shifts s on s.job = j.id where j.role = $1 and j.kind = $2',
+    [role, kind]);
+  return at ? new Date(at) : null;
+}
+
+/** No-AI preconditions for routines, by role and routine name; a routine not listed always runs. Weekly and monthly
+ *  routines are left alone. */
+export const ROUTINE_NEEDED: Record<string, (sql: Sql, role: string, kind: string) => Promise<boolean>> = {
+  // The dispatcher already calls the CEO when a debate finishes; the daily call is only a backstop.
+  'ceo/decide-pitches': async sql => (await sql.q("select 1 from work_items where stage = 'debate' limit 1")).length > 0,
+  'chief-of-staff/daily-summary': async (sql, role, kind) => {
+    const since = await lastRun(sql, role, kind);
+    return since == null || (await sql.q(
+      '(select 1 from shifts where started_at > $1 limit 1) union all (select 1 from messages where created_at > $1 limit 1)', [since])).length > 0;
+  },
+};
+
 /** M6: queued jobs that can never run (their role is gone, or the employee they are bound to no longer exists) fail,
  *  with one alert, instead of filling the queue forever. A role whose file is only broken keeps its jobs. */
 async function failOrphans(d: Deps) {
@@ -112,8 +176,36 @@ function stageJob(w: WorkItem): { role: string; kind: string; employee?: string;
 }
 
 /**
+ * Why sweeping an item in checks again would only repeat what failed or was refused, for a reason that still holds; null
+ * when it may go on. A check whose last job failed (twice, or for good) waits for someone, or a new commit, to start it
+ * again. A release already tried on this commit and these reviews waits while releases are paused or CI has not passed.
+ */
+async function held(sql: Sql, gh: GitHubPort, cfg: ChecksConfig, w: WorkItem,
+  info: { headSha: string; files: Parameters<typeof owedChecks>[0] }): Promise<string | null> {
+  const reviews = await sql.q<Review>('select * from reviews where work_item = $1', [w.id]);
+  const st = checkStatus(owedChecks(info.files, cfg), reviews, info.headSha);
+  for (const [check, state] of Object.entries(st)) {
+    if (state !== 'waiting') continue;
+    const [last] = await sql.q<{ state: string }>('select state from jobs where work_item = $1 and kind = $2 order by id desc limit 1', [w.id, `check:${check}`]);
+    if (last?.state === 'failed')
+      return `is stuck in checks: its ${check} review job failed and is not retried every hour. The chief of staff should look at it; a new commit on the change also starts the review again.`;
+  }
+  if (!allPassed(st)) return null;
+  const [rel] = await sql.q<{ at: Date }>("select created_at as at from jobs where work_item = $1 and kind = 'release' order by id desc limit 1", [w.id]);
+  const newest = Math.max(0, ...reviews.filter(r => r.commit_sha === info.headSha).map(r => new Date(r.created_at).getTime()));
+  if (!rel || new Date(rel.at).getTime() < newest) return null;
+  const [{ paused }] = await sql.q<{ paused: boolean }>('select releases_paused as paused from settings where id = 1');
+  if (paused) return 'passed every check, but releases are paused until a deploy is seen working. Its release is tried again once they resume.';
+  const ci = await gh.ciState(info.headSha);
+  if (ci === 'pending') return `passed every check, but CI on PR #${w.pr} has not finished, so its release stopped. It is tried again once CI passes.`;
+  if (ci === 'failure') return `passed every check, but CI failed on PR #${w.pr}, so it was not released. It is tried again once CI passes.`;
+  return null;
+}
+
+/**
  * I4: hourly, nothing stays stranded.
- * - checks with no open job: evaluate again (owed checks get jobs; all passed gets a release job).
+ * - checks with no open job: evaluate again (owed checks get jobs; all passed gets a release job), unless that would
+ *   only repeat a failure or a refusal whose reason still holds (held): then one alert instead.
  * - build, plan or design untouched for 24 hours with no open job: the stage's job again.
  * - broken: an alert to the owner, once a week.
  */
@@ -129,7 +221,11 @@ async function sweep(d: Deps, now: Date) {
         if (!d.cfg || !w.pr) continue;
         const info = await d.gh.prInfo(w.pr);
         if (info.state === 'closed') await alert(d.sql, `#${w.id} waits in checks, but PR #${w.pr} was closed. Reopen it or move the item on.`);
-        else await evaluate(ctx, w);
+        else {
+          const why = await held(d.sql, d.gh, d.cfg, w, info);
+          if (why) await alertOnce(d.sql, `#${w.id} "${w.title}" ${why}`, w.id);
+          else await evaluate(ctx, w);
+        }
       } else if (w.stage === 'broken') {
         await alert(d.sql, `#${w.id} "${w.title}" is broken${w.applied_sha ? ': its migrations are applied to production but its PR is not merged'
           : w.merged_sha ? `: its release failed and ${w.merged_sha.slice(0, 7)} may still be on main` : ''}. Fix it by hand, or have the chief of staff reopen it.`);
@@ -173,10 +269,45 @@ export async function dispatch(d: Deps) {
     [now, new Date(now.getTime() - LEASE_MS)]);
   if (!got.length) {
     console.error('dispatch: another dispatcher holds the lease; skipping this run');
-    return { started: [] as number[], reaped: [] as number[], gate: 'locked' };
+    return { started: [] as number[], reaped: [] as number[], gate: 'locked', wake: null as string | null };
   }
-  try { return await run(d, now); }
-  finally { await d.sql.q('update settings set last_dispatch_at = null where id = 1'); }
+  let ran = false;
+  try {
+    const out = await run(d, now);
+    ran = true;
+    return { ...out, wake: await arm(d, now) };
+  } finally {
+    // Even after a failed run, something must call the dispatcher again.
+    if (!ran) await arm(d, now).catch(e => console.error(`could not arm the waker: ${String(e).slice(0, 200)}`));
+    await d.sql.q('update settings set last_dispatch_at = null where id = 1');
+  }
+}
+
+/**
+ * Arms wake.yml to start the dispatcher at wakeAt's time. One waker sleeps at a time (its concurrency group cancels the
+ * older), so the armed time is kept in settings.chores and a new waker is sent only when it must wake earlier, or the
+ * armed one has already woken. Returns the time the dispatcher will be woken, or null if no waker could be armed.
+ */
+async function arm(d: Deps, now: Date): Promise<string | null> {
+  const { sql } = d;
+  const [j] = await sql.q<{ running: number; waiting: boolean; next: Date | null }>(
+    `select count(*) filter (where state = 'running')::int as running,
+            coalesce(bool_or(state = 'queued' and not_before <= $1), false) as waiting,
+            min(not_before) filter (where state = 'queued' and not_before > $1) as next
+       from jobs where state in ('queued','running')`, [now]);
+  const routines = [...d.roles.values()].flatMap(r => r.routines.map(rt => nextDue(rt.every, now).getTime()));
+  const at = wakeAt(now, { gate: await readGate(sql, now), running: j.running, waiting: j.waiting,
+    nextNotBefore: j.next ? new Date(j.next) : null, nextRoutine: routines.length ? new Date(Math.min(...routines)) : null });
+  const [{ armed }] = await sql.q<{ armed: string | null }>("select chores->>'wake' as armed from settings where id = 1");
+  if (armed && new Date(armed) > now && new Date(armed).getTime() <= at.getTime() + MIN) return armed;
+  try {
+    await d.gh.dispatch('wake.yml', { at: at.toISOString() });
+  } catch (e) {
+    console.error(`could not arm the waker: ${String(e).slice(0, 200)}`);
+    return null;
+  }
+  await sql.q("update settings set chores = jsonb_set(chores, '{wake}', to_jsonb($1::text)) where id = 1", [at.toISOString()]);
+  return at.toISOString();
 }
 
 // A running job is stale when its current attempt's shifts (started at or after the job) have no recent
@@ -214,11 +345,20 @@ async function run(d: Deps, now: Date) {
     if (dead) await alert(sql, `Job ${j.id} (${j.kind}) failed: two shifts in a row stopped reporting.`);
   }
 
-  // 2. Queue routines that have come due.
+  // 2. Queue routines that have come due. One with nothing to do is skipped, and counts as done for that period.
+  const [{ chores }] = await sql.q<{ chores: Record<string, string> }>('select chores from settings where id = 1');
   for (const r of d.roles.values()) for (const rt of r.routines) {
     const due = lastDue(rt.every, now);
-    const had = await sql.q('select 1 from jobs where role = $1 and kind = $2 and created_at >= $3 limit 1', [r.id, `routine:${rt.name}`, due]);
-    if (!had.length) await enqueue(sql, { role: r.id, kind: `routine:${rt.name}`, priority: PRIORITY.routine, not_before: due });
+    const kind = `routine:${rt.name}`, key = `skip:${r.id}/${rt.name}`;
+    if (chores[key] && new Date(chores[key]) >= due) continue;
+    const had = await sql.q('select 1 from jobs where role = $1 and kind = $2 and created_at >= $3 limit 1', [r.id, kind, due]);
+    if (had.length) continue;
+    const needed = ROUTINE_NEEDED[`${r.id}/${rt.name}`];
+    if (needed && !(await needed(sql, r.id, kind))) {
+      await sql.q('update settings set chores = jsonb_set(chores, array[$1::text], to_jsonb($2::text)) where id = 1', [key, due.toISOString()]);
+      continue;
+    }
+    await enqueue(sql, { role: r.id, kind, priority: PRIORITY.routine, not_before: due });
   }
 
   // 2b. A debate has finished when nothing is left queued or running on the item. Call the CEO now instead of at the daily
@@ -251,6 +391,17 @@ async function run(d: Deps, now: Date) {
   let active = running.length;
   // M5: the shifts started in this run reserve against the daily and Fable caps for the next pick, as the gate would.
   const today = await tokensToday(sql, now);
+  // A Fable shift is stopped once the day's Fable share is used, and then redone: so each one, running or about to start,
+  // counts at its whole budget (or what it has used, if more), whatever its shift row reserved.
+  let fable = today.fable;
+  for (const x of await sql.q<{ role: string; used: string | null; counted: string | null }>(
+    `select j.role, s.total_tokens as used,
+            case when s.started_at >= $1 then greatest(s.total_tokens, coalesce((s.tokens->>'reserved')::bigint, 0)) else 0 end as counted
+       from jobs j left join lateral (select * from shifts s where s.job = j.id and s.ended_at is null order by s.id desc limit 1) s on true
+      where j.state = 'running'`, [utcMidnight(now)])) {
+    const r = d.roles.get(x.role);
+    if (r?.model === 'fable') fable += Math.max(r.shift_token_budget, Number(x.used ?? 0)) - Number(x.counted ?? 0);
+  }
 
   // Aging: each hour a job has been due moves it one priority level (10) up, to no higher than a release's. Without it a
   // steady stream of checks keeps every slot, and routines (the CEO deciding debated pitches) and planned work never run.
@@ -267,8 +418,18 @@ async function run(d: Deps, now: Date) {
     if (r.model === 'fable' && !gate.fableOpen) continue;
     const reserve = Math.floor(r.shift_token_budget / 2);
     if (today.total + reserve > settings.daily_token_budget) continue;
-    if (r.model === 'fable' && today.fable + reserve > settings.fable_daily_tokens) continue;
+    if (r.model === 'fable' && r.shift_token_budget > settings.fable_daily_tokens) {
+      await alert(sql, `${r.id}'s shift budget (${r.shift_token_budget} tokens) is larger than the whole daily Fable share `
+        + `(${settings.fable_daily_tokens}), so its jobs cannot start. Raise the Fable share or lower the role's budget.`);
+      continue;
+    }
+    if (r.model === 'fable' && fable + r.shift_token_budget > settings.fable_daily_tokens) continue;
     if (r.max_concurrent && (perRole.get(r.id) ?? 0) >= r.max_concurrent) continue;
+    // A fix (or redesign) waits until every review of its item has finished: started beside them, its push would void
+    // them all, and blocks arriving at different times would each start a round. Aging does not override this; a check
+    // job that failed for good is neither queued nor running, so it holds nothing.
+    if ((j.kind === 'fix' || j.kind === 'redesign') && j.work_item != null && (await sql.q(
+      "select 1 from jobs where work_item = $1 and kind like 'check:%' and state in ('queued','running') limit 1", [j.work_item])).length) continue;
     const emp = j.employee ? (busy.has(j.employee) ? null : j.employee) : employeeIds(r).find(e => !busy.has(e)) ?? null;
     if (!emp) continue;
     const claimed = await sql.q("update jobs set state = 'running', employee = $2, started_at = $3 where id = $1 and state = 'queued' returning id", [j.id, emp, now]);
@@ -290,7 +451,7 @@ async function run(d: Deps, now: Date) {
     slots--;
     active++;
     today.total += reserve;
-    if (r.model === 'fable') today.fable += reserve;
+    if (r.model === 'fable') fable += r.shift_token_budget;
   }
   return out;
 }

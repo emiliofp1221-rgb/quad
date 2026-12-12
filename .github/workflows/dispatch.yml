@@ -28,12 +28,7 @@ jobs:
       - name: Install the engine
         working-directory: company/harness
         run: npm ci
-      - name: Keep the roster in step with company/roles (idempotent; shows every employee on the dashboard)
-        working-directory: company/harness
-        run: npm run company -- seed
-        env:
-          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
-          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
+      # Also keeps the roster in step with company/roles (only when the role files changed).
       - name: Dispatch
         working-directory: company/harness
         run: npm run company -- dispatch
@@ -42,3 +37,21 @@ jobs:
           NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
           GH_APP_ID: ${{ secrets.GH_APP_ID }}
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+  # Closes pull requests from forks. It used to be its own workflow on pull_request_target, which GitHub now blocks by
+  # default on public repositories (every run ended in startup_failure). No checkout, no code from the pull request.
+  outsiders:
+    if: github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Close pull requests from forks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr list --repo "$REPO" --state open --limit 100 --json number,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository) | .number' | while read -r n; do
+            gh pr close "$n" --repo "$REPO" --comment "Thanks! Quad is built by its own AI company and doesn't take outside pull requests."
+          done

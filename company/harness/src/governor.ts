@@ -50,7 +50,7 @@ export function gate(now: Date, s: Settings, usage: UsageRow[], today: { total: 
 }
 
 export const nextUtcMidnight = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
-const utcMidnight = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+export const utcMidnight = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 export async function getSettings(sql: Sql): Promise<Settings> {
   const [s] = await sql.q<Settings>('select * from settings where id = 1');
