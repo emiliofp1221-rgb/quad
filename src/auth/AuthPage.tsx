@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
 import { safeNextPath } from '../lib/utils'
 import { friendlyAuthError } from './authErrors'
+import { SIGNUP_LEGAL } from '../lib/legal-copy'
 
 /** Google's four-color G, inline so no external asset is needed. */
 export function GoogleG({ size = 15 }: { size?: number }) {
@@ -156,6 +157,23 @@ export function AuthForm({
           />
           <span>I’m 13 years or older.</span>
         </label>
+      )}
+      {mode === 'signup' && (
+        // A sibling of the 13+ label, never inside it, so following a link can't
+        // toggle the box. New tab, so the typed name, email and password survive.
+        <p className="u-xs u-muted">
+          {SIGNUP_LEGAL.before}
+          <a href="/terms" target="_blank" rel="noopener noreferrer" className="inline-link">
+            {SIGNUP_LEGAL.terms}
+            <span className="visually-hidden">{SIGNUP_LEGAL.newTab}</span>
+          </a>
+          {SIGNUP_LEGAL.middle}
+          <a href="/privacy" target="_blank" rel="noopener noreferrer" className="inline-link">
+            {SIGNUP_LEGAL.privacy}
+            <span className="visually-hidden">{SIGNUP_LEGAL.newTab}</span>
+          </a>
+          {SIGNUP_LEGAL.after}
+        </p>
       )}
       <button className="btn btn-primary btn-lg" type="submit" disabled={busy}>
         {busy ? 'One moment…' : mode === 'signup' ? 'Create account' : 'Sign in'}
