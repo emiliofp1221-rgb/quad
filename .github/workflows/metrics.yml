@@ -32,6 +32,10 @@ jobs:
           # No npm cache here: this job runs the app's code, and must share nothing with the job that holds a secret.
       - name: Build Quad
         run: npm ci && npm run build
+        # Placeholders, as in ci.yml: without them the app throws at start and Lighthouse sees no paint (NO_FCP).
+        env:
+          VITE_SUPABASE_URL: https://ci.supabase.co
+          VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJvbGUiOiJhbm9uIn0.c2lnbmF0dXJl
       - name: Bundle sizes
         run: |
           mkdir -p metrics
