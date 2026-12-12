@@ -274,12 +274,13 @@ describe('vetBySandbox', () => {
     } finally { await db.close(); }
   });
 
-  it('passes the whole probe9 feature and the realistic probe6 forms through both layers', async () => {
-    for (const sql of [STUDY_GOALS, ...PROBE6_ALLOWED]) {
+  // One test per case: together they took about 42 s on GitHub's runners, over the 20 s a single test gets. The largest
+  // case takes about 2.5 s here and so about 15 s there, hence its own minute.
+  it.each([['the whole probe9 feature', STUDY_GOALS], ...PROBE6_ALLOWED.map((s, i) => [`probe6 form ${i + 1}`, s])])(
+    'passes %s through both layers', async (_name, sql) => {
       expect(vetMigrations(one(sql)), sql).toBeNull();
       for (const db of [full, empty]) expect(await vetBySandbox(db, one(sql)), sql).toBeNull();
-    }
-  });
+    }, 60_000);
 
   it('agrees with the text layer on defaults for existing tables: volatile ones are refused by both, stable ones pass both', async () => {
     for (const d of ['gen_random_uuid()', 'random()', 'clock_timestamp()']) {
