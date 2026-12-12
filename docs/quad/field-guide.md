@@ -70,6 +70,13 @@ Kinds of spec on `main` today:
 The local Supabase, when your role has `local-db`, answers on `127.0.0.1:54321` (API) and `54322` (Postgres). The
 `quad-testing` skill says how to check it and what to do when it doesn't answer.
 
+The school catalog is seeded automatically for local runs. Playwright's `globalSetup` (`tests/global-setup.ts`, set in
+`playwright.config.ts`) loads `supabase/data/schools_catalog_import.csv` into `schools_catalog` before any spec runs,
+but only when the table is empty. It never clears or rewrites existing rows. It prints one `[catalog setup]` line, and
+when the URL or service-role key is missing, or the backend doesn't answer, it says so and the run carries on.
+`npm run seed` (`scripts/seed-catalog.mjs`) still clears and reloads the catalog by hand. Both read the CSV through
+`scripts/catalog-records.mjs`.
+
 ## Known gaps (dated; remove each when it is fixed)
 
 - 2026-12-11: shifts could not reach the local Supabase, so the four backend specs failed or were skipped
