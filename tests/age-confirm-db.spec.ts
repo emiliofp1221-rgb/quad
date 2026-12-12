@@ -139,7 +139,7 @@ test.describe('the record (two accounts)', () => {
 async function signInAt(page: Page, mail: string, path = '/login') {
   await page.goto(path)
   await page.getByPlaceholder('you@example.com').fill(mail)
-  await page.getByPlaceholder('••••••••').fill(PASSWORD)
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 }
 
@@ -204,7 +204,7 @@ test.describe('the step in the browser', () => {
     await page.goto('/signup')
     await page.getByPlaceholder('Jordan Rivera').fill('Age Signup')
     await page.getByPlaceholder('you@example.com').fill(mail)
-    await page.getByPlaceholder('At least 8 characters').fill(PASSWORD)
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
     await page.locator('.field-check input[type=checkbox]').check()
     await page.getByRole('button', { name: 'Create account' }).click()
     await expect(page).toHaveURL(/\/onboarding$/)
