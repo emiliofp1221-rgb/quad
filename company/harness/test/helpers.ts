@@ -9,13 +9,8 @@ import type { Role } from '../src/roles.js';
 
 export async function freshNotebook(): Promise<Sql> { return pgliteSql(); }
 
-/** A fresh notebook with the signals tables (sql/signals.sql) applied too. */
-export async function signalsNotebook(): Promise<Sql> {
-  const sql = await freshNotebook();
-  const text = await readFile(new URL('../sql/signals.sql', import.meta.url), 'utf8');
-  for (const s of text.replace(/^--.*$/gm, '').split(/;\s*$/m)) if (s.trim()) await sql.q(s);
-  return sql;
-}
+/** A fresh notebook. The signals tables are part of sql/schema.sql now; the name is kept for the tests that use them. */
+export const signalsNotebook = (): Promise<Sql> => freshNotebook();
 
 export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: string[] } {
   const calls: string[] = [];
