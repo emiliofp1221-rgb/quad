@@ -80,8 +80,8 @@ test('signup: the 13+ age-gate error is announced each time', async ({ page }) =
   await page.goto('/signup')
   const alert = page.locator('form [role="alert"]')
   await expect(alert).toHaveCount(1)
-  // "Continue with Google" stays disabled until the box is ticked, and the box is
-  // `required`. Skip native validation so the app's own age gate is what answers.
+  // The age box is `required`. Skip native validation so the app's own age gate
+  // is what answers. (The Google path is covered by signup-google-age.spec.ts.)
   await page.locator('form').evaluate((f) => ((f as HTMLFormElement).noValidate = true))
   await watchAlert(page)
 
