@@ -109,8 +109,11 @@ describe('history', () => {
   it('labels company-wide posts with the routine that wrote them', () => {
     const posts = MESSAGES.filter(m => m.work_item == null);
     expect(labelPosts(posts, SHIFTS).map(p => [p.author, p.label])).toEqual([
-      ['chief-of-staff', 'Weekly retro'], ['engine', 'Note'], ['ceo', 'Weekly plan'], ['chief-of-staff', 'Daily summary'], ['chief-of-staff', 'Daily summary'],
+      ['chief-of-staff', 'Weekly retro'], ['engine', 'Alert'], ['ceo', 'Weekly plan'], ['chief-of-staff', 'Daily summary'], ['chief-of-staff', 'Daily summary'],
     ]);
+    // The engine's weekly digest for the owner has no shift behind it either.
+    const digest = { ...posts[0], id: 999, author: 'engine', kind: 'digest' as never, body: 'A quiet week.' };
+    expect(labelPosts([digest], SHIFTS)[0].label).toBe('Weekly digest');
   });
 
   it('lists releases and reverts, newest first', () => {

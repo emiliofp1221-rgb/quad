@@ -214,7 +214,9 @@ export function labelPosts(posts: Message[], shifts: Shift[]): (Message & { labe
   return posts.map(p => {
     const at = Date.parse(p.created_at);
     const s = shifts.find(s => s.employee === p.author && Date.parse(s.started_at) <= at && (!s.ended_at || at <= Date.parse(s.ended_at) + 60_000));
-    return { ...p, label: s?.work?.kind ? jobLabel(s.work.kind) : 'Note' };
+    // The engine's own posts have no shift behind them: the weekly digest for the owner, and alerts.
+    const own = (p.kind as string) === 'digest' ? 'Weekly digest' : p.kind === 'alert' ? 'Alert' : null;
+    return { ...p, label: own ?? (s?.work?.kind ? jobLabel(s.work.kind) : 'Note') };
   });
 }
 

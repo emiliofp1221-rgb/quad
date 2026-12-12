@@ -287,6 +287,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); width
   .tbl.stackable td { display: grid; grid-template-columns: 96px 1fr; gap: var(--s-2); }
   .tbl.stackable td::before { content: attr(data-label); color: var(--muted); font-size: var(--fs-1); padding-top: 1px; }
   .tbl.stackable td[data-label='']::before { content: none; }
+  /* A chip keeps its own width in the stacked layout instead of stretching across the value column. */
+  .tbl.stackable td > .chip { justify-self: start; }
   .tbl.stackable td[data-label=''] { display: block; }
   .tbl.stackable .n { text-align: left; }
   .tbl tbody tr:hover > * { background: none; }

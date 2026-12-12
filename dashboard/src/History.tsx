@@ -83,7 +83,7 @@ function Summaries({ source, refresh, timeZone, name, people }: Common) {
   return (
     <section aria-label={TAB_LABEL.summaries}>
       {r.error && <LoadError error={r.error} stale />}
-      <p className="note lede">The chief of staff writes a short summary every evening: what shipped, what waits on a check, what is stuck. Other company-wide posts (weekly plans, retros, reviews) are here too.</p>
+      <p className="note lede">The chief of staff writes a short summary every evening: what shipped, what waits on a check, what is stuck. Other company-wide posts (weekly plans, retros, reviews), the engine's weekly digest for you and its alerts are here too.</p>
       <div className="row">
         <Who value={who} onChange={setWho} people={people} name={name} all="Everyone" />
         <Search value={q} onChange={setQ} />
@@ -95,7 +95,7 @@ function Summaries({ source, refresh, timeZone, name, people }: Common) {
             <article className="panel summary" key={p.id}>
               <header>
                 <h2><Time at={p.created_at} timeZone={timeZone} /></h2>
-                <Chip tone={p.label === 'Daily summary' ? 'info' : 'off'}>{p.label}</Chip>
+                <Chip tone={p.label === 'Daily summary' || p.label === 'Weekly digest' ? 'info' : p.label === 'Alert' ? 'warn' : 'off'}>{p.label}</Chip>
                 <span className="sub"><Person id={p.author} name={name} /></span>
               </header>
               <Markdown text={p.body} top={4} />
