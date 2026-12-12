@@ -1491,7 +1491,11 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   // Snapshots belong to the open version (legacy null-draft ones show everywhere).
   const openSnapshots = versions.filter((v) => v.draft_id == null || v.draft_id === selectedDraftId)
 
-  function Replies({ c }: { c: Comment }) {
+  /* A render helper called as `{renderReplies(c)}`, not a component. Declared
+     here as `<Replies />` it was a new component type on every render, so React
+     remounted the reply composer and wiped a half-typed reply each time the
+     workbench re-rendered (#40). */
+  function renderReplies(c: Comment) {
     const kids = childrenOf(c.id)
     return (
       <>
@@ -2066,7 +2070,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                           </button>
                         </div>
                       )}
-                      <Replies c={c} />
+                      {renderReplies(c)}
                     </div>
                   )
                 })}
@@ -2123,7 +2127,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                           <Check /> Resolve
                         </button>
                       )}
-                      <Replies c={c} />
+                      {renderReplies(c)}
                     </div>
                   )
                 })}
@@ -2172,7 +2176,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                     )}
                   </div>
                   <p className="u-sm">{c.body}</p>
-                  <Replies c={c} />
+                  {renderReplies(c)}
                 </div>
               )
             })}
