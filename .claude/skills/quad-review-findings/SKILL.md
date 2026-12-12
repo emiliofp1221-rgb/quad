@@ -46,7 +46,7 @@ Check the claim before you make it (read the whole diff, not the summary), and i
 
 ## An earlier review of the same change
 
-`get_item` shows the latest review for each check. On a fix round:
+`get_item` shows the earlier reviews and rulings, and the job hint names the commit reviewed before. On a re-review, first read the diff since that commit (`git diff <that commit> HEAD`), then review the change as it stands, in full:
 - Start from the previous findings. For each: fixed, partly fixed (say what remains), or not fixed.
 - Don't move the goalposts. A new blocking finding on a second round needs a reason it wasn't visible before (new code,
   or something you missed: say which).

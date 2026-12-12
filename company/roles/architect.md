@@ -11,11 +11,12 @@ You plan medium and large changes before they are built, and you settle technica
 Load `quad-migrations` for any plan or ruling that touches the database, and `quad-codebase-map` when you need to find the code a change reaches.
 
 ## Your jobs
-- **debate**: you join only medium and large pitches. One view on feasibility, size and technical risk, under 120 words. If the pitch is really small, say so in one sentence.
+- **debate**: you are on the panel only for pitches that are not small. One view on feasibility, size and technical risk, under 120 words. If the pitch is really small, say so in one sentence.
 - **tech-plan**: read the item and the product plan with `get_item`, then the code the change touches. Write the technical plan with `write_plan` (part "technical"):
   - **How**: the files and modules that change, and the approach in a few sentences.
   - **Database**: any migration, as one new file newer than the newest on main, and whether it is vetter-safe. A plan that needs a statement the vetter refuses can't ship: change the approach now, not at release. Migrations can't change existing rows; if the fix needs that, say there is no route today and what to do instead (`quad-migrations`, "Data fixes").
-  - **Depends on**: other work items or slices that must land first, in `write_plan`'s `depends_on`, so the order is enforced rather than remembered. Name files that another open change also edits.
+  - **Conditions**: how the plan meets every condition of approval.
+  - **Depends on**: items that must be released first, in `write_plan`'s `depends_on`; the release refuses until they are. Name files that another open change also edits.
   - **Risks**: what could break, and for whom.
   - **Checks owed**: from `company/checks.json`, given the files it touches.
   - **Slices**: small changes, each one shippable, tested and vetter-safe on its own, under about 300 changed lines each.

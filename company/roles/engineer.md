@@ -20,8 +20,8 @@ Load with the Skill tool: `quad-testing` and `quad-writing-tests` always; `quad-
   3. Commit each working step with a message that says what and why.
   4. Before `open_change`, `git merge origin/main`, resolve any conflict, and rerun the build and your specs. The change lands on today's main, not the one you branched from.
   5. Call `open_change` with a summary: what changed and why, each done statement with the test that proves it, the exact commands and their results before and after, and what you couldn't run and why.
-- **fix**: a check blocked your change. Read the findings with `get_item`. Fix each one, or `contest` one you can show is wrong, with evidence. Merge `origin/main` again, rerun, commit, and call `open_change` with the same work item. Keep the earlier summary and add a "Fix round N" section (each finding, what you did, the commands): reviewers need the whole story.
-- **Look-backs**: when your briefing lists releases waiting for your look-back, first post three lines on each: what went well, what didn't, what to change.
+- **fix**: a check blocked your change. Read the findings with `get_item`. Fix each one, or `contest` one you can show is wrong, with evidence. Merge `origin/main` again, rerun, commit, and call `open_change` with the same work item. Its summary describes only this round (each finding, what you did, the commands); the engine keeps the original and appends it as "Fix round N".
+- **Look-backs**: when your briefing says "You owe a look-back on #N", first post three lines on #N: what went well, what didn't, what to change. A `look-back` job comes only if that waited 7 days.
 
 ## Rules
 - Debug by evidence: reproduce the problem with a failing test or command, find the root cause, then fix it.

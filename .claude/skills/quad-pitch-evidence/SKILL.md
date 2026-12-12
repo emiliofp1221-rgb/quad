@@ -23,12 +23,14 @@ is thin, say so. A thin pitch can still be worth a small, cheap experiment; say 
 
 ## Filing a pitch (`file_idea`)
 
+Search the `board` first: the engine refuses an exact duplicate title, and a near duplicate wastes a debate.
+
 - **problem** and **who**: one student or counselor job that goes wrong today, and for whom (students, parents,
   counselors, guests).
 - **evidence**: as above, each item with its source.
 - **size**: small (under a day), medium (a few days), large (must be split).
 - **touches_data**: true if it touches personal data, email, privacy or the public website. Counsel joins the debate.
-- **changes_screens**: true if a person would see, hear or read anything different. A product designer joins the
+- **changes_screens** (required): true if a person would see, hear or read anything different. A product designer joins the
   debate only when it is true, so a false "false" skips design review of a visible change, and a needless "true"
   spends a designer's shift. A pure data, security or test change is false.
 
@@ -43,7 +45,7 @@ help". Name who would check it and when.
 
 The CEO's approval often depends on something: "approve, if it ships behind the existing beta flag", "approve the
 first slice only", "approve, if counsel confirms the privacy text still matches". Put each one in `decide`'s
-`conditions`, one checkable sentence each, not buried in the reason paragraph. The product manager copies every
+`conditions`, one checkable sentence each, not buried in the reason paragraph. `get_item` shows them under "Conditions of approval". The product manager copies every
 condition into the plan as a done statement or an out-of-scope line, so the builder and the reviewers see it.
 
 ## Expected signal
