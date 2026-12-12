@@ -47,13 +47,20 @@ export async function setStatus(ctx: Ctx, text: string) {
 export async function post(ctx: Ctx, workItem: number | null, text: string, kind: 'note' | 'argument' | 'summary' | 'alert' = 'note') {
   if (workItem != null) await getItem(ctx, workItem);
   await ctx.sql.q('insert into messages (work_item, author, kind, body) values ($1,$2,$3,$4)', [workItem, ctx.employee, kind, text]);
+  // A post by the builder on an item whose look-back it owes is that look-back.
+  if (workItem != null)
+    await ctx.sql.q('update work_items set lookback_owed = null, lookback_since = null where id = $1 and lookback_owed = $2', [workItem, ctx.employee]);
   return 'Posted.';
 }
+
+/** Every line of a body after its first, indented behind "  | ": only the engine's "[time] author (kind):" headers start a
+ *  line, so a post can't pass for another author's message or for a heading of the briefing. */
+const indentBody = (body: string) => body.replace(/\r\n?|[\n\u0085\u2028\u2029]/g, '\n  | ');
 
 export async function threadText(sql: Sql, workItem: number) {
   const rows = await sql.q<{ author: string; kind: string; body: string; created_at: Date }>(
     'select author, kind, body, created_at from (select * from messages where work_item = $1 order by id desc limit 40) m order by created_at', [workItem]);
-  return rows.map(r => `[${r.created_at.toISOString().slice(0, 16)}] ${r.author} (${r.kind}): ${r.body}`).join('\n\n') || 'No messages yet.';
+  return rows.map(r => `[${r.created_at.toISOString().slice(0, 16)}] ${r.author} (${r.kind}): ${indentBody(r.body)}`).join('\n\n') || 'No messages yet.';
 }
 export const readThread = (ctx: Ctx, workItem: number) => threadText(ctx.sql, workItem);
 
@@ -64,21 +71,50 @@ export async function boardText(sql: Sql) {
 }
 export const board = (ctx: Ctx) => boardText(ctx.sql);
 
-export async function fileIdea(ctx: Ctx, a: { title: string; problem: string; who: string; evidence: string; size: 'small' | 'medium' | 'large'; touches_data: boolean }) {
+/** Who debates a pitch: the devil's advocate and the product manager always; the architect unless it is small; the
+ *  designer when it changes something people see (true when unknown); counsel when it touches data. */
+export function debatePanel(w: Pick<WorkItem, 'size' | 'touches_data'> & { changes_screens?: boolean | null }): string[] {
+  return ['devils-advocate', 'product-manager', ...(w.size !== 'small' ? ['architect'] : []),
+    ...(w.changes_screens !== false ? ['product-designer'] : []), ...(w.touches_data ? ['counsel'] : [])];
+}
+
+/** Start the debate for an idea already in work_items (the panel and priorities fileIdea uses). */
+export async function startDebate(c: { sql: Sql; roles: Map<string, Role> }, w: WorkItem, authorRole: string | null): Promise<void> {
+  for (const r of debatePanel(w).filter(r => r !== authorRole))
+    if (c.roles.has(r)) await enqueue(c.sql, { role: r, kind: 'debate', priority: PRIORITY.debate, work_item: w.id });
+}
+
+/** Queue the product manager's triage for a bug already in work_items. */
+export async function startTriage(c: { sql: Sql; roles: Map<string, Role> }, w: WorkItem): Promise<void> {
+  if (c.roles.has('product-manager')) await enqueue(c.sql, { role: 'product-manager', kind: 'triage', priority: PRIORITY.fix, work_item: w.id });
+}
+
+/** A title compared without case, punctuation or spacing. */
+export const sameTitle = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+async function refuseDuplicate(ctx: Ctx, title: string) {
+  const open = await ctx.sql.q<{ id: number; title: string; stage: string }>(
+    "select id, title, stage from work_items where stage not in ('released','rejected') order by id");
+  const dup = open.find(r => sameTitle(r.title) === sameTitle(title));
+  if (dup) refuse(`#${dup.id} "${dup.title}" (${dup.stage}) already has this title. Add what you know to it with post instead of filing it again.`);
+}
+
+export async function fileIdea(ctx: Ctx, a: { title: string; problem: string; who: string; evidence: string; size: 'small' | 'medium' | 'large'; touches_data: boolean; changes_screens?: boolean }) {
+  await refuseDuplicate(ctx, a.title);
   const body = `**Problem:** ${a.problem}\n\n**Who it helps:** ${a.who}\n\n**Evidence:** ${a.evidence}\n\n**Rough size:** ${a.size}`;
-  const [w] = await ctx.sql.q<{ id: number }>(
-    "insert into work_items (kind, title, body, stage, author, size, touches_data) values ('idea',$1,$2,'debate',$3,$4,$5) returning id",
-    [a.title, body, ctx.employee, a.size, a.touches_data]);
-  const panel = ['devils-advocate', 'product-manager', 'architect', 'product-designer', ...(a.touches_data ? ['counsel'] : [])];
-  for (const r of panel.filter(r => r !== ctx.role.id)) await enqueueFor(ctx, r, { kind: 'debate', priority: PRIORITY.debate, work_item: w.id });
+  const [w] = await ctx.sql.q<WorkItem>(
+    "insert into work_items (kind, title, body, stage, author, size, touches_data, changes_screens) values ('idea',$1,$2,'debate',$3,$4,$5,$6) returning *",
+    [a.title, body, ctx.employee, a.size, a.touches_data, a.changes_screens ?? true]);
+  await startDebate(ctx, w, ctx.role.id);
   return `Filed idea #${w.id}. The debate has started.`;
 }
 
 export async function fileBug(ctx: Ctx, a: { title: string; details: string }) {
-  const [w] = await ctx.sql.q<{ id: number }>(
-    "insert into work_items (kind, title, body, stage, author, size) values ('bug',$1,$2,'decided',$3,'small') returning id",
+  await refuseDuplicate(ctx, a.title);
+  const [w] = await ctx.sql.q<WorkItem>(
+    "insert into work_items (kind, title, body, stage, author, size) values ('bug',$1,$2,'decided',$3,'small') returning *",
     [a.title, a.details, ctx.employee]);
-  await enqueueFor(ctx, 'product-manager', { kind: 'triage', priority: PRIORITY.fix, work_item: w.id });
+  await startTriage(ctx, w);
   return `Filed bug #${w.id}. The product manager will triage it.`;
 }
 
@@ -94,16 +130,22 @@ export async function argue(ctx: Ctx, workItem: number, position: string) {
   return 'Argument recorded.';
 }
 
-export async function decide(ctx: Ctx, workItem: number, verdict: 'approve' | 'reject' | 'park', reason: string) {
+export async function decide(ctx: Ctx, workItem: number, verdict: 'approve' | 'reject' | 'park', reason: string, conditions: string[] = []) {
   const w = await getItem(ctx, workItem);
   const ceo = is(ctx, 'ceo') && ['debate', 'parked', 'decided'].includes(w.stage);
   const pmBug = is(ctx, 'product-manager') && w.kind === 'bug' && w.stage === 'decided';
   if (!ceo && !pmBug) refuse(is(ctx, 'product-manager') ? 'You decide bug fixes only. The CEO decides ideas.' : `You can't decide #${w.id} now.`);
   if (!reason.trim()) refuse('Give a reason.');
+  const conds = verdict === 'approve' ? conditions.map(c => c.trim()).filter(Boolean) : [];
   await ctx.sql.q('insert into decisions (work_item, decided_by, what, why) values ($1,$2,$3,$4)', [w.id, ctx.employee, `${verdict} #${w.id}`, reason]);
-  await post(ctx, w.id, `Decision: ${verdict}. ${reason}`, 'summary');
+  await post(ctx, w.id, `Decision: ${verdict}. ${reason}${conds.length ? `\nConditions: ${conds.map((c, i) => `${i + 1}) ${c}`).join(' ')}` : ''}`, 'summary');
   if (verdict === 'approve') {
-    await setStage(ctx, w.id, 'plan');
+    await setStage(ctx, w.id, 'plan', conds.length ? { conditions: JSON.stringify(conds) } : {});
+    // A bug approved in its triage shift is planned in that same shift. If the shift ends without a plan, the
+    // dispatcher's sweep queues the plan job for an item left in plan.
+    const inTriage = pmBug && (await ctx.sql.q(
+      "select 1 from jobs where work_item = $1 and kind = 'triage' and state = 'running' limit 1", [w.id])).length > 0;
+    if (inTriage) return `#${w.id}: approve. Now write its plan in this shift with write_plan (part "product").`;
     await enqueueFor(ctx, 'product-manager', { kind: 'plan', priority: PRIORITY.work, work_item: w.id });
   } else await setStage(ctx, w.id, verdict === 'reject' ? 'rejected' : 'parked');
   return `#${w.id}: ${verdict}.`;
@@ -121,7 +163,7 @@ export async function advance(ctx: Ctx, w: WorkItem) {
 }
 
 export async function writePlan(ctx: Ctx, workItem: number,
-  a: { part: 'product'; plan: string; size: 'small' | 'medium' | 'large'; needs_design: boolean } | { part: 'technical'; plan: string }) {
+  a: { part: 'product'; plan: string; size: 'small' | 'medium' | 'large'; needs_design: boolean } | { part: 'technical'; plan: string; depends_on?: number[] }) {
   const w = await getItem(ctx, workItem);
   if (w.stage !== 'plan') refuse(`#${w.id} is not in planning (stage: ${w.stage}).`);
   if (a.part === 'product') {
@@ -134,7 +176,12 @@ export async function writePlan(ctx: Ctx, workItem: number,
     return advance(ctx, { ...w, needs_design: a.needs_design });
   }
   if (!is(ctx, 'architect')) refuse('Only the architect writes the technical plan.');
-  await ctx.sql.q('update work_items set tech_plan = $2, updated_at = now() where id = $1', [w.id, a.plan]);
+  const deps = [...new Set(a.depends_on ?? [])];
+  for (const d of deps) {
+    if (d === w.id) refuse(`#${w.id} can't depend on itself.`);
+    await getItem(ctx, d);
+  }
+  await ctx.sql.q('update work_items set tech_plan = $2, depends_on = $3::jsonb, updated_at = now() where id = $1', [w.id, a.plan, JSON.stringify(deps)]);
   return advance(ctx, w);
 }
 
@@ -153,8 +200,25 @@ export async function setRoadmap(ctx: Ctx, text: string) {
   return 'Roadmap updated.';
 }
 
+const NOTEBOOK_WORDS = 2000;
+const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+/** Adds one dated entry to the end of the notebook, without rewriting the rest. */
+export async function appendNotebook(ctx: Ctx, text: string, now = new Date()) {
+  if (!text.trim()) refuse('Write the entry.');
+  const [nb] = await ctx.sql.q<{ body: string }>('select body from notebooks where employee = $1', [ctx.employee]);
+  const entry = `[${now.toISOString().slice(0, 10)}] ${text.trim()}`;
+  const body = nb?.body.trim() ? `${nb.body.trimEnd()}\n${entry}` : entry;
+  if (words(body) > NOTEBOOK_WORDS)
+    refuse(`That would take your notebook past ${NOTEBOOK_WORDS.toLocaleString('en-US')} words. Tidy it first with write_notebook (drop or summarise older notes), then add this.`);
+  await ctx.sql.q(
+    'insert into notebooks (employee, body) values ($1,$2) on conflict (employee) do update set body = excluded.body, updated_at = now()',
+    [ctx.employee, body]);
+  return 'Added to your notebook.';
+}
+
 export async function writeNotebook(ctx: Ctx, text: string) {
-  if (text.split(/\s+/).filter(Boolean).length > 2000) refuse('Keep your notebook under 2,000 words. Summarise older notes.');
+  if (words(text) > NOTEBOOK_WORDS) refuse('Keep your notebook under 2,000 words. Summarise older notes.');
   await ctx.sql.q(
     'insert into notebooks (employee, body) values ($1,$2) on conflict (employee) do update set body = excluded.body, updated_at = now()',
     [ctx.employee, text]);
@@ -190,19 +254,31 @@ export function findSecretsIn(text: string, label: string): string[] {
 export async function itemText(sql: Sql, id: number): Promise<string> {
   const [w] = await sql.q<WorkItem>('select * from work_items where id = $1', [id]);
   if (!w) return `There is no work item #${id}.`;
-  const reviews = await sql.q<Review>(
-    'select distinct on (check_name) * from reviews where work_item = $1 order by check_name, id desc', [id]);
+  const reviews = await sql.q<Review>('select * from reviews where work_item = $1 order by check_name, id desc', [id]);
+  const deps = w.depends_on?.length
+    ? await sql.q<{ id: number; stage: string }>('select id, stage from work_items where id = any($1::int[]) order by id', [`{${w.depends_on.join(',')}}`]) : [];
+  const finding = (f: Finding, i: number, n: number) => {
+    const clip = (s: string) => (s.length > n ? s.slice(0, n) + '…' : s);
+    return `\n  ${i + 1}. ${f.where}: ${clip(f.why)} Fix: ${clip(f.fix)}${f.ruling ? ` [${f.ruling}: ${f.ruling_note ?? ''}]` : ''}`;
+  };
+  // The latest review of each check in full, then its earlier ones (oldest last), so a fix round and a re-review see
+  // what was already asked and settled.
+  const history = [...new Set(reviews.map(r => r.check_name))].map(check => {
+    const [latest, ...earlier] = reviews.filter(r => r.check_name === check);
+    return `- Review #${latest.id} ${check}: ${latest.verdict} by ${latest.reviewer} on ${latest.commit_sha.slice(0, 7)}${latest.findings.map((f, i) => finding(f, i, 2000)).join('')}`
+      + earlier.map(r => `\n  Earlier: review #${r.id} ${r.verdict} by ${r.reviewer} on ${r.commit_sha.slice(0, 7)}${r.findings.map((f, i) => finding(f, i, 300)).join('')}`).join('');
+  });
   const parts = [
     `#${w.id} ${w.title}`,
     `Kind: ${w.kind}. Stage: ${w.stage}. Size: ${w.size ?? 'unknown'}. Author: ${w.author}. Owner: ${w.owner ?? 'none'}.`,
     w.branch ? `Branch: ${w.branch}${w.pr ? `, PR #${w.pr}` : ''}.` : '',
+    deps.length ? `Depends on: ${deps.map(d => `#${d.id} (${d.stage})`).join(', ')}. It is not released before these are.` : '',
     `## Pitch / details\n${w.body}`,
+    w.conditions?.length ? `## Conditions of approval\n${w.conditions.map(c => `- ${c}`).join('\n')}` : '',
     w.plan ? `## Product plan\n${w.plan}` : '',
     w.tech_plan ? `## Technical plan\n${w.tech_plan}` : '',
     w.design ? `## Design\n${w.design}` : '',
-    reviews.length ? `## Latest review per check\n${reviews.map(r =>
-      `- Review #${r.id} ${r.check_name}: ${r.verdict} by ${r.reviewer} on ${r.commit_sha.slice(0, 7)}${r.findings.map((f: Finding, i: number) =>
-        `\n  ${i + 1}. ${f.where}: ${f.why} Fix: ${f.fix}${f.ruling ? ` [${f.ruling}: ${f.ruling_note ?? ''}]` : ''}`).join('')}`).join('\n')}` : '',
+    history.length ? `## Reviews per check (latest first, then earlier ones)\n${history.join('\n')}` : '',
   ];
   return parts.filter(Boolean).join('\n\n');
 }
@@ -257,9 +333,13 @@ export async function openChange(ctx: Ctx, a: { work_item?: number; title: strin
       "insert into work_items (kind, title, body, stage, author, owner, size) values ('change',$1,$2,'build',$3,$3,'small') returning *",
       [a.title, a.summary, ctx.employee]);
   }
+  // A fix round keeps what the pull request already says and adds a section for this round.
+  const before = w.pr ? (w.change_summary ?? '') : '';
+  const rounds = (before.match(/^## Fix round \d+$/gm) ?? []).length;
+  const summary = before.trim() ? `${before}\n\n## Fix round ${rounds + 1}\n${a.summary}` : a.summary;
   await ctx.gh.pushBranch(branch);
-  const pr = await ctx.gh.openOrUpdatePr(branch, `#${w.id} ${a.title}`, `${a.summary}\n\nWork item #${w.id}, built by ${ctx.employee}. Opened by Quad Company.`);
-  await setStage(ctx, w.id, 'checks', { owner: ctx.employee, branch, pr });
+  const pr = await ctx.gh.openOrUpdatePr(branch, `#${w.id} ${a.title}`, `${summary}\n\nWork item #${w.id}, built by ${ctx.employee}. Opened by Quad Company.`);
+  await setStage(ctx, w.id, 'checks', { owner: ctx.employee, branch, pr, change_summary: summary });
   const st = await evaluate(ctx, { ...w, owner: ctx.employee, branch, pr, stage: 'checks' });
   return `PR #${pr} is open for #${w.id}. Checks owed: ${Object.keys(st).join(', ') || 'none'}.`;
 }
