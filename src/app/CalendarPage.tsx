@@ -282,7 +282,7 @@ export default function CalendarPage({ embedded = false }: { embedded?: boolean 
                 {inMonth.length === 0 ? 'nothing this month' : plural(inMonth.length, 'thing')}
               </span>
               {editable && (
-                <button className="btn btn-accent btn-sm" onClick={() => setEditor({ date: selectedDay ?? today })}>
+                <button className="btn btn-primary btn-sm" onClick={() => setEditor({ date: selectedDay ?? today })}>
                   <Plus /> Add
                 </button>
               )}

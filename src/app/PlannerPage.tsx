@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronRight } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { CalendarDays, ChevronDown, ChevronRight, Plus } from 'lucide-react'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import {
   collapseDay,
   deleteCalendarEvent,
   fetchDatedItems,
+  SCHEDULE_COPY,
   type DatedItem,
   type DayEntry,
 } from '../lib/deadlines'
 import { daysBetween } from '../lib/brief'
 import { plural, spell } from '../lib/brief-copy'
 import { logActivity } from '../lib/activity'
-import { fmtDate } from '../lib/utils'
+import { fmtDate, toDateOnly } from '../lib/utils'
 import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
 import { DatedRow } from '../components/DatedRow'
 import { EventDialog } from './EventDialog'
@@ -66,6 +67,18 @@ export default function PlannerPage() {
   const now = new Date()
   const editable = canEdit('planning')
 
+  /* "Add a date" (#28): the Schedule empty state promises it, so the screen
+     carries the button. The shared Dialog hands focus back to its opener; but
+     the empty-state button unmounts once the first date lands, and focus would
+     drop to <body>. When that happens, the header button takes it. */
+  const headerAddRef = useRef<HTMLButtonElement>(null)
+  const addDate = () => setEditor({ date: toDateOnly(new Date()) })
+  const addButton = (ref?: Ref<HTMLButtonElement>) => (
+    <button type="button" className="btn btn-primary" ref={ref} onClick={addDate}>
+      <Plus /> {SCHEDULE_COPY.add}
+    </button>
+  )
+
   function toggle(key: string) {
     setOpened((prev) => {
       const next = new Set(prev)
@@ -117,6 +130,17 @@ export default function PlannerPage() {
 
     return { groups: out, overdue: late }
   }, [dated, now])
+
+  const isEmpty = loaded && groups.length === 0 && overdue.length === 0
+  const showEmpty = view === 'schedule' && isEmpty
+  const wasEmpty = useRef(showEmpty)
+  useEffect(() => {
+    if (wasEmpty.current && !showEmpty && !editor) {
+      const active = document.activeElement
+      if (!active || active === document.body) headerAddRef.current?.focus()
+    }
+    wasEmpty.current = showEmpty
+  }, [showEmpty, editor])
 
   /* The row itself now lives in components/DatedRow — the schedule, the month
      grid's day sheet and the agenda all render the same one. */
@@ -178,6 +202,7 @@ export default function PlannerPage() {
               To-dos
             </button>
           </div>
+          {view === 'schedule' && editable && addButton(headerAddRef)}
         </div>
       </div>
 
@@ -213,10 +238,13 @@ export default function PlannerPage() {
             </section>
           )}
 
-          {loaded && groups.length === 0 && overdue.length === 0 ? (
-            <EmptyState icon={<CalendarDays />} title="A clear calendar">
-              Set application rounds on your schools, or add a date, and everything with a
-              deadline shows up here.
+          {isEmpty ? (
+            <EmptyState
+              icon={<CalendarDays />}
+              title={SCHEDULE_COPY.emptyTitle}
+              action={editable ? addButton() : undefined}
+            >
+              {editable ? SCHEDULE_COPY.emptyEditable : SCHEDULE_COPY.emptyReadOnly}
             </EmptyState>
           ) : (
             <section className="sec tight">

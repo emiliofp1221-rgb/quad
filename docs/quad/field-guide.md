@@ -2,7 +2,7 @@
 
 A short map of Quad's code and how to test it, for an employee starting a shift cold. It describes `main` as it is.
 When you find it wrong, fix it in the same change that made it wrong, or file a bug. The build steward checks it
-every week. Last checked: 2026-12-11.
+every week. Last checked: 2026-12-12.
 
 ## What Quad is
 
@@ -67,15 +67,21 @@ Kinds of spec on `main` today:
 | Supabase stubbed in the browser with `page.route` | `onboarding-focus`, `a11y-form-errors`, `auth-errors`, `account-deletion-sweep` | the browser |
 | Real backend (signs up users, service key) | `e2e`, `notes`, `essay-collab`, `essay-share` | the local Supabase |
 
-The local Supabase, when your role has `local-db`, answers on `127.0.0.1:54321` (API) and `54322` (Postgres). The
-`quad-testing` skill says how to check it and what to do when it doesn't answer.
+The local Supabase, when your role has `local-db`, answers on `127.0.0.1:54321` (API) and `54322` (Postgres), but
+only through `with-local-db`. Your commands run in a sandbox whose `127.0.0.1` is its own, so without `with-local-db`
+that port refuses the connection (curl gives `000`, Playwright `ECONNREFUSED`). Run the four backend specs (`e2e`,
+`notes`, `essay-collab`, `essay-share`) like this:
+
+- `with-local-db npx playwright test tests/<name>.spec.ts --retries=0`
+
+Check the backend first with `with-local-db curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:54321/auth/v1/health`
+(`200` means it is up). When it is up, a backend spec failure is a real failure, not an environment gap. Open bugs
+on those specs: #44 (`e2e`: the local school catalog starts empty until `with-local-db npm run seed`), #40
+(`essay-collab`), #46 (sign-in sometimes hangs on the local backend). The `quad-testing` skill says what to do when
+the backend doesn't answer.
 
 ## Known gaps (dated; remove each when it is fixed)
 
-- 2026-12-11: shifts could not reach the local Supabase, so the four backend specs failed or were skipped
-  (items #18, #19). A repair is under way. Until a shift shows them passing, treat their failures as an environment gap.
-- 2026-12-11: `tests/a11y-form-errors.spec.ts` (the login test) asserts the old backend text "Invalid login
-  credentials" instead of `AUTH_MESSAGES.invalidCredentials`. Filed twice (#32, #33).
 - 2026-12-11: `tests/db/run.sh` (a throwaway Postgres with a Supabase stub that applies every migration and runs a SQL
   test) exists only on open branches (items #15, #23), not on `main`.
 - Almost every migration on `main` predates the release tool's migration vetter and would be refused today. Don't
