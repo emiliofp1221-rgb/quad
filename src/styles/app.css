@@ -34,6 +34,8 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  /* Don't stretch across the column panel, so the focus ring hugs the logo and wordmark. */
+  align-self: flex-start;
 }
 
 .auth-brand h2 {
