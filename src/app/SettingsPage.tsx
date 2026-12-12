@@ -753,6 +753,7 @@ function DeleteDialog({ onClose }: { onClose: () => void }) {
   )
 
   async function confirmDelete() {
+    if (busy) return
     setError(null)
     setBusy(true)
     try {
@@ -782,7 +783,10 @@ function DeleteDialog({ onClose }: { onClose: () => void }) {
           </button>
           <button
             className="btn btn-danger"
-            disabled={typed !== 'delete' || busy}
+            disabled={typed !== 'delete'}
+            // aria-disabled while busy, not disabled: a disabled button drops
+            // keyboard focus to <body> (#26). confirmDelete returns early.
+            aria-disabled={busy || undefined}
             onClick={confirmDelete}
           >
             {busy ? 'Deleting…' : 'Delete my account'}
