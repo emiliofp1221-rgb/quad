@@ -82,10 +82,14 @@
   margin-bottom: 4px;
 }
 
-.auth-card form {
+/* AuthForm's own layout, so /signup, /login and the invite join pages match (#31). */
+.auth-form {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.auth-card .auth-form {
   margin-top: 22px;
 }
 

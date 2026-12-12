@@ -112,7 +112,7 @@ export function AuthForm({
   }
 
   return (
-    <form onSubmit={submit}>
+    <form className="auth-form" onSubmit={submit}>
       {/* Always present, so assistive tech is already watching it when an error lands.
           Visually hidden (and empty) while there is no error. */}
       <div id={errorId} role="alert" className={error ? 'auth-error' : 'visually-hidden'}>
