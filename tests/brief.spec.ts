@@ -498,3 +498,84 @@ test('a late to-do with no school offers the to-dos, a late checklist item keeps
   expect(req.action?.label).toBe(LATE_ACTION.checklist)
   expect(req.action?.to).toBe('/app/schools/s1')
 })
+
+/* ---------------- 8. #29: the headline stays short whatever the text ----------------
+   A 110-character late title went whole into the h1 and pushed the only action
+   below the first screen on a phone. The copy rules keep the headline short; the
+   CSS line cap is only a safety net (tests/today-headline-fit.spec.ts measures it). */
+
+const lateTitle = (n: number) => 'Ask Ms. Okafor for the recommendation letter and send her the brag sheet and the deadlines list'.padEnd(n, 'x').slice(0, n)
+const lateItem = (title: string, id = 'd'): BriefInput['dated'][number] =>
+  ({ id, rowId: id, date: '2026-10-01', title, kind: 'task', link: '/app/planner', done: false, schoolId: null, schoolName: null })
+
+test('one late task with a title longer than the limit keeps the title out of the headline', async () => {
+  const { HEADLINE_TITLE_MAX } = await import('../src/lib/brief')
+  for (const len of [HEADLINE_TITLE_MAX + 1, 110]) {
+    const title = lateTitle(len)
+    const b = composeBrief(base({ dated: [lateItem(title)] }))
+    expect(b.headline).not.toContain(title)
+    // The full title is still on the screen, once, in the late item.
+    const work = b.items.find((i) => i.lane === 'work')!
+    expect(work.body.join('')).toContain(title)
+    expect(b.deck).not.toContain(title)
+  }
+})
+
+test('one late task with a title at the limit is still named in the headline', async () => {
+  const { HEADLINE_TITLE_MAX } = await import('../src/lib/brief')
+  const title = lateTitle(HEADLINE_TITLE_MAX)
+  const b = composeBrief(base({ dated: [lateItem(title)] }))
+  expect(b.headline).toContain(title)
+})
+
+test('two or more late tasks never read as the only thing, long title or short', () => {
+  for (const title of [lateTitle(12), lateTitle(110)]) {
+    for (const n of [2, 3]) {
+      const dated = Array.from({ length: n }, (_, k) => lateItem(`${title}${k}`, `d${k}`))
+      const b = composeBrief(base({ dated }))
+      expect(b.headline.match(/\bonly\b/i)?.[0]).toBeUndefined()
+      expect(b.headline.match(/\b(one|a single)\b/i)?.[0]).toBeUndefined()
+      expect(b.headline.toLowerCase()).toContain(spell(n))
+      for (const d of dated) expect(b.headline).not.toContain(d.title)
+    }
+  }
+})
+
+test('a long commenter name is shortened to the first name in the headline', async () => {
+  const { HEADLINE_NAME_MAX, firstNameOf } = await import('../src/lib/brief')
+  const long = 'Benjamin Alexander Whitfield-Montgomery'
+  expect(long.length).toBeGreaterThan(HEADLINE_NAME_MAX)
+  const b = composeBrief(base({
+    essays: [essay({ id: 'e1' })],
+    incomingComments: [{ essayId: 'e1', author: long, body: 'Good start', at: '2026-10-13T10:00:00Z' }],
+  }))
+  expect(b.headline).not.toContain(long)
+  expect(b.headline.startsWith(firstNameOf(long))).toBe(true)
+
+  const short = 'Ms. Rivera'
+  const s = composeBrief(base({
+    essays: [essay({ id: 'e1' })],
+    incomingComments: [{ essayId: 'e1', author: short, body: 'Good start', at: '2026-10-13T10:00:00Z' }],
+  }))
+  expect(s.headline.startsWith(short)).toBe(true)
+})
+
+test('the counselor headline drops a long deadline title and a long name', async () => {
+  const { HEADLINE_TITLE_MAX, HEADLINE_NAME_MAX, firstNameOf } = await import('../src/lib/brief')
+  const name = 'Benjamin Alexander Whitfield-Montgomery Jr.'
+  expect(name.length).toBeGreaterThan(HEADLINE_NAME_MAX)
+  const urgent = { reqs_overdue: 2, overdue_total: 2, overdue_oldest: '2026-10-09', next_deadline: '2026-10-11' }
+  const longTitle = lateTitle(HEADLINE_TITLE_MAX + 1)
+  const b = composeCounselorBrief(cbase({
+    rows: [row({ student_name: name, next_deadline_title: longTitle, ...urgent })],
+  }))
+  expect(b.headline).toBe(`Start with ${firstNameOf(name)}.`)
+
+  // A short name and a title at the limit keep today's full line.
+  const shortTitle = lateTitle(HEADLINE_TITLE_MAX)
+  const s = composeCounselorBrief(cbase({
+    rows: [row({ student_name: 'Jordan Reyes', next_deadline_title: shortTitle, ...urgent })],
+  }))
+  expect(s.headline).toContain('Jordan Reyes')
+  expect(s.headline).toContain(shortTitle.toLowerCase())
+})
