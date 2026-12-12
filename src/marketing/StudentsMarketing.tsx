@@ -414,10 +414,13 @@ export default function StudentsMarketing() {
     pick(id)
   }
 
-  // A gentle auto-tour until the visitor takes over.
+  // A gentle auto-tour until the visitor takes over. It holds still while focus
+  // is anywhere in the tour: a tick would remount the keyed dock and drop a
+  // keyboard or screen-reader user's focus off the dot they rest on (#20).
   useEffect(() => {
     if (touched) return
     const t = setInterval(() => {
+      if (document.activeElement?.closest('.ed-tour')) return
       setActive((a) => SPOTS[(SPOTS.findIndex((s) => s.id === a.id) + 1) % SPOTS.length])
     }, 5200)
     return () => clearInterval(t)

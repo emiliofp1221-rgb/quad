@@ -89,6 +89,44 @@ for (const width of WIDTHS) {
   })
 }
 
+for (const width of WIDTHS) {
+  // Reviews #121/#122: the auto-tour ticks every 5.2 s until the visitor picks
+  // something. Focusing a dot is not a pick, so a tick used to remount the
+  // keyed dock under a keyboard user resting on a dot.
+  test(`${width}px: the auto-tour does not pull focus off a dot that only has focus`, async ({
+    page,
+  }) => {
+    await page.clock.install()
+    const tabs = await openTour(page, width)
+    // Pin the dot by its label: attribute-filtered locators re-resolve.
+    const label = (await tabs.nth(2).getAttribute('aria-label'))!
+    const target = page.getByRole('tab', { name: label, exact: true })
+    await tabs.nth(1).focus()
+    await page.keyboard.press('Tab')
+    await expect(target).toBeFocused()
+    // textContent, not innerText: .ed-place is uppercased by CSS.
+    const place = (await page.locator('.ed-place').textContent())!
+
+    await page.clock.runFor(5200 * 3 + 600)
+
+    const info = await activeInfo(page)
+    expect(info.tag, 'focus fell off the tab').toBe('BUTTON')
+    expect(info.role).toBe('tab')
+    expect(info.label).toBe(label)
+    // Focusing alone is not a pick: the stop and the scene hint stay as they were.
+    await expect(page.locator('.ed-place')).toHaveText(place)
+    await expect(page.locator('.mk-scene-hint')).toBeVisible()
+  })
+}
+
+test('the auto-tour still advances while focus is outside the tour', async ({ page }) => {
+  await page.clock.install()
+  await openTour(page, 1280)
+  const place = (await page.locator('.ed-place').textContent())!
+  await page.clock.runFor(5200 + 300)
+  await expect(page.locator('.ed-place')).not.toHaveText(place)
+})
+
 test('clicking a dot still updates the place, title, blurb and mock', async ({ page }) => {
   const tabs = await openTour(page, 1280)
   const i = await unselectedIndex(page)
