@@ -9,6 +9,8 @@ export const AUTH_MESSAGES = {
   invalidCredentials: 'That email and password don’t match. Check them and try again.',
   alreadyRegistered: 'There’s already an account with that email. Sign in instead.',
   generic: 'We couldn’t do that right now. Wait a moment and try again.',
+  /** Sign-up without the 13+ box ticked, by email or by Google. */
+  ageRequired: 'Please confirm you are 13 or older to continue.',
 } as const
 
 /**

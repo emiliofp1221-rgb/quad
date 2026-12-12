@@ -166,12 +166,20 @@ export default function NotesPage() {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pending = useRef<{ id: string; patch: Partial<Note> } | null>(null)
 
+  // Writes go out one at a time, in the order they were made. Two PATCHes of the
+  // same column sent together can reach the server in either order, and the
+  // older one landing last undid the newer (a tick lost after a reload).
+  const writeChain = useRef<Promise<void>>(Promise.resolve())
+  const write = useCallback((id: string, patch: Partial<Note>) => {
+    writeChain.current = writeChain.current.then(() => updateNote(id, patch)).catch(() => {})
+  }, [])
+
   const flush = useCallback(() => {
     const p = pending.current
     pending.current = null
     if (saveTimer.current) clearTimeout(saveTimer.current)
-    if (p) updateNote(p.id, p.patch)
-  }, [])
+    if (p) write(p.id, p.patch)
+  }, [write])
 
   // Title/body autosave: coalesce keystrokes into one write ~500ms after typing stops.
   const scheduleSave = useCallback(
@@ -191,9 +199,9 @@ export default function NotesPage() {
     (id: string, patch: Partial<Note>) => {
       flush()
       patchLocal(id, patch)
-      updateNote(id, patch)
+      write(id, patch)
     },
-    [flush, patchLocal],
+    [flush, patchLocal, write],
   )
 
   // Flush pending edits when leaving a note or unmounting.

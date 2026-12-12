@@ -1,11 +1,14 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
 import { safeNextPath } from '../lib/utils'
-import { friendlyAuthError } from './authErrors'
+import { AUTH_MESSAGES, friendlyAuthError } from './authErrors'
 import { PAGE_TITLES, PASSWORD_HINT } from '../lib/auth-copy'
 import { usePageTitle } from '../lib/usePageTitle'
+
+/** One sentence for both sign-up paths, so they can't drift apart. */
+const AGE_ERROR = AUTH_MESSAGES.ageRequired
 
 /** Google's four-color G, inline so no external asset is needed. */
 export function GoogleG({ size = 15 }: { size?: number }) {
@@ -41,6 +44,8 @@ export function AuthForm({
   const errorId = useId()
   const pwId = useId()
   const pwHintId = useId()
+  const ageRef = useRef<HTMLInputElement>(null)
+  const ageError = error === AGE_ERROR
 
   function setError(msg: string | null) {
     setErrorText(msg)
@@ -50,8 +55,11 @@ export function AuthForm({
   async function googleSignIn() {
     // The 13+ age gate applies to Google signups too — the OAuth button doesn't
     // pass through the form submit, so enforce the attestation here.
+    // The button stays enabled so it can explain itself: set the error first, so
+    // the alert holds it when focus lands on the box that fixes it.
     if (mode === 'signup' && !ageOk) {
-      setError('Please confirm you are 13 or older to continue.')
+      setError(AGE_ERROR)
+      ageRef.current?.focus()
       return
     }
     setError(null)
@@ -79,7 +87,7 @@ export function AuthForm({
         // COPPA age gate: Quad is 13+. We record the attestation (and when it was
         // made) on the user so there's an auditable trail that consent was taken.
         if (!ageOk) {
-          setError('Please confirm you are 13 or older to continue.')
+          setError(AGE_ERROR)
           setBusy(false)
           return
         }
@@ -174,10 +182,17 @@ export function AuthForm({
       {mode === 'signup' && (
         <label className="field-check">
           <input
+            ref={ageRef}
             type="checkbox"
             checked={ageOk}
-            onChange={(e) => setAgeOk(e.target.checked)}
+            onChange={(e) => {
+              setAgeOk(e.target.checked)
+              // Ticking answers the age error, and only that one.
+              if (e.target.checked && ageError) setError(null)
+            }}
             required
+            aria-invalid={ageError || undefined}
+            aria-describedby={ageError ? errorId : undefined}
           />
           <span>I’m 13 years or older.</span>
         </label>
@@ -192,7 +207,7 @@ export function AuthForm({
         type="button"
         className="btn btn-secondary btn-lg"
         onClick={googleSignIn}
-        disabled={busy || (mode === 'signup' && !ageOk)}
+        disabled={busy}
       >
         <GoogleG /> Continue with Google
       </button>
