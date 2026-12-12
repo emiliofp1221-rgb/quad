@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { FILES_NOT_DELETED_MESSAGE } from './account-copy'
 
 /**
  * Every workspace-scoped table, in the order they read most sensibly in the
@@ -137,46 +138,69 @@ export interface DeleteAccountResult {
  * before that migration are still in the table), and a path-driven sweep would
  * turn a planted row into a cross-tenant delete.
  *
- * Best-effort by design — a storage failure must not block the erasure itself.
- * Returns the paths it could not remove so the caller can say so.
+ * All-or-nothing (#16): the sweep either empties every owned workspace's
+ * prefix, or it throws and `deleteAccount` stops BEFORE the RPC. Never make
+ * this best-effort again — a file left behind here can never be erased later,
+ * and Settings promises "every file uploaded to them" goes.
+ *
+ * Each round lists from offset 0, because removing a page shifts the rest of
+ * the listing up (paging by offset while deleting skipped every other page).
+ * Folder entries (`id === null`) are swept recursively: `vault_write` only pins
+ * the first path segment, so objects can sit in subfolders.
  */
-async function sweepWorkspaceObjects(workspaceIds: string[]): Promise<string[]> {
-  const failed: string[] = []
-  for (const wsId of workspaceIds) {
-    try {
-      // list() pages at 100; keep going until a short page comes back.
-      for (let offset = 0; ; offset += 100) {
-        const { data, error } = await supabase.storage
-          .from('vault')
-          .list(wsId, { limit: 100, offset })
-        if (error || !data || data.length === 0) break
-        const paths = data.map((f) => `${wsId}/${f.name}`)
-        const { error: rmErr } = await supabase.storage.from('vault').remove(paths)
-        if (rmErr) failed.push(...paths)
-        if (data.length < 100) break
-      }
-    } catch {
-      failed.push(`${wsId}/*`)
+async function sweepPrefix(prefix: string, depth = 0): Promise<void> {
+  if (depth > 32) throw new Error(`vault sweep: folders nested too deep under ${prefix}`)
+  let previous = ''
+  for (;;) {
+    const { data, error } = await supabase.storage.from('vault').list(prefix, { limit: 100, offset: 0 })
+    if (error) throw new Error(`vault sweep: list ${prefix} failed: ${error.message}`)
+    if (!data || data.length === 0) return
+    // A round that sees exactly what the last one saw made no progress.
+    const seen = data.map((f) => f.name).join('\n')
+    if (seen === previous) throw new Error(`vault sweep: no progress under ${prefix}`)
+    previous = seen
+
+    for (const f of data) {
+      if (f.id === null) await sweepPrefix(`${prefix}/${f.name}`, depth + 1)
+    }
+    const paths = data.filter((f) => f.id !== null).map((f) => `${prefix}/${f.name}`)
+    if (paths.length === 0) continue
+    const { data: removed, error: rmErr } = await supabase.storage.from('vault').remove(paths)
+    if (rmErr) throw new Error(`vault sweep: remove under ${prefix} failed: ${rmErr.message}`)
+    // Storage answers 200 with fewer rows when RLS denies some deletes.
+    if ((removed?.length ?? 0) !== paths.length) {
+      throw new Error(`vault sweep: removed ${removed?.length ?? 0} of ${paths.length} under ${prefix}`)
     }
   }
-  return failed
+}
+
+/** The sweep was not clean, so the account was NOT deleted. Safe to retry. */
+export class FileSweepError extends Error {
+  constructor() {
+    super(FILES_NOT_DELETED_MESSAGE)
+    this.name = 'FileSweepError'
+  }
 }
 
 /**
  * Irreversible. Workspaces this account OWNS are deleted with everything in
  * them — including their uploaded files; workspaces it merely joined keep all
  * their data and just lose this member. See migration 000010 for the rule, and
- * `sweepWorkspaceObjects` for why the files go first.
+ * `sweepPrefix` for why the files go first.
+ *
+ * If any owned workspace's files can't all be removed, this throws
+ * `FileSweepError` and the account is left untouched (files already removed
+ * stay removed). Calling it again re-runs the whole sweep.
  */
 export async function deleteAccount(ownedWorkspaceIds: string[] = []): Promise<DeleteAccountResult> {
-  const orphaned = await sweepWorkspaceObjects(ownedWorkspaceIds)
+  try {
+    for (const wsId of ownedWorkspaceIds) await sweepPrefix(wsId)
+  } catch (e) {
+    console.warn('deleteAccount: stopped before deleting, uploaded files remain', e)
+    throw new FileSweepError()
+  }
   const { data, error } = await supabase.rpc('delete_account')
   if (error) throw new Error(error.message)
-  if (orphaned.length > 0) {
-    // Nothing the user can do about it now, but they are entitled to know their
-    // erasure was partial — and it belongs in the console for support.
-    console.warn('deleteAccount: could not remove uploaded files', orphaned)
-  }
   return data as DeleteAccountResult
 }
 
