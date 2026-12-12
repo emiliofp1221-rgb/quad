@@ -1,6 +1,10 @@
 import { mkdir, writeFile, appendFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Sql } from './db.js';
+import { parseAudit, recordAdvisories } from './signals/advisories.js';
+import { creditsReady, type ParseApi } from './credits/client.js';
+import { findDuplicates } from './credits/dedupe.js';
+import { weeklyDigest } from './credits/digest.js';
 
 export const TABLES = ['settings', 'employees', 'work_items', 'messages', 'reviews', 'decisions', 'jobs', 'shifts',
   'events', 'usage', 'notebooks', 'roadmap', 'daily_summaries'];
@@ -98,4 +102,49 @@ export async function exportTables(sql: Sql, dir: string, now: Date = new Date()
   for (const [t, col] of Object.entries(MONTHLY)) await paged(t, '', [], r => `${t}/${month(new Date(r[col] as Date))}.ndjson`);
   await paged('events', 'at < $2', [compactCutoff(now)], r => `events/${day(new Date(r.at as Date))}.ndjson`);
   return [...written].sort();
+}
+
+async function tableExists(sql: Sql, name: string): Promise<boolean> {
+  const [r] = await sql.q<{ t: string | null }>('select to_regclass($1)::text as t', [name]);
+  return r.t != null;
+}
+
+export interface SignalsDeps {
+  sql: Sql; env: NodeJS.ProcessEnv; now?: Date;
+  /** The app's `npm audit --json` output (runAudit on the repository root in production). */
+  audit: () => Promise<string>;
+  api?: ParseApi;
+  log?: (line: string) => void;
+}
+
+/**
+ * The nightly signal jobs, after the backup: dependency advisories, duplicate detection and the weekly digest. Each is
+ * skipped when its table or secret is missing, logs one line, and can fail without stopping the others. Never throws.
+ */
+export async function nightlySignals(d: SignalsDeps): Promise<void> {
+  const log = d.log ?? (s => console.log(s));
+  const now = d.now ?? new Date();
+  const step = async (name: string, needs: { table: string; key?: boolean }, run: () => Promise<string>) => {
+    try {
+      if (!(await tableExists(d.sql, needs.table))) return log(`${name}: skipped, the ${needs.table} table is missing`);
+      if (needs.key && !creditsReady(d.env)) return log(`${name}: skipped, ANTHROPIC_API_KEY is not set`);
+      log(`${name}: ${await run()}`);
+    } catch (e) {
+      log(`${name}: failed: ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').slice(0, 300)}`);
+    }
+  };
+  const credits = { sql: d.sql, env: d.env, now, api: d.api };
+  await step('advisories', { table: 'advisories' }, async () => {
+    const rows = parseAudit(await d.audit());
+    await recordAdvisories(d.sql, rows, now);
+    return `${rows.length} open`;
+  });
+  await step('duplicates', { table: 'credits_ledger', key: true }, async () => {
+    const r = await findDuplicates(credits);
+    return r.checked ? `checked ${r.checked} new items, posted ${r.posted} notes` : 'skipped, nothing new was filed';
+  });
+  await step('digest', { table: 'credits_ledger', key: true }, async () => {
+    const r = await weeklyDigest(credits);
+    return r === 'posted' ? 'posted' : r === 'not due' ? 'not due yet (weekly)' : "skipped, the notebook does not allow 'digest' messages yet";
+  });
 }
