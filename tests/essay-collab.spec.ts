@@ -28,6 +28,8 @@ const PASSWORD = 'quadtest123'
 
 let essayId = ''
 let anchorEssayId = ''
+let versionsEssayId = ''
+let replyEssayId = ''
 const userIds: string[] = []
 
 test.beforeAll(async () => {
@@ -76,6 +78,26 @@ test.beforeAll(async () => {
     .single()
   if (es2Err) throw new Error(es2Err.message)
   anchorEssayId = essay2.id
+
+  // The versions test seeds its own starting text instead of inheriting what
+  // the anchored-suggestion test typed: run alone, or after that test fails
+  // (a failure restarts the worker and beforeAll seeds afresh), it still has
+  // the "PREFIX …" state it checks for.
+  const { data: essay3, error: es3Err } = await admin
+    .from('essays')
+    .insert({ workspace_id: ws.id, title: 'Versions test', kind: 'other', content: 'PREFIX Alpha bravo CHARLIE9 delta echo.' })
+    .select()
+    .single()
+  if (es3Err) throw new Error(es3Err.message)
+  versionsEssayId = essay3.id
+
+  const { data: essay4, error: es4Err } = await admin
+    .from('essays')
+    .insert({ workspace_id: ws.id, title: 'Reply test', kind: 'other', content: 'Golf hotel india juliet.' })
+    .select()
+    .single()
+  if (es4Err) throw new Error(es4Err.message)
+  replyEssayId = essay4.id
 })
 
 test.afterAll(async () => {
@@ -221,9 +243,40 @@ test('anchored suggestion survives edits above it; tags, filters, replies', asyn
   await expect(page.locator('.reply-item')).toContainText('thanks — kept it', { timeout: 10_000 })
 })
 
+/* Regression for #40. The reply box lived inside a component declared in the
+   workbench's render body, so every re-render of the workbench (an autosave
+   finishing, a filter change, a peer's update) gave it a new component type:
+   React remounted the composer and threw the typed reply away, leaving Send
+   disabled. Changing the filter is a deterministic re-render that keeps the
+   comment on screen. */
+test('a half-typed reply survives the comment rail re-rendering', async ({ page }) => {
+  await login(page, studentEmail)
+  await page.goto(`/app/essays/${replyEssayId}`)
+  await expect(page.locator('.ProseMirror')).toContainText('hotel', { timeout: 15_000 })
+
+  await selectWord(page, 'hotel')
+  await page.getByRole('button', { name: 'Comment', exact: true }).click()
+  await page.getByPlaceholder('Your comment — @ to mention').fill('check this word')
+  await page.locator('.compose-card').getByRole('button', { name: 'Send' }).click()
+  const card = page.locator('.note-card:not(.settled)')
+  await expect(card).toContainText('check this word', { timeout: 10_000 })
+
+  await card.getByRole('button', { name: 'Reply' }).click()
+  const replyBox = page.getByPlaceholder('Reply…')
+  await replyBox.fill('half-typed reply')
+
+  // Re-render the workbench; the comment stays visible under "Comments".
+  await page.locator('.filter-row').getByRole('button', { name: /^Comments$/ }).click()
+  await expect(card).toHaveCount(1)
+  await expect(replyBox).toHaveValue('half-typed reply')
+
+  await card.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.reply-item')).toContainText('half-typed reply', { timeout: 10_000 })
+})
+
 test('parallel versions: fork, diverge, switch, Latest follows the edit, compare', async ({ page }) => {
   await login(page, studentEmail)
-  await page.goto(`/app/essays/${anchorEssayId}`)
+  await page.goto(`/app/essays/${versionsEssayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('PREFIX', { timeout: 15_000 })
 
   // Starts with a single active version.
