@@ -1,5 +1,5 @@
 /** Data shaping for the detail pages: work item stories, shifts, history and plain-language labels. Pure functions. */
-import type { Decision, ItemDetail, ItemRecord, Message, Review, Shift, Stage, WorkItem } from './types';
+import type { Decision, ItemDetail, ItemRecord, Job, Message, Review, Shift, Stage, WorkItem } from './types';
 import { checksFor, sentence, type CheckRow } from './derive';
 
 export const REPO = 'https://github.com/emiliofp1221-rgb/quad';
@@ -137,6 +137,10 @@ export interface Story {
   pitch: Pitch;
   debate: Message[];
   verdicts: Decision[];
+  /** Rulings on reviewers' findings (decisions that are not a pitch's verdict), oldest first. */
+  rulings: Decision[];
+  /** Every job on the item (queued ones can be moved up). */
+  jobs: Job[];
   designRounds: Review[];
   reviews: Review[];
   commits: string[];
@@ -190,7 +194,7 @@ export function itemStory(rec: ItemRecord): Story | null {
     return { key, label: STEP_LABEL[key], state };
   });
   return {
-    item: w, steps, pitch: parsePitch(w.body), debate, verdicts, designRounds, reviews: code, commits,
+    item: w, steps, pitch: parsePitch(w.body), debate, verdicts, rulings: byId(rec.decisions).filter(d => !isVerdict(d)), jobs: rec.jobs, designRounds, reviews: code, commits,
     checks: w.stage === 'checks' ? checksFor(w.id, code, rec.jobs) : [], notes, release, lookback, released,
   };
 }

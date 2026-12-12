@@ -35,3 +35,42 @@ export function elapsed(from: string | null, now: Date): string {
   const m = Math.max(0, Math.floor((now.getTime() - Date.parse(from)) / 60_000));
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 }
+
+/** "13:55" (24-hour), for timelines and the log. */
+export function hm(d: Date | string, timeZone?: string): string {
+  const p = parts(new Date(d), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, timeZone);
+  return `${p.hour}:${p.minute}`;
+}
+
+/** "13:55:02" (24-hour), for the live log. */
+export function hms(d: Date | string, timeZone?: string): string {
+  const p = parts(new Date(d), { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }, timeZone);
+  return `${p.hour}:${p.minute}:${p.second}`;
+}
+
+/** A length of time in words: "45 s", "12 min", "2 h 5 min", "3 d 4 h". */
+export function span(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  return `${Math.floor(h / 24)} d${h % 24 ? ` ${h % 24} h` : ''}`;
+}
+
+/** "4 min ago", or "in 12 min" for a time still to come; "just now" within a minute either way. */
+export function ago(d: Date | string, now: Date): string {
+  const ms = now.getTime() - new Date(d).getTime();
+  if (Math.abs(ms) < 60_000) return 'just now';
+  return ms > 0 ? `${span(ms)} ago` : `in ${span(-ms)}`;
+}
+
+/** Dollars: "$0.42", "$12.30", "$1,240". */
+export function usd(n: number): string {
+  if (Math.abs(n) >= 1000) return `$${Math.round(n).toLocaleString('en-US')}`;
+  return `$${n.toFixed(2)}`;
+}
+
+/** The UTC day of a time, "2026-12-10" (the usage and cost reports count UTC days). */
+export const utcDay = (d: Date) => d.toISOString().slice(0, 10);

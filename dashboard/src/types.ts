@@ -9,6 +9,10 @@ export interface Settings extends CapSettings {
   paused: boolean; paused_reason: string | null;
   releases_paused: boolean; releases_paused_reason: string | null;
   max_concurrent: number;
+  /** When each periodic chore of the dispatcher last ran, by name (ISO times). The newest is the engine's heartbeat. */
+  chores?: Record<string, unknown> | null;
+  /** The owner's focus line for the company (empty when none). */
+  owner_focus?: string | null;
 }
 export interface Employee { id: string; role: string; state: State; work_item: number | null; status_line: string; shift_started: string | null }
 export interface WorkItem {
@@ -23,9 +27,11 @@ export interface Review {
 export interface Job {
   id: number; role: string; employee: string | null; work_item: number | null; kind: string;
   state: 'queued' | 'running' | 'done' | 'failed'; created_at: string; started_at: string | null;
+  /** Lower runs first (company/harness/src/jobs.ts PRIORITY). */
+  priority?: number; not_before?: string;
 }
 export interface Decision { id: number; work_item: number | null; decided_by: string; what: string; why: string; created_at: string }
-export interface EventRow { id: number; shift: number; at: string; kind: string; tool: string | null; target: string | null; text: string | null }
+export interface EventRow { id: number; shift: number; employee?: string; at: string; kind: string; tool: string | null; target: string | null; text: string | null }
 /** public.usage_report(): weighted tokens, UTC days. */
 export interface UsageReport {
   by_employee: { employee: string; today: number; week: number; shifts: number }[];
@@ -35,6 +41,21 @@ export interface UsageReport {
 export interface Snapshot {
   settings: Settings; employees: Employee[]; usage: UsageRow[]; items: WorkItem[];
   reviews: Review[]; jobs: Job[]; decisions: Decision[]; report: UsageReport;
+  /** The newest engine alerts (messages of kind 'alert'), newest first. */
+  alerts: Message[];
+  /** The newest posts of any kind, newest first (releases, rulings, notes), for "since you last looked". */
+  posts: Message[];
+  /** Shifts started in the last 26 hours, oldest first: the shift timeline and live tokens. */
+  shifts: Shift[];
+  /** public.cost_report(), parsed; null when the notebook has no such function yet or it failed. */
+  cost: CostReport | null;
+}
+/** Money and tokens by day, employee and work item (public.cost_report(), parsed by parseCostReport). */
+export interface CostDay { day: string; tokens: number; cost: number; shifts: number; cacheRead: number; cacheWrite: number; input: number | null }
+export interface CostReport {
+  days: CostDay[];
+  employees: { employee: string; tokens: number; cost: number; shifts: number }[];
+  items: { work_item: number | null; title: string | null; tokens: number; cost: number; shifts: number }[];
 }
 export interface Routine { name: string; every: string }
 /** A role's frontmatter facts. The build ships these (never the job description); everything past model is optional. */
@@ -56,10 +77,16 @@ export interface Message {
   /** The item's title, when a list of messages spans many items. */
   item?: { title: string } | null;
 }
-export interface ItemRecord { item: ItemDetail | null; messages: Message[]; reviews: Review[]; decisions: Decision[]; jobs: Job[] }
+export interface ItemRecord {
+  item: ItemDetail | null; messages: Message[]; reviews: Review[]; decisions: Decision[]; jobs: Job[];
+  /** Every shift worked on this item (its cost and count). Absent in older fixtures. */
+  shifts?: Shift[];
+}
 export interface Shift {
   id: number; employee: string; model: string; started_at: string; ended_at: string | null; turns: number;
   total_tokens: number; outcome: string | null; summary: string | null;
+  /** What the shift cost in dollars (0 on the plan, until it ends). */
+  cost_usd?: number;
   /** The job the shift worked on (shifts.job → jobs). */
   work: { kind: string; work_item: number | null } | null;
 }

@@ -96,6 +96,7 @@ export const MESSAGES: Message[] = [
   msg(12, 'user-researcher', '2026-12-02T14:00:00Z', 'Rebuttal: a class code only works in a classroom. Two of the five counselors meet students one to one, online.', 'argument'),
   msg(12, 'ceo', '2026-12-03T09:00:00Z', 'Decision: approve. Counselors bring whole classes to Quad.', 'summary'),
   msg(12, 'engineer-2', '2026-12-08T10:00:00Z', 'Started on w/12-counselor-invites. The migration adds `class_invites` with row-level security: counselors insert for their own classes; students read only their own invite.'),
+  msg(12, 'owner', '2026-12-09T08:30:00Z', 'Keep the invite email to three lines. Counselors forward these to parents, and long ones get skipped.'),
   msg(12, 'engineer-2', '2026-12-10T12:40:00Z', 'Contesting review #3, finding 1: the dialog is 560 px wide, the same as every other dialog in Quad, and passes the 44 px tap-target rule.', 'argument'),
   msg(12, 'devils-advocate', '2026-12-10T12:55:00Z', 'Ruling on review #3, finding 1: refuted. The dialog matches the rest of Quad.', 'summary'),
   // #8, released and looked back on
@@ -232,14 +233,15 @@ const later = <T>(v: T, ms = 120): Promise<T> => new Promise(r => setTimeout(() 
  * The detail pages' Source on these rows. `texts` maps a URL to what GitHub would return; a URL it lacks fails,
  * as an unreachable or private repository does.
  */
-export function fixtureSource(texts: Record<string, string> = {}, delayMs = 0): Source {
+export function fixtureSource(texts: Record<string, string> = {}, delayMs = 0, live: { messages: Message[] } = { messages: [] }): Source {
   const wait = <T>(v: T) => (delayMs ? later(v, delayMs) : Promise.resolve(v));
   const newest = [...SHIFTS].sort((a, b) => b.id - a.id);
   return {
     item: id => wait({
       item: ITEMS.find(w => w.id === id) ?? null,
-      messages: MESSAGES.filter(m => m.work_item === id), reviews: REVIEWS.filter(r => r.work_item === id),
+      messages: [...MESSAGES, ...live.messages].filter(m => m.work_item === id), reviews: REVIEWS.filter(r => r.work_item === id),
       decisions: DECISIONS.filter(d => d.work_item === id), jobs: JOBS.filter(j => j.work_item === id),
+      shifts: SHIFTS.filter(s => s.work?.work_item === id),
     }),
     employee: id => wait({ shifts: newest.filter(s => s.employee === id), notebook: NOTEBOOKS[id] ?? null }),
     shiftEvents: id => wait(SHIFT_EVENTS[id] ?? (id === 77 ? EVENTS.filter(e => e.shift === 77).reverse() : [])),
