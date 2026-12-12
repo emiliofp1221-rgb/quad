@@ -21,6 +21,11 @@
   overflow: hidden;
 }
 
+/* On the dark-green panels ivy-600 is only 1.31:1, so focus is drawn in paper. */
+.auth-brand :focus-visible,
+.commit-banner :focus-visible,
+.brag-done-banner :focus-visible { outline-color: var(--paper); }
+
 .auth-brand-word {
   font-family: var(--font-display);
   font-size: var(--text-xl);
