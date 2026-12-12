@@ -1,0 +1,82 @@
+# Quad field guide
+
+A short map of Quad's code and how to test it, for an employee starting a shift cold. It describes `main` as it is.
+When you find it wrong, fix it in the same change that made it wrong, or file a bug. The build steward checks it
+every week. Last checked: 2026-12-11.
+
+## What Quad is
+
+A college-application planner for students and the adults who help them: a school list, essays, deadlines, notes,
+aid and decisions, in one shared workspace per student. Vite + React 19 + TypeScript in `src/`, Supabase
+(Postgres with row-level security, auth, storage, realtime) as the backend, a few Vercel functions in `api/` for
+Stripe billing. Every push to `main` deploys the live site.
+
+## Where things live
+
+| Path | What it is |
+|---|---|
+| `src/main.tsx`, `src/App.tsx` | Entry and routes. Marketing pages, auth pages and the signed-in app under `/app` (most pages lazy-loaded). |
+| `src/marketing/` | The public site: `/` (`StudentsMarketing.tsx`), `/for-counselors` (`CounselorsMarketing.tsx`, `CounselorDesk.tsx`), `/pricing` (`PricingMarketing.tsx`), its own `marketing.css`. Owes the claims check. |
+| `src/auth/` | Sign-in and sign-up (`AuthPage.tsx`, its `AuthForm` is shared by `/login`, `/signup`, `/join/:token`, `/counselor-invite/:token`), `OnboardingPage.tsx`, `AuthCallback.tsx` (Google, PKCE), `authErrors.ts` (`AUTH_MESSAGES`). |
+| `src/app/` | The signed-in app, one file per page (`PlannerPage.tsx`, `SettingsPage.tsx`, `PeoplePage.tsx`…), with folders for `dash/` (the Today page per role), `essays/` (editor, workbench), `schools/`, `students/` (counselor caseload), `notes/`, `billing/`, `guest/` (share-link guests at `/essay/:token`). `AppShell.tsx` holds the nav (`NAV`). |
+| `src/components/ui.tsx` | Shared pieces: `Dialog`, `ConfirmDialog`, `Menu`, `useToast`/`ToastProvider`, `EmptyState`, `Spinner`, `Avatar`. Also `QuadMark.tsx`, `CommentThread.tsx`, `DatedRow.tsx`, `confetti.ts`. Reuse these before writing new ones. |
+| `src/lib/` | Data and logic. `supabase.ts` (the member client) and `supabase-guest.ts` (the share-guest client, its own storage key). `workspace-context.tsx` (`useWorkspace()`: current workspace, members, permissions, realtime). `permissions.ts` (roles, modules, labels, `defaultPerm`). `account.ts` (export, delete), `invites.ts`, `shares.ts`, `billing.ts`/`billing-prices.ts`, `entitlements.ts`, `types.ts` (row types, kept in step with the migrations by hand). |
+| `src/lib/*-copy.ts` | Words kept apart from code so specs can import them: `account-copy.ts`, `brief-copy.ts`. `AUTH_MESSAGES` in `src/auth/authErrors.ts` works the same way. |
+| `src/styles/` | `tokens.css` (design tokens; use the section 2 semantic names such as `--brand`, `--accent`, `--surface-card`, `--danger`, `--focus-ring`, not raw scales or the legacy `--moss`/`--paper` names), `base.css` (resets, `:focus-visible`, `.visually-hidden`, reduced motion), `ui.css` (`.btn*`, `.field*`, `.card`, `.chip*`, `.tabs`, `.seg`, `.empty`), `app.css` (page styles). |
+| `api/` | Vercel functions: `checkout.ts`, `portal.ts`, `webhook.ts` (Stripe), `billing/`. `_lib/auth.ts` `requireUser()` takes identity only from the caller's token. |
+| `supabase/migrations/` | The database, one numbered file per change (see the `quad-migrations` skill). `supabase/data/` holds the school catalog CSV for `npm run seed`. |
+| `tests/` | Playwright specs (`*.spec.ts`). See "Testing" below. |
+| `public/`, `index.html`, `vercel.json` | Icons and manifest, the HTML shell and meta tags, security headers and rewrites. |
+
+Not yours to change: `company/harness/`, `dashboard/`, `.github/`, `.claude/` (locked), and `.env*` files (never read,
+print or name them in a command; specs load `.env.local` themselves).
+
+## How the app is wired
+
+- **Accounts and workspaces.** Every student owns one workspace. Others join it as members with a role. The database
+  key and the word people see differ (`ROLE_LABELS` in `src/lib/permissions.ts`): `owner` is Student, `supporter`
+  Parent, `advisor` Counselor, `teacher` Other, `viewer` Observer. Use the label in anything a person reads.
+- **Permissions.** Each role has a level per module (`schools`, `planning`, `essays`, `profile`, `finance`,
+  `decisions`, `docs`, `notes`): none, view, comment or edit. The database decides through `can_view`, `can_comment`,
+  `can_edit` and `is_owner` in row-level security policies; `defaultPerm()` in `permissions.ts` mirrors it for the UI.
+  The client hides things; only the policies protect them.
+- **Joining.** Invite links (`/join/:token`, `invites` table, `src/lib/invites.ts`), short join codes
+  (`create_invite_code`, `accept_invite_code`), counselor invites (`/counselor-invite/:token`). Essay share links
+  (`/essay/:token`, `essay_shares`, `src/lib/shares.ts`) admit guests who are not members.
+- **Data access.** Pages call Supabase straight from the browser with the signed-in user's token, so row-level
+  security is the only guard. Server code (`api/`) is used only for Stripe; it uses the service key and must check the
+  caller itself.
+- **Billing.** Off during beta: `VITE_BILLING_LIVE`, `STUDENT_PLUS_FREE` and `requiresPlus()` (everything open).
+  Copy about price must match `src/lib/billing-prices.ts`.
+
+## Testing
+
+Commands (from the repository root):
+
+- `npm run build`: type check and production build. Every change must pass it.
+- `npx playwright test tests/<name>.spec.ts --retries=0`: one spec. Playwright starts Vite on port 5199 itself
+  (`playwright.config.ts`); `--retries=0` because the config retries once, which hides a first failure.
+- `npm run test:e2e`: the whole suite.
+
+Kinds of spec on `main` today:
+
+| Kind | Examples | Needs |
+|---|---|---|
+| Pure logic, imports `src/` | `urls`, `deadlines`, `tuition`, `uc`, `spellcheck`, `cost-basis`, `brief` | nothing |
+| Rendered guest pages and source scans | `ai-claims`, `student-pay-claims`, `deletion-claims`, `essay-claims`, `student-tour-tabs`, `auth-mobile-brand` | the browser |
+| Supabase stubbed in the browser with `page.route` | `onboarding-focus`, `a11y-form-errors`, `auth-errors`, `account-deletion-sweep` | the browser |
+| Real backend (signs up users, service key) | `e2e`, `notes`, `essay-collab`, `essay-share` | the local Supabase |
+
+The local Supabase, when your role has `local-db`, answers on `127.0.0.1:54321` (API) and `54322` (Postgres). The
+`quad-testing` skill says how to check it and what to do when it doesn't answer.
+
+## Known gaps (dated; remove each when it is fixed)
+
+- 2026-12-11: shifts could not reach the local Supabase, so the four backend specs failed or were skipped
+  (items #18, #19). A repair is under way. Until a shift shows them passing, treat their failures as an environment gap.
+- 2026-12-11: `tests/a11y-form-errors.spec.ts` (the login test) asserts the old backend text "Invalid login
+  credentials" instead of `AUTH_MESSAGES.invalidCredentials`. Filed twice (#32, #33).
+- 2026-12-11: `tests/db/run.sh` (a throwaway Postgres with a Supabase stub that applies every migration and runs a SQL
+  test) exists only on open branches (items #15, #23), not on `main`.
+- Almost every migration on `main` predates the release tool's migration vetter and would be refused today. Don't
+  copy their style (see the `quad-migrations` skill).
