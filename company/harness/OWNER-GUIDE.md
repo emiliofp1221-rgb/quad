@@ -46,6 +46,22 @@ Open a chat in `~/Quad` and ask for one of these:
 - **Engine changes.** Run `npm test` in `company/harness` (about 780 tests) and `npm test` in `dashboard/`. Then push to `main`.
   - The `main` ruleset requires the `ci` check. The admin and the company's GitHub App (id 6160313) bypass it.
 
+## Working from the cloud (claude.ai/code)
+
+The owner can change the company from any browser, with no Mac needed.
+
+- **Start:** open claude.ai/code, choose the **Quad** environment and the `emiliofp1221-rgb/quad` repository. Start with: "Read `company/harness/OWNER-GUIDE.md` first."
+- **Install before testing:** run `npm ci` in `company/harness` and in `dashboard/`. Then use `npm test` in each, as for engine changes.
+- **How a change lands:**
+  - The cloud session pushes its own branch and opens a pull request.
+  - The `ci` check runs on it.
+  - When it's green, the owner presses **Merge** on GitHub. That's safe now: "Keep my email addresses private" is on, so GitHub-made merges use the noreply address.
+  - Owner PRs don't go through the company's reviews. The employees only review their own work items.
+- **Reading the notebook from the cloud:** the probe branch works only if the session may push a branch named `w/probe-status`. If it can't, ask from a chat on the Mac.
+- **Where the Mac only helps:**
+  - Saving secrets.
+  - Memory: a cloud session doesn't have the Mac's memory files. This guide and the git history are its memory.
+
 ## Secrets and settings (repo → Settings → Secrets and variables → Actions)
 
 Secrets:
