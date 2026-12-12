@@ -125,6 +125,13 @@ export function conditions(opts: {
   return pick(CONDITIONS_FAIR, seed)
 }
 
+/** The Today brief's button for the one late item. A to-do with no school
+ *  opens the to-do list, so it must not promise a checklist. */
+export const LATE_ACTION = {
+  checklist: 'Open the checklist',
+  todos: 'Open your to-dos',
+} as const
+
 /* ------------------------------------------------------------------ *
  * Turns — the perspective clause. Situation-scoped pools.
  * ------------------------------------------------------------------ */
