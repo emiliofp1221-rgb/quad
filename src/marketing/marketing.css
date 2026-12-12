@@ -2641,25 +2641,36 @@
 .ed-dots {
   display: flex;
   gap: 8px;
-  margin-top: 22px;
+  /* Each button is 24px tall around a 4px bar, so the bar sits where it
+     always did and the touch target meets WCAG 2.5.8. */
+  margin-top: 12px;
+  margin-bottom: -10px;
 }
 
 .ed-dots button {
+  position: relative;
   width: 26px;
-  height: 4px;
+  height: 24px;
   padding: 0;
   border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.ed-dots button::before {
+  content: '';
+  position: absolute;
+  inset: 10px 0;
   border-radius: var(--radius-full);
   background: var(--border-default);
-  cursor: pointer;
   transition: background var(--dur-normal);
 }
 
-.ed-dots button:hover {
+.ed-dots button:hover::before {
   background: var(--border-strong);
 }
 
-.ed-dots button.on {
+.ed-dots button.on::before {
   background: var(--brand);
 }
 
