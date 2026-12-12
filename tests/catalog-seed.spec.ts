@@ -184,7 +184,10 @@ test.describe('real catalog', () => {
     expect(result.status).toBe('present')
     expect(await ids()).toEqual(before)
 
+    // The two names e2e.spec.ts searches for.
     const { data: harvard } = await admin.from('schools_catalog').select('name').ilike('name', 'Harvard%')
     expect(harvard!.map((r) => r.name)).toContain('Harvard University')
+    const { data: vermont } = await admin.from('schools_catalog').select('name').ilike('name', 'University of Vermont%')
+    expect(vermont!.length).toBeGreaterThan(0)
   })
 })
