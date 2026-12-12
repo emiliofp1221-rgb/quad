@@ -3,7 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { QuadMark } from '../components/QuadMark'
 import { safeNextPath } from '../lib/utils'
-import { friendlyAuthError } from './authErrors'
+import { AUTH_MESSAGES, friendlyAuthError } from './authErrors'
+
+/** One sentence for both sign-up paths, so they can't drift apart. */
+const AGE_ERROR = AUTH_MESSAGES.ageRequired
 
 /** Google's four-color G, inline so no external asset is needed. */
 export function GoogleG({ size = 15 }: { size?: number }) {
@@ -47,7 +50,7 @@ export function AuthForm({
     // The 13+ age gate applies to Google signups too — the OAuth button doesn't
     // pass through the form submit, so enforce the attestation here.
     if (mode === 'signup' && !ageOk) {
-      setError('Please confirm you are 13 or older to continue.')
+      setError(AGE_ERROR)
       return
     }
     setError(null)
@@ -75,7 +78,7 @@ export function AuthForm({
         // COPPA age gate: Quad is 13+. We record the attestation (and when it was
         // made) on the user so there's an auditable trail that consent was taken.
         if (!ageOk) {
-          setError('Please confirm you are 13 or older to continue.')
+          setError(AGE_ERROR)
           setBusy(false)
           return
         }
