@@ -160,11 +160,16 @@ jobs:
           set -uo pipefail
           proxy="${HTTP_PROXY:-${http_proxy:-}}"
           if [ -z "$proxy" ]; then exec "$@"; fi
-          hp="${proxy#*://}"; hp="${hp%%/*}"; hp="${hp##*@}"
+          hp="${proxy#*://}"; hp="${hp%%/*}"
+          # The sandbox's proxy wants the per-command user:password it put in the proxy URL (percent-encoded there):
+          # without it every CONNECT is refused. Checked on a runner with sandbox-runtime 0.0.83, 2026-12-12.
+          auth=""; case "$hp" in *@*) auth="${hp%@*}"; hp="${hp##*@}";; esac
+          auth="$(printf '%b' "${auth//%/\\x}")"
           phost="${hp%:*}"; pport="${hp##*:}"
-          socat "TCP-LISTEN:54321,bind=127.0.0.1,reuseaddr,fork" "PROXY:$phost:127.0.0.1:54321,proxyport=$pport" 2>/dev/null &
+          opts="proxyport=$pport${auth:+,proxyauth=$auth}"
+          socat "TCP-LISTEN:54321,bind=127.0.0.1,reuseaddr,fork" "PROXY:$phost:127.0.0.1:54321,$opts" 2>/dev/null &
           api=$!
-          socat "TCP-LISTEN:54322,bind=127.0.0.1,reuseaddr,fork" "PROXY:$phost:127.0.0.1:54322,proxyport=$pport" 2>/dev/null &
+          socat "TCP-LISTEN:54322,bind=127.0.0.1,reuseaddr,fork" "PROXY:$phost:127.0.0.1:54322,$opts" 2>/dev/null &
           db=$!
           trap 'kill "$api" "$db" 2>/dev/null' EXIT
           for _ in $(seq 50); do
