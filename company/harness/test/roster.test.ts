@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { loadRoles, roleProblems } from '../src/roles.js';
-import { loadChecks } from '../src/checks.js';
+import { loadChecks, owedChecks } from '../src/checks.js';
 import { systemText } from '../src/briefing.js';
 import { dispatch } from '../src/dispatch.js';
 import { freshNotebook, fakeGitHub } from './helpers.js';
@@ -13,6 +13,8 @@ import { freshNotebook, fakeGitHub } from './helpers.js';
  */
 const ROLES_DIR = new URL('../../roles/', import.meta.url).pathname;
 const HANDBOOK = new URL('../../HANDBOOK.md', import.meta.url);
+/** The project skills employees load with the Skill tool (.claude/skills/<name>/SKILL.md). */
+const SKILLS_DIR = new URL('../../../.claude/skills/', import.meta.url);
 /** A role's job description, in words (about 600 tokens): it is sent, cached, on every turn of every shift. */
 const MAX_PROMPT_WORDS = 450;
 /** The whole appended system prompt (handbook, shift rules, role), in characters: about 4,500 tokens. */
@@ -48,6 +50,31 @@ describe('the company roster', () => {
     const { roles } = await roster();
     expect(roles.get('hr-lead')?.billing).toBe('credits');
     expect(roles.get('qa-tester')?.needs).toEqual(expect.arrayContaining(['browser', 'local-db']));
+  });
+
+  it('keeps a build steward who can run the whole suite, and no engine-test role on the payroll', async () => {
+    const { roles } = await roster();
+    expect(roles.get('build-steward')?.needs).toEqual(expect.arrayContaining(['browser', 'local-db']));
+    expect(roles.get('build-steward')?.routines.length).toBeGreaterThan(0);
+    expect(roles.has('hello')).toBe(false);
+  });
+
+  it('points only at skills that exist, each with a name and a description', async () => {
+    const { roles } = await roster();
+    const named = new Set([...roles.values()].flatMap(r => [...r.prompt.matchAll(/`(quad-[a-z0-9-]+)`/g)].map(m => m[1])));
+    expect(named.size).toBeGreaterThan(0);
+    for (const name of named) {
+      const text = await readFile(new URL(`${name}/SKILL.md`, SKILLS_DIR), 'utf8').catch(() => '');
+      const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? '';
+      expect(front, `${name}: name`).toMatch(new RegExp(`^name: ${name}$`, 'm'));
+      expect(front, `${name}: description`).toMatch(/^description: \S.{20,}$/m);
+    }
+  });
+
+  it('sends a change to any copy constant to the copywriter', async () => {
+    const cfg = await loadChecks();
+    for (const path of ['src/lib/account-copy.ts', 'src/auth/authErrors.ts'])
+      expect(owedChecks([{ path, additions: 1, deletions: 1 }], cfg), path).toContain('words');
   });
 
   it('names every routine in bold in its job description, so "do your routine" points at something', async () => {
