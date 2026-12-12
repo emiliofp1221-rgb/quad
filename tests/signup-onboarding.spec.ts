@@ -82,11 +82,14 @@ async function fillSignup(page: Page, ageOk: boolean) {
 test('signup lands on /onboarding with the role choice, no reload or second sign-in', async ({ page }) => {
   const signups = await stubBackend(page)
   await page.goto('/signup')
+  // A full reload would wipe this; a client-side hand-off keeps it.
+  await page.evaluate(() => { (window as unknown as { __handoffMarker?: number }).__handoffMarker = 1 })
   await fillSignup(page, true)
 
   await expect(page).toHaveURL(/\/onboarding$/)
   await expect(page.locator('.auth-error')).toHaveCount(0)
   expect(signups).toHaveLength(1)
+  expect(await page.evaluate(() => (window as unknown as { __handoffMarker?: number }).__handoffMarker)).toBe(1)
 
   await page.getByRole('button', { name: /Student/ }).first().click()
   await expect(page.getByRole('button', { name: 'Create workspace' })).toBeVisible()
@@ -95,8 +98,24 @@ test('signup lands on /onboarding with the role choice, no reload or second sign
 test('signup without the 13+ box ticked never calls sign-up', async ({ page }) => {
   const signups = await stubBackend(page)
   await page.goto('/signup')
-  await fillSignup(page, false)
+  const ageBox = page.getByRole('checkbox')
 
+  // Layer 1: the browser's own form validation. The unticked 13+ box is invalid,
+  // so pressing "Create account" never submits the form.
+  await fillSignup(page, false)
+  expect(await ageBox.evaluate((el) => (el as HTMLInputElement).validity.valueMissing)).toBe(true)
   await expect(page).toHaveURL(/\/signup/)
+
+  // Layer 2: the app's own gate in submit(), for browsers or scripts that skip
+  // native validation. Turn validation off and submit again: the app must stop
+  // the sign-up and say why. With the gate gone the stubbed sign-up succeeds,
+  // no error shows and the page leaves /signup, so this fails.
+  await page.locator('form').evaluate((f) => { (f as HTMLFormElement).noValidate = true })
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.locator('.auth-error')).toBeVisible()
+  await expect(page).toHaveURL(/\/signup/)
+
+  // Give any sign-up request time to reach the stub before checking none came.
+  await page.waitForTimeout(500)
   expect(signups).toHaveLength(0)
 })
