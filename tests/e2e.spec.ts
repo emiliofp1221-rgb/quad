@@ -63,155 +63,158 @@ test('marketing page renders the quad tour', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Decision day, together' })).toBeVisible()
 })
 
-/* A parent who signs up before their student invites them has no workspace, and
-   the app guard bounces a membership-less account back to /onboarding — so
-   "skip for now" returned them to the identical screen with no way forward.
-   Assert the resting step, and that it still leads back to the paste form. */
-test('parent skipping onboarding rests instead of looping', async ({ page }) => {
+// Describe-level skip runs at collection time, before any fixture launches a
+// browser, so these skip cleanly even where Chromium is missing.
+test.describe('sign-up journeys (need the local test database)', () => {
   test.skip(!hasServiceRoleKey, MISSING_KEY)
-  await page.goto('/signup')
-  await signup(page, 'Robin Skipper', skipperEmail)
-  await expect(page.locator('.role-grid')).toBeVisible({ timeout: 20_000 })
-  await page.getByRole('button', { name: /Parent \/ guardian/ }).click()
-  await expect(page.getByRole('heading', { name: 'Join your student' })).toBeVisible()
 
-  await page.getByRole('button', { name: /skip for now/i }).click()
-  await expect(page.getByRole('heading', { name: 'Nothing to open yet' })).toBeVisible({
-    timeout: 20_000,
+  /* A parent who signs up before their student invites them has no workspace, and
+     the app guard bounces a membership-less account back to /onboarding — so
+     "skip for now" returned them to the identical screen with no way forward.
+     Assert the resting step, and that it still leads back to the paste form. */
+  test('parent skipping onboarding rests instead of looping', async ({ page }) => {
+    await page.goto('/signup')
+    await signup(page, 'Robin Skipper', skipperEmail)
+    await expect(page.locator('.role-grid')).toBeVisible({ timeout: 20_000 })
+    await page.getByRole('button', { name: /Parent \/ guardian/ }).click()
+    await expect(page.getByRole('heading', { name: 'Join your student' })).toBeVisible()
+
+    await page.getByRole('button', { name: /skip for now/i }).click()
+    await expect(page.getByRole('heading', { name: 'Nothing to open yet' })).toBeVisible({
+      timeout: 20_000,
+    })
+    await expect(page.getByRole('button', { name: /I have an invite link/ })).toBeVisible()
+
+    // Not a dead end: the invite form is one click away and skipping returns here.
+    await page.getByRole('button', { name: /I have an invite link/ }).click()
+    await expect(page.getByRole('heading', { name: 'Join your student' })).toBeVisible()
+    await page.getByRole('button', { name: /skip for now/i }).click()
+    await expect(page.getByRole('heading', { name: 'Nothing to open yet' })).toBeVisible({
+      timeout: 20_000,
+    })
   })
-  await expect(page.getByRole('button', { name: /I have an invite link/ })).toBeVisible()
 
-  // Not a dead end: the invite form is one click away and skipping returns here.
-  await page.getByRole('button', { name: /I have an invite link/ }).click()
-  await expect(page.getByRole('heading', { name: 'Join your student' })).toBeVisible()
-  await page.getByRole('button', { name: /skip for now/i }).click()
-  await expect(page.getByRole('heading', { name: 'Nothing to open yet' })).toBeVisible({
-    timeout: 20_000,
+  test('student journey: signup → onboarding → school → essay', async ({ page }) => {
+    await page.goto('/signup')
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
+    await signup(page, 'Etta E2E', studentEmail)
+
+    // Onboarding
+    await expect(page.getByRole('heading', { name: 'Welcome to Quad' })).toBeVisible()
+    await page.getByRole('button', { name: /Student/ }).first().click()
+    await expect(page.getByRole('heading', { name: 'Name your workspace' })).toBeVisible()
+    await page.getByRole('button', { name: 'Create workspace' }).click()
+    await expect(page.getByRole('heading', { name: 'Invite your people' })).toBeVisible()
+    await page.getByRole('button', { name: /Skip for now/ }).click()
+
+    // Dashboard — the Morning Brief. Its wording is state- and day-dependent by
+    // design, so assert the structure, not a fixed sentence.
+    await expect(page.locator('.brief-headline')).toBeVisible()
+    await expect(page.locator('.brief-item')).toHaveCount(3)
+
+    // Add a school from the catalog
+    await page.getByRole('link', { name: 'Schools' }).first().click()
+    await page.getByRole('button', { name: 'Add your first school' }).click()
+    await page.getByPlaceholder(/Search 1,900/).fill('Harvard')
+    await page.getByRole('button', { name: /Harvard University/ }).click()
+    await expect(page.locator('.ledger-row').first()).toContainText('Harvard University')
+
+    // A school arrives with an EMPTY checklist — requirements went opt-in on
+    // 2026-07-29, and this spec had asserted the auto-stamped six ever since
+    // (failing on main). The checklist is one click, and that click is the thing
+    // worth guarding: that it is offered, and that taking it works.
+    await page.locator('.ledger-row').first().click()
+    await expect(page.getByRole('heading', { name: 'Harvard University' })).toBeVisible()
+    await expect(page.getByText('Submit application')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Use the standard checklist' }).click()
+    await expect(page.getByText('Submit application')).toBeVisible()
+    await expect(page.getByText('Recommendation letters')).toBeVisible()
+
+    // Create an essay and draft it (autosave)
+    await page.getByRole('link', { name: 'Essays' }).first().click()
+    await page.getByRole('button', { name: 'Start your personal statement' }).click()
+    await page.getByPlaceholder(/Common App personal statement/).fill('Personal statement')
+    await page.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(page.locator('.editor-title')).toHaveText('Personal statement')
+    await page.locator('.ProseMirror').click()
+    await page.keyboard.type(
+      'The quad was empty when I first walked it. I want to change that for other students like me.',
+    )
+    await expect(page.locator('.editor-foot')).toContainText('Saved', { timeout: 10_000 })
+    await expect(page.locator('.editor-foot')).toContainText('19 words')
+
+    // Formatting: bold the drafted line via the floating toolbar
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.getByRole('button', { name: 'Bold', exact: true }).click()
+    await expect(page.locator('.ProseMirror strong')).toContainText('The quad was empty')
+    await expect(page.locator('.editor-foot')).toContainText('Saved', { timeout: 10_000 })
+
+    // The Yjs doc is the source of truth — a reload must restore text + marks
+    await page.reload()
+    await expect(page.locator('.ProseMirror')).toContainText('other students like me', { timeout: 15_000 })
+    await expect(page.locator('.ProseMirror strong')).toContainText('The quad was empty')
+    await expect(page.locator('.editor-foot')).toContainText('19 words')
   })
-})
 
-test('student journey: signup → onboarding → school → essay', async ({ page }) => {
-  test.skip(!hasServiceRoleKey, MISSING_KEY)
-  await page.goto('/signup')
-  await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
-  await signup(page, 'Etta E2E', studentEmail)
+  test('collaboration: invite parent, suggest school, live comment', async ({ page, browser }) => {
+    // Student signs back in
+    await page.goto('/login')
+    await page.getByPlaceholder('you@example.com').fill(studentEmail)
+    await page.getByPlaceholder('••••••••').fill(PASSWORD)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.locator('.brief-headline')).toBeVisible()
 
-  // Onboarding
-  await expect(page.getByRole('heading', { name: 'Welcome to Quad' })).toBeVisible()
-  await page.getByRole('button', { name: /Student/ }).first().click()
-  await expect(page.getByRole('heading', { name: 'Name your workspace' })).toBeVisible()
-  await page.getByRole('button', { name: 'Create workspace' }).click()
-  await expect(page.getByRole('heading', { name: 'Invite your people' })).toBeVisible()
-  await page.getByRole('button', { name: /Skip for now/ }).click()
+    // Create a supporter invite
+    await page.getByRole('link', { name: 'People' }).first().click()
+    await page.getByRole('button', { name: 'Invite', exact: true }).click()
+    await page.getByRole('button', { name: 'Create link' }).click()
+    const linkText = await page.locator('.invite-link-row code').first().textContent()
+    expect(linkText).toContain('/join/')
+    await page.getByRole('button', { name: 'Done' }).click()
 
-  // Dashboard — the Morning Brief. Its wording is state- and day-dependent by
-  // design, so assert the structure, not a fixed sentence.
-  await expect(page.locator('.brief-headline')).toBeVisible()
-  await expect(page.locator('.brief-item')).toHaveCount(3)
+    // Parent joins in a separate browser context
+    const parentCtx = await browser.newContext()
+    const parent = await parentCtx.newPage()
+    await parent.goto(linkText!)
+    await expect(parent.getByRole('heading', { name: /Join Etta/ })).toBeVisible()
+    await signup(parent, 'Pat E2E', parentEmail)
+    await parent.getByRole('button', { name: 'Accept invite' }).click()
 
-  // Add a school from the catalog
-  await page.getByRole('link', { name: 'Schools' }).first().click()
-  await page.getByRole('button', { name: 'Add your first school' }).click()
-  await page.getByPlaceholder(/Search 1,900/).fill('Harvard')
-  await page.getByRole('button', { name: /Harvard University/ }).click()
-  await expect(page.locator('.ledger-row').first()).toContainText('Harvard University')
+    // Parent lands in the workspace — sees the dashboard for ETTA's application,
+    // not a greeting with their own name. Before the role dashboards (v0.10.0)
+    // every role got the student's dashboard, which opened "Good morning, Pat";
+    // a supporter now gets a page about the student they support.
+    await expect(parent.getByRole('heading', { name: /Etta/ })).toBeVisible({ timeout: 15_000 })
 
-  // A school arrives with an EMPTY checklist — requirements went opt-in on
-  // 2026-07-29, and this spec had asserted the auto-stamped six ever since
-  // (failing on main). The checklist is one click, and that click is the thing
-  // worth guarding: that it is offered, and that taking it works.
-  await page.locator('.ledger-row').first().click()
-  await expect(page.getByRole('heading', { name: 'Harvard University' })).toBeVisible()
-  await expect(page.getByText('Submit application')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Use the standard checklist' }).click()
-  await expect(page.getByText('Submit application')).toBeVisible()
-  await expect(page.getByText('Recommendation letters')).toBeVisible()
+    // Parent cannot add schools directly — only suggest
+    await parent.getByRole('link', { name: 'Schools' }).first().click()
+    await expect(parent.getByRole('button', { name: 'Suggest' })).toBeVisible()
+    await expect(parent.getByRole('button', { name: 'Add school' })).toHaveCount(0)
 
-  // Create an essay and draft it (autosave)
-  await page.getByRole('link', { name: 'Essays' }).first().click()
-  await page.getByRole('button', { name: 'Start your personal statement' }).click()
-  await page.getByPlaceholder(/Common App personal statement/).fill('Personal statement')
-  await page.getByRole('button', { name: 'Create', exact: true }).click()
-  await expect(page.locator('.editor-title')).toHaveText('Personal statement')
-  await page.locator('.ProseMirror').click()
-  await page.keyboard.type(
-    'The quad was empty when I first walked it. I want to change that for other students like me.',
-  )
-  await expect(page.locator('.editor-foot')).toContainText('Saved', { timeout: 10_000 })
-  await expect(page.locator('.editor-foot')).toContainText('19 words')
+    // Parent suggests a school
+    await parent.getByRole('button', { name: 'Suggest' }).click()
+    await parent.getByPlaceholder(/Search 1,900/).fill('University of Vermont')
+    await parent.getByRole('button', { name: /University of Vermont/ }).first().click()
 
-  // Formatting: bold the drafted line via the floating toolbar
-  await page.keyboard.press('ControlOrMeta+a')
-  await page.getByRole('button', { name: 'Bold', exact: true }).click()
-  await expect(page.locator('.ProseMirror strong')).toContainText('The quad was empty')
-  await expect(page.locator('.editor-foot')).toContainText('Saved', { timeout: 10_000 })
+    // Student sees the pending suggestion arrive live (realtime)
+    await page.getByRole('link', { name: 'Schools' }).first().click()
+    await expect(page.getByText('Suggested for the list')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('.suggestion-card')).toContainText('University of Vermont')
 
-  // The Yjs doc is the source of truth — a reload must restore text + marks
-  await page.reload()
-  await expect(page.locator('.ProseMirror')).toContainText('other students like me', { timeout: 15_000 })
-  await expect(page.locator('.ProseMirror strong')).toContainText('The quad was empty')
-  await expect(page.locator('.editor-foot')).toContainText('19 words')
-})
+    // Student accepts it
+    await page.getByRole('button', { name: 'Add it' }).click()
+    await expect(page.locator('.ledger-row')).toHaveCount(2, { timeout: 10_000 })
 
-test('collaboration: invite parent, suggest school, live comment', async ({ page, browser }) => {
-  test.skip(!hasServiceRoleKey, MISSING_KEY)
-  // Student signs back in
-  await page.goto('/login')
-  await page.getByPlaceholder('you@example.com').fill(studentEmail)
-  await page.getByPlaceholder('••••••••').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page.locator('.brief-headline')).toBeVisible()
+    // Parent opens the essay and leaves a general comment
+    await parent.getByRole('link', { name: 'Essays' }).first().click()
+    await parent.locator('.essay-row-title').first().click()
+    await expect(parent.locator('.ProseMirror')).toBeVisible()
+    await parent.getByPlaceholder(/Overall thoughts/).fill('Strong start — lead with the second sentence.')
+    await parent.getByRole('button', { name: 'Send' }).click()
 
-  // Create a supporter invite
-  await page.getByRole('link', { name: 'People' }).first().click()
-  await page.getByRole('button', { name: 'Invite', exact: true }).click()
-  await page.getByRole('button', { name: 'Create link' }).click()
-  const linkText = await page.locator('.invite-link-row code').first().textContent()
-  expect(linkText).toContain('/join/')
-  await page.getByRole('button', { name: 'Done' }).click()
+    // Student receives a notification (bell badge) without reloading
+    await expect(page.locator('.bell-dot')).toBeVisible({ timeout: 15_000 })
 
-  // Parent joins in a separate browser context
-  const parentCtx = await browser.newContext()
-  const parent = await parentCtx.newPage()
-  await parent.goto(linkText!)
-  await expect(parent.getByRole('heading', { name: /Join Etta/ })).toBeVisible()
-  await signup(parent, 'Pat E2E', parentEmail)
-  await parent.getByRole('button', { name: 'Accept invite' }).click()
-
-  // Parent lands in the workspace — sees the dashboard for ETTA's application,
-  // not a greeting with their own name. Before the role dashboards (v0.10.0)
-  // every role got the student's dashboard, which opened "Good morning, Pat";
-  // a supporter now gets a page about the student they support.
-  await expect(parent.getByRole('heading', { name: /Etta/ })).toBeVisible({ timeout: 15_000 })
-
-  // Parent cannot add schools directly — only suggest
-  await parent.getByRole('link', { name: 'Schools' }).first().click()
-  await expect(parent.getByRole('button', { name: 'Suggest' })).toBeVisible()
-  await expect(parent.getByRole('button', { name: 'Add school' })).toHaveCount(0)
-
-  // Parent suggests a school
-  await parent.getByRole('button', { name: 'Suggest' }).click()
-  await parent.getByPlaceholder(/Search 1,900/).fill('University of Vermont')
-  await parent.getByRole('button', { name: /University of Vermont/ }).first().click()
-
-  // Student sees the pending suggestion arrive live (realtime)
-  await page.getByRole('link', { name: 'Schools' }).first().click()
-  await expect(page.getByText('Suggested for the list')).toBeVisible({ timeout: 15_000 })
-  await expect(page.locator('.suggestion-card')).toContainText('University of Vermont')
-
-  // Student accepts it
-  await page.getByRole('button', { name: 'Add it' }).click()
-  await expect(page.locator('.ledger-row')).toHaveCount(2, { timeout: 10_000 })
-
-  // Parent opens the essay and leaves a general comment
-  await parent.getByRole('link', { name: 'Essays' }).first().click()
-  await parent.locator('.essay-row-title').first().click()
-  await expect(parent.locator('.ProseMirror')).toBeVisible()
-  await parent.getByPlaceholder(/Overall thoughts/).fill('Strong start — lead with the second sentence.')
-  await parent.getByRole('button', { name: 'Send' }).click()
-
-  // Student receives a notification (bell badge) without reloading
-  await expect(page.locator('.bell-dot')).toBeVisible({ timeout: 15_000 })
-
-  await parentCtx.close()
+    await parentCtx.close()
+  })
 })

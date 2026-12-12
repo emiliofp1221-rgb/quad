@@ -36,7 +36,7 @@ test.beforeAll(async () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { persistSession: false } },
   )
-  const a =await admin.auth.admin.createUser({
+  const a = await admin.auth.admin.createUser({
     email: studentEmail,
     password: PASSWORD,
     email_confirm: true,
