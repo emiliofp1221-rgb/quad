@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -105,7 +106,27 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   )
 }
 
-/* ---------------- Dialog ---------------- */
+/* ---------------- Dialog ----------------
+
+   Keyboard focus follows the modal-dialog pattern (#26, WCAG 2.4.3 / 2.1.2):
+   on open, focus moves to the first control inside (unless a child already
+   took it with autoFocus); Tab and Shift+Tab wrap inside the open dialog; on
+   close, focus goes back to whatever had it before. If focus ever ends up
+   outside the dialog (e.g. a focused button became disabled), the next Tab
+   brings it back in. Only the top-most dialog traps, so nesting is safe. */
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+  'select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], ' +
+  '[tabindex]:not([tabindex="-1"])'
+
+function focusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
+  )
+}
+
+const openDialogs: HTMLElement[] = []
 
 export function Dialog({
   title,
@@ -120,6 +141,14 @@ export function Dialog({
   footer?: ReactNode
   wide?: boolean
 }) {
+  const titleId = useId()
+  const ref = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLDivElement>(null)
+  // Read during the first render, before any autoFocus child steals focus.
+  const [opener] = useState(() =>
+    typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null),
+  )
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -127,6 +156,63 @@ export function Dialog({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const focusTitle = () => {
+      const t = titleRef.current
+      if (!t) return
+      t.tabIndex = -1
+      t.focus()
+    }
+    openDialogs.push(el)
+    if (!el.contains(document.activeElement)) {
+      const first = focusables(el)[0]
+      if (first) first.focus()
+      else focusTitle()
+    }
+    const onTab = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || openDialogs[openDialogs.length - 1] !== el) return
+      const items = focusables(el)
+      if (items.length === 0) {
+        e.preventDefault()
+        focusTitle()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement as HTMLElement | null
+      const inside = !!active && el.contains(active)
+      if (!inside || (e.shiftKey && active === first) || (!e.shiftKey && active === last)) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      } else if (!items.includes(active!)) {
+        // Focus is inside but on something not in the tab order (the title,
+        // or a busy aria-disabled control): step from its position.
+        const after = items.find(
+          (n) => active!.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING,
+        )
+        const before = [...items]
+          .reverse()
+          .find((n) => active!.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING)
+        e.preventDefault()
+        ;(e.shiftKey ? (before ?? last) : (after ?? first)).focus()
+      }
+    }
+    document.addEventListener('keydown', onTab)
+    return () => {
+      document.removeEventListener('keydown', onTab)
+      const i = openDialogs.lastIndexOf(el)
+      if (i >= 0) openDialogs.splice(i, 1)
+      // Give focus back, unless the opener is gone or the user already moved on.
+      const active = document.activeElement
+      const lost = !active || active === document.body || el.contains(active)
+      if (lost && opener && opener !== document.body && opener.isConnected) {
+        opener.focus()
+      }
+    }
+  }, [opener])
 
   return createPortal(
     <div
@@ -136,13 +222,17 @@ export function Dialog({
       }}
     >
       <div
+        ref={ref}
         className="dialog"
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
         style={wide ? { maxWidth: 640 } : undefined}
       >
         <div className="dialog-head">
-          <div className="dialog-title">{title}</div>
+          <div className="dialog-title" id={titleId} ref={titleRef}>
+            {title}
+          </div>
           <button className="btn-icon" onClick={onClose} aria-label="Close">
             <X />
           </button>
@@ -282,8 +372,11 @@ export function ConfirmDialog({
           </button>
           <button
             className="btn btn-danger"
-            disabled={busy}
+            // aria-disabled, not disabled: a disabled button drops keyboard
+            // focus to <body> (#26). The early return keeps it single-shot.
+            aria-disabled={busy || undefined}
             onClick={async () => {
+              if (busy) return
               setBusy(true)
               await onConfirm()
               onClose()

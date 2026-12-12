@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
-import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
+import { fetchDatedItems, PLANNER_LINKS, type DatedItem } from '../../lib/deadlines'
 import { groupActivityFeed } from '../../lib/activity'
 import { DRAFT_STATUS_LABELS, ESSAY_STATUS_LABELS } from '../../lib/essays'
 import { cls, fmtAgo, fmtDate, fmtDaysUntil, toDateOnly } from '../../lib/utils'
@@ -181,7 +181,7 @@ export default function StudentDetailPage() {
           <Link to="/app/schools" className="btn btn-secondary">
             <SchoolIcon /> Schools
           </Link>
-          <Link to="/app/calendar" className="btn btn-secondary">
+          <Link to={PLANNER_LINKS.month} className="btn btn-secondary">
             <CalendarDays /> Calendar
           </Link>
         </div>
@@ -309,7 +309,7 @@ export default function StudentDetailPage() {
             <SectionHead
               title="Up next"
               action={
-                <Link to="/app/calendar" className="u-sm">
+                <Link to={PLANNER_LINKS.month} className="u-sm">
                   Calendar
                 </Link>
               }
@@ -349,7 +349,7 @@ export default function StudentDetailPage() {
               <SectionHead
                 title="Tasks"
                 action={
-                  <Link to="/app/tasks" className="u-sm">
+                  <Link to={PLANNER_LINKS.todos} className="u-sm">
                     Board
                   </Link>
                 }

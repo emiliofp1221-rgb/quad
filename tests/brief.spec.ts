@@ -435,3 +435,22 @@ test('a clear roster with a clear queue may still take the win', () => {
   }))
   expect(b.deck).toContain('Take the win')
 })
+
+/* #27: the late item's button names what it opens. A to-do with no school opens
+   the Planner's to-do list, not a school checklist. */
+test('a late to-do with no school offers the to-dos, a late checklist item keeps the checklist', async () => {
+  const { LATE_ACTION } = await import('../src/lib/brief-copy')
+  const { PLANNER_LINKS } = await import('../src/lib/deadlines-shape')
+  const late = (over: Partial<BriefInput['dated'][number]>) => composeBrief(base({
+    schools: [school({ category: null })],
+    dated: [{ id: 'd', rowId: 'd', date: '2026-10-01', title: 'Late thing', kind: 'task', link: PLANNER_LINKS.todos, done: false, ...over }],
+  })).items.find((i) => i.eyebrow === 'One late thing')!
+
+  const todo = late({ schoolId: null, schoolName: null })
+  expect(todo.action?.label).toBe(LATE_ACTION.todos)
+  expect(todo.action?.to).toBe(PLANNER_LINKS.todos)
+
+  const req = late({ kind: 'requirement', schoolId: 's1', schoolName: 'Tufts University', link: '/app/schools/s1' })
+  expect(req.action?.label).toBe(LATE_ACTION.checklist)
+  expect(req.action?.to).toBe('/app/schools/s1')
+})
