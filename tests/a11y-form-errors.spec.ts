@@ -10,6 +10,7 @@
  * and the spec runs without a backend.
  */
 import { test, expect, type Page } from '@playwright/test'
+import { AUTH_MESSAGES } from '../src/auth/authErrors'
 const PASSWORD = 'quadtest123'
 
 /** Count text added inside the alert region, so a repeat announcement is visible to the test. */
@@ -61,7 +62,8 @@ test('login: a wrong password is announced, again on repeat, and described on th
   await pwInput.fill('wrong-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
 
-  await expect(alert).toHaveText(/Invalid login credentials/)
+  // The backend's raw text is translated into Quad's words (src/auth/authErrors.ts).
+  await expect(alert).toHaveText(AUTH_MESSAGES.invalidCredentials)
   await expect(alert).toHaveClass(/auth-error/)
   await expect(alert).toBeVisible()
   const id = await alert.getAttribute('id')
@@ -73,7 +75,7 @@ test('login: a wrong password is announced, again on repeat, and described on th
   // Same wrong password again: the same text must be announced again.
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect.poll(() => alertAdds(page)).toBe(2)
-  await expect(alert).toHaveText(/Invalid login credentials/)
+  await expect(alert).toHaveText(AUTH_MESSAGES.invalidCredentials)
 })
 
 test('signup: the 13+ age-gate error is announced each time', async ({ page }) => {
