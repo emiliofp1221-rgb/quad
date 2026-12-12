@@ -17,6 +17,14 @@ const stamp = Date.now()
 const email = `notes-${stamp}@quadtest.dev`
 const PASSWORD = 'quadtest123'
 
+// The test signs up a real account in the local test database, and cleanup
+// needs the service-role admin client. Without the key, skip with a clear
+// reason rather than fail or leave the account behind.
+test.skip(
+  !process.env.SUPABASE_SERVICE_ROLE_KEY,
+  'Skipped: SUPABASE_SERVICE_ROLE_KEY is not set (needs the local test database)',
+)
+
 test.afterAll(async () => {
   const admin = createClient(
     process.env.VITE_SUPABASE_URL!,
