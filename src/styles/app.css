@@ -5372,6 +5372,15 @@ a.aw-box:hover {
   letter-spacing: -0.015em;
   margin-top: 40px;
   text-wrap: balance;
+  /* #29 safety net: the copy rules in brief.ts keep every headline short; this
+     cap only catches text that beats them (a 60-character one-word name). The
+     DOM keeps the whole text, so a screen reader still reads all of it. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: break-word; /* a long one-word name wraps, then clamps with an ellipsis */
 }
 
 .brief-deck {
@@ -5531,7 +5540,7 @@ a.aw-box:hover {
 
 @media (max-width: 900px) {
   .brief-sheet { padding: 30px 20px calc(var(--bottom-gutter) + 28px); }
-  .brief-headline { font-size: var(--text-2xl); margin-top: 26px; }
+  .brief-headline { font-size: var(--text-2xl); margin-top: 26px; -webkit-line-clamp: 4; line-clamp: 4; }
   .brief-deck { font-size: var(--text-md); }
   .brief-items { margin-top: 36px; gap: 34px; }
   .brief-item p { font-size: var(--text-md); }
