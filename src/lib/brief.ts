@@ -21,7 +21,7 @@
  */
 import {
   andList, cap, conditions, decayed, FLOURISH, flourishAllowed, pick, plural,
-  spell, todayKey, TURNS,
+  PEOPLE_CLEAR, PEOPLE_SOLO, spell, todayKey, TURNS,
 } from './brief-copy'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
@@ -81,6 +81,9 @@ export interface BriefInput {
   outgoingAsks: Array<{ essayId: string; of: string; days: number }>
   /** Review requests waiting on THIS user (adults; students rarely have any). */
   incomingAsks: number
+  /** Members of this workspace other than this user. 0 means the student is
+      alone in it, which lane 1 must not report as done. */
+  othersInWorkspace: number
   userId: string
   now?: Date
   /** Last date a flourish was shown, so it never fires twice running. */
@@ -281,13 +284,22 @@ export function composeBrief(input: BriefInput): Brief {
       ],
       action: { label: 'Send a message', to: '/app/chat' },
     })
+  } else if (input.othersInWorkspace === 0) {
+    // Alone in the workspace: nobody can be waiting, so this is not "done".
+    // It is the place to bring someone in (#30).
+    items.push({
+      lane: 'people',
+      eyebrow: 'Your people',
+      body: [PEOPLE_SOLO.body],
+      action: { label: PEOPLE_SOLO.action, to: PEOPLE_SOLO.to },
+    })
   } else {
     items.push({
       lane: 'people',
       eyebrow: 'Your people',
       done: true,
-      body: ['Nothing is waiting on you, and nobody is waiting on a reply.'],
-      action: { label: 'Open messages', to: '/app/chat' },
+      body: [PEOPLE_CLEAR.body],
+      action: { label: PEOPLE_CLEAR.action, to: PEOPLE_CLEAR.to },
     })
   }
 

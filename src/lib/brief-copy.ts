@@ -203,3 +203,22 @@ export function decayed(base: string, subject: string, seen: number): string {
   if (seen === 2) return `${subject} still hasn't moved.`
   return `${subject}, still.`
 }
+
+/* ------------------------------------------------------------------ *
+ * Lane 1, "Your people", when nothing is waiting either way.
+ *
+ * A workspace where the student is the only member is NOT "done": nobody is
+ * there to wait on. It gets the invite prompt instead of the all-clear (#30).
+ * ------------------------------------------------------------------ */
+
+export const PEOPLE_SOLO = {
+  body: 'Nobody else is here yet. A counselor or parent sees what you see once they join.',
+  action: 'Invite someone',
+  to: '/app/people',
+} as const
+
+export const PEOPLE_CLEAR = {
+  body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
+  action: 'Open messages',
+  to: '/app/chat',
+} as const

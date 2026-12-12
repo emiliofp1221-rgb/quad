@@ -147,6 +147,13 @@ export default function Dashboard() {
     [asks, uid],
   )
 
+  // Everyone in this workspace but me. The dashboard renders only once `me`
+  // (and so the member list) has loaded, so 0 really means alone (#30).
+  const othersInWorkspace = useMemo(
+    () => members.filter((m) => m.user_id !== uid).length,
+    [members, uid],
+  )
+
   const brief = useMemo(
     () =>
       composeBrief({
@@ -159,10 +166,11 @@ export default function Dashboard() {
         incomingComments: incoming,
         outgoingAsks: outgoing,
         incomingAsks,
+        othersInWorkspace,
         userId: uid ?? 'anon',
         lastFlourishOn: uid ? lastFlourishOn(uid) : null,
       }),
-    [firstName, schools, reqs, tasks, essays, dated, incoming, outgoing, incomingAsks, uid],
+    [firstName, schools, reqs, tasks, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid],
   )
 
   // Record the day a flourish fired so the rare line never lands twice running.

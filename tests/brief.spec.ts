@@ -19,7 +19,9 @@ import {
   type BriefInput, type CounselorBriefInput,
 } from '../src/lib/brief'
 import type { CaseloadRow } from '../src/lib/caseload-signals'
-import { flourishAllowed, pick, spell, plural, andList, todayKey } from '../src/lib/brief-copy'
+import {
+  flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
+} from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 
 /* ---------------- fixtures ---------------- */
@@ -54,6 +56,7 @@ const base = (over: Partial<BriefInput> = {}): BriefInput => ({
   incomingComments: [],
   outgoingAsks: [],
   incomingAsks: 0,
+  othersInWorkspace: 1,
   userId: 'u1',
   now: new Date('2026-10-13T18:00:00'),
   ...over,
@@ -289,6 +292,47 @@ test('a brand-new workspace does not report a full desk', () => {
   const b = composeBrief(base({ schools: [], essays: [], dated: [] }))
   expect(['busy but fair', 'a full desk, no storms', 'plenty on, nothing urgent'])
     .not.toContain(b.conditions)
+})
+
+/* ---------------- 5b. a student alone is not "done" with people (#30) ----------------
+   A workspace where the student is the only member fell through to the
+   all-clear: lane 1 marked DONE and linked to an empty Messages. */
+
+const peopleItem = (b: ReturnType<typeof composeBrief>) => b.items.find((i) => i.lane === 'people')!
+const bodyText = (i: { body: Array<string | { text: string }> }) =>
+  i.body.map((s) => (typeof s === 'string' ? s : s.text)).join('')
+
+test('a student alone in the workspace is prompted to invite, not told lane 1 is done', () => {
+  const p = peopleItem(composeBrief(base({ othersInWorkspace: 0 })))
+  expect(p.done).not.toBe(true)
+  expect(bodyText(p)).toBe(PEOPLE_SOLO.body)
+  expect(p.action?.label).toBe(PEOPLE_SOLO.action)
+  expect(p.action?.to).toBe('/app/people')
+})
+
+test('a workspace with someone else in it keeps the all-clear on lane 1', () => {
+  for (const others of [1, 3]) {
+    const p = peopleItem(composeBrief(base({ othersInWorkspace: others })))
+    expect(p.done).toBe(true)
+    expect(bodyText(p)).toBe(PEOPLE_CLEAR.body)
+    expect(p.action?.label).toBe(PEOPLE_CLEAR.action)
+    expect(p.action?.to).toBe('/app/chat')
+  }
+})
+
+test('feedback, incoming asks and a stale ask still outrank the invite prompt', () => {
+  const cases: Array<Partial<BriefInput>> = [
+    { incomingComments: [{ essayId: 'e1', author: 'Ms. Rivera', body: 'x', at: '2026-10-12' }] },
+    { incomingAsks: 2 },
+    { outgoingAsks: [{ essayId: 'e1', of: 'Ms. Rivera', days: 6 }] },
+  ]
+  for (const c of cases) {
+    const solo = peopleItem(composeBrief(base({ ...c, othersInWorkspace: 0 })))
+    const shared = peopleItem(composeBrief(base({ ...c, othersInWorkspace: 1 })))
+    expect(solo).toEqual(shared)
+    expect(solo.done).not.toBe(true)
+    expect(solo.action?.to).not.toBe(PEOPLE_SOLO.to)
+  }
 })
 
 test('the season slot names the year rather than the database', () => {
