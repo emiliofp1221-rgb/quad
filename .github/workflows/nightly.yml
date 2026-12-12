@@ -66,3 +66,15 @@ jobs:
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
           NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
           BACKUP_OK: ${{ steps.push.outcome == 'success' }}
+      # After the backup, never instead of it: dependency advisories for the security reviewer, notes on possible
+      # duplicate items, and the owner's weekly digest. Each is skipped or fails on its own and never fails the run.
+      # The API key pays for the last two from the plan's monthly API credits, up to CREDITS_MONTHLY_BUDGET_USD ($30).
+      - name: Signals and digest
+        if: always()
+        working-directory: company/harness
+        run: npm run company -- signals
+        env:
+          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CREDITS_MONTHLY_BUDGET_USD: ${{ vars.CREDITS_MONTHLY_BUDGET_USD }}

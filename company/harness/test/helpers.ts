@@ -12,6 +12,16 @@ export async function freshNotebook(): Promise<Sql> { return pgliteSql(); }
 /** A fresh notebook. The signals tables are part of sql/schema.sql now; the name is kept for the tests that use them. */
 export const signalsNotebook = (): Promise<Sql> => freshNotebook();
 
+/** Makes a notebook look like one from before the signals work, for the code that must skip cleanly on it. */
+export async function beforeSignals(sql: Sql, o: { tables?: boolean; digest?: boolean } = { tables: true, digest: true }): Promise<Sql> {
+  if (o.tables) for (const t of ['uptime', 'release_metrics', 'advisories', 'credits_ledger']) await sql.q(`drop table if exists ${t}`);
+  if (o.digest) {
+    await sql.q('alter table messages drop constraint if exists messages_kind_check');
+    await sql.q("alter table messages add constraint messages_kind_check check (kind in ('note','argument','summary','alert'))");
+  }
+  return sql;
+}
+
 export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: string[] } {
   const calls: string[] = [];
   const base: GitHubPort = {

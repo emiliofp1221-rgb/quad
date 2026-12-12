@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, readFile, writeFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { freshNotebook, signalsNotebook } from './helpers.js';
+import { freshNotebook, signalsNotebook, beforeSignals } from './helpers.js';
 import { MODEL, type ParseApi } from '../src/credits/client.js';
 import { compactEvents, exportTables, compactAfterBackup, nightlySignals, PAGE } from '../src/nightly.js';
 
@@ -95,7 +95,7 @@ describe('nightly signals', { timeout: 60_000 }, () => {
   const now = new Date('2026-12-11T04:17:00Z');
 
   it('skips each job cleanly when its table or secret is missing, one line each', async () => {
-    const sql = await freshNotebook(); // no signals tables
+    const sql = await beforeSignals(await freshNotebook()); // a notebook from before the signals tables
     const log: string[] = [];
     const audit = vi.fn(async () => AUDIT);
     await nightlySignals({ sql, env: { ANTHROPIC_API_KEY: 'k' }, now, audit, api: ok, log: s => log.push(s) });
@@ -112,7 +112,7 @@ describe('nightly signals', { timeout: 60_000 }, () => {
   });
 
   it('runs all three, and one failing never stops the others', async () => {
-    const sql = await signalsNotebook();
+    const sql = await beforeSignals(await signalsNotebook(), { digest: true }); // the tables, but not yet the 'digest' kind
     await sql.q("insert into work_items (kind, title, stage, author, created_at) values ('bug','New bug','decided','qa-1',$1)", [new Date(now.getTime() - 3_600_000)]);
     const log: string[] = [];
     const api = vi.fn<ParseApi>(async () => { throw new Error('boom'); });

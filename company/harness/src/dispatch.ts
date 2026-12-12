@@ -3,10 +3,12 @@ import type { GitHubPort } from './github.js';
 import { type Role, employeeIds, roleIdOf } from './roles.js';
 import type { Job, Review, WorkItem } from './types.js';
 import { type ChecksConfig, checkStatus, owedChecks, allPassed } from './checks.js';
-import { evaluate, type Ctx } from './actions.js';
+import { evaluate, startDebate, startTriage, type Ctx } from './actions.js';
 import { readGate, getSettings, readUsage, hasHeadroom, tokensToday, utcMidnight, type Gate } from './governor.js';
 import { enqueue, PRIORITY, alertOnce } from './jobs.js';
-import { BOUND_KINDS } from './shift.js';
+import { BOUND_KINDS, jobLimits } from './shift.js';
+import { queueOverdueLookBacks } from './release.js';
+import { recordUptime } from './signals/uptime.js';
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const REAP_MS = 20 * 60_000;
@@ -62,7 +64,9 @@ export function wakeAt(now: Date, s: { gate: Pick<Gate, 'open' | 'retryAt'>; run
 
 type Deps = { sql: Sql; gh: GitHubPort; roles: Map<string, Role>; roleErrors?: { file: string; error: string }[]; now?: () => Date;
   /** checks.json: the hourly sweep re-evaluates items waiting in checks. Without it the sweep skips them. */
-  cfg?: ChecksConfig };
+  cfg?: ChecksConfig;
+  /** Quad's production URL: each run records whether it answers (signals/uptime). Unset: nothing is recorded. */
+  liveUrl?: string; fetchFn?: typeof fetch };
 
 const alert = (sql: Sql, body: string) => alertOnce(sql, body);
 const DAY = 86_400_000;
@@ -211,6 +215,8 @@ async function held(sql: Sql, gh: GitHubPort, cfg: ChecksConfig, w: WorkItem,
  */
 async function sweep(d: Deps, now: Date) {
   if (!(await due(d.sql, 'sweep', 3_600_000, now))) return;
+  // A builder's look-back owed for over a week becomes its own job again.
+  await queueOverdueLookBacks(d.sql, now).catch(e => console.error(`sweep: look-backs: ${String(e).slice(0, 200)}`));
   const items = await d.sql.q<WorkItem>(
     `select * from work_items w where stage in ('checks','build','plan','design','broken')
         and not exists (select 1 from jobs j where j.work_item = w.id and j.state in ('queued','running')) order by id`);
@@ -254,6 +260,20 @@ async function daily(d: Deps, now: Date) {
   const [{ bytes }] = await d.sql.q<{ bytes: string | null }>('select db_bytes as bytes from settings where id = 1');
   if (bytes != null && Number(bytes) > DB_ALERT_BYTES)
     await alert(d.sql, `The notebook is ${Math.round(Number(bytes) / 1024 / 1024)} MB; the free tier stops writes at 500 MB. Check the nightly backup and compaction.`);
+}
+
+/** How old the last nightly backup may get before the dispatcher starts nightly.yml itself, and how long it waits for a
+ *  started one to finish before starting another. */
+export const NIGHTLY_LATE_MS = 25 * 3_600_000, NIGHTLY_AGAIN_MS = 3 * 3_600_000;
+
+/** The nightly backup has its own cron, but GitHub never fired a schedule on this repository after it was recreated
+ *  (2026-12-11). So when the last backup (settings.chores.nightly, stamped by the export) is over 25 hours old, the
+ *  dispatcher starts the workflow. With a working cron the backup is never that old and this does nothing. */
+async function nightly(d: Deps, now: Date) {
+  const [{ last }] = await d.sql.q<{ last: string | null }>("select chores->>'nightly' as last from settings where id = 1");
+  if (last && now.getTime() - new Date(last).getTime() < NIGHTLY_LATE_MS) return;
+  if (!(await due(d.sql, 'nightly-start', NIGHTLY_AGAIN_MS, now))) return;
+  await d.gh.dispatch('nightly.yml', {}).catch(e => console.error(`could not start the nightly backup: ${String(e).slice(0, 200)}`));
 }
 
 /**
@@ -318,10 +338,15 @@ const STALE = `coalesce((select max(s.heartbeat_at) from shifts s where s.job = 
 async function run(d: Deps, now: Date) {
   const { sql } = d;
   for (const e of d.roleErrors ?? []) await alert(sql, `Role file ${e.file} is invalid and was skipped: ${e.error}`);
+  // The dashboard's "dispatcher ran N minutes ago".
+  await sql.q("update settings set chores = jsonb_set(chores, '{dispatch}', to_jsonb($1::text)) where id = 1", [now.toISOString()]);
   await breaker(sql, now);
   await failOrphans(d);
   await daily(d, now);
+  await nightly(d, now);
   await sweep(d, now);
+  // Signals: does the live site answer? Never stops a run (a missing table on an older notebook included).
+  if (d.liveUrl) await recordUptime(sql, d.liveUrl, d.fetchFn ?? fetch, now).catch(e => console.error(`uptime: ${String(e).slice(0, 200)}`));
 
   // 1. Reap shifts that stopped reporting.
   const cutoff = new Date(now.getTime() - REAP_MS);
@@ -375,6 +400,21 @@ async function run(d: Deps, now: Date) {
       note: `The debate on ${done.map(r => `#${r.id}`).join(', ')} has finished. Decide it now.` });
   }
 
+  // 2c. What the owner files from the dashboard arrives with no jobs (the dashboard can't queue any). Start its debate
+  // or triage here, exactly as file_idea and file_bug do for an employee's.
+  for (const w of await sql.q<WorkItem>(
+    `select * from work_items w where w.author = 'owner' and w.stage in ('debate','decided')
+        and not exists (select 1 from jobs j where j.work_item = w.id) order by w.id`)) {
+    if (w.kind === 'idea') {
+      // The dashboard writes the "changes what people see" answer as the body's last line; unknown counts as yes.
+      if (/^\*\*Changes what people see:\*\* no$/m.test(w.body ?? '') && w.changes_screens !== false) {
+        await sql.q('update work_items set changes_screens = false where id = $1', [w.id]);
+        w.changes_screens = false;
+      }
+      await startDebate({ sql, roles: d.roles }, w, null);
+    } else if (w.kind === 'bug') await startTriage({ sql, roles: d.roles }, w);
+  }
+
   // 3. Start shifts while the gate is open.
   const gate = await readGate(sql, now);
   const out = { started: [] as number[], reaped, gate: gate.reason };
@@ -416,7 +456,7 @@ async function run(d: Deps, now: Date) {
     const r = d.roles.get(j.role);
     if (!r) continue;
     if (r.model === 'fable' && !gate.fableOpen) continue;
-    const reserve = Math.floor(r.shift_token_budget / 2);
+    const reserve = Math.floor(jobLimits(r, j.kind).tokens / 2);
     if (today.total + reserve > settings.daily_token_budget) continue;
     if (r.model === 'fable' && r.shift_token_budget > settings.fable_daily_tokens) {
       await alert(sql, `${r.id}'s shift budget (${r.shift_token_budget} tokens) is larger than the whole daily Fable share `

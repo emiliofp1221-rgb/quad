@@ -14,7 +14,7 @@ export const ENGINE_ROLES = ['ceo', 'chief-of-staff', 'product-manager', 'archit
   'devils-advocate', 'counsel', 'release-manager', 'site-watcher', 'security-reviewer'];
 
 /** I10: what is wrong between the roster, the engine and checks.json. Empty while the roster has no engine role at all
- *  (the company is not hired yet: only the hello test role exists). */
+ *  (a test roster, or a company not hired yet). */
 export function roleProblems(roles: Map<string, Role>, checks: Record<string, { owner: string }>): string[] {
   if (!ENGINE_ROLES.some(id => roles.has(id))) return [];
   const out: string[] = [];

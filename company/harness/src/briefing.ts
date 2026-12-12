@@ -2,6 +2,9 @@ import type { Sql } from './db.js';
 import type { Job } from './types.js';
 import type { Role } from './roles.js';
 import { itemText, threadText, boardText } from './actions.js';
+import { uptimeText } from './signals/uptime.js';
+import { releaseText } from './signals/metrics.js';
+import { advisoriesText } from './signals/advisories.js';
 
 /** The same for every shift: no employee id, date or job here, so the system prompt caches across shifts. */
 const SHIFT_RULES = `# How your shift works
@@ -128,6 +131,10 @@ export async function buildBriefing(sql: Sql, job: Job, role: Role, employee: st
     wide ? `# Company board\n${clip(await boardText(sql), 6_000)}` : '',
     wide && roadmap?.body ? `# Roadmap\n${clip(roadmap.body, 4_000)}` : '',
     wide && focus ? `# The owner's focus\nWhat the owner would like the company to lean towards now. Weigh it in what you choose; it does not override the handbook or any check. Quoted:\n${quoteLine(focus)}` : '',
+    // What the engine measures itself, for the roles that judge it. Quoted where the text comes from outside.
+    role.id === 'site-watcher' ? `# The live site, measured by the engine\n${await uptimeText(sql, now).catch(() => 'Not recorded yet.')}` : '',
+    ['site-watcher', 'build-steward'].includes(role.id) ? `# Numbers for the latest release\n${await releaseText(sql).catch(() => 'Not recorded yet.')}` : '',
+    ['security-reviewer', 'build-steward'].includes(role.id) && wide ? `# Dependency advisories\n${await advisoriesText(sql, now).catch(() => 'Not recorded yet.')}` : '',
     days ? `# Company activity, last ${days} day${days === 1 ? '' : 's'}\n${clip(await activityText(sql, new Date(now.getTime() - days * DAY)), 8_000)}` : '',
   ];
   return { system, prompt: parts.filter(Boolean).join('\n\n') };

@@ -13,6 +13,7 @@ import { buildBriefing } from './briefing.js';
 import { claudeSpawn, type SpawnFn } from './isolate.js';
 import { findSecrets, findSecretsIn, type Ctx } from './actions.js';
 import { touchesLocked } from './checks.js';
+import { isEngineJob, runEngineJob } from './enginejobs.js';
 import { readdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -20,8 +21,7 @@ export interface ShiftDeps {
   sql: Sql; gh: GitHubPort; cfg: ChecksConfig; roles: Map<string, Role>; handbook: string;
   /** The employee's own clone: its cwd and the root its guards protect. Never the harness checkout. */
   workDir: string;
-  /** codeMode is ignored (CLAUDE_CODE_EXPERIMENTAL_CODE_MODE does nothing headless); it stays only until cli.ts stops passing it. */
-  secrets: { oauthToken?: string; apiKey?: string; codeMode?: string };
+  secrets: { oauthToken?: string; apiKey?: string };
   release: (w: WorkItem, by: string) => Promise<string>;
   /** Run the employee's claude as this Unix user, through sudo. Unset (the Mac, tests): spawn normally. */
   isolateAs?: string;
@@ -208,6 +208,18 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   }
   const employee = job.employee ?? employeeIds(role)[0];
 
+  // Engine jobs (a release) run right here with no model: no usage gate, no billing, no shift row. A refusal the
+  // release didn't settle itself queues a release-review job for the release manager (enginejobs.ts).
+  if (isEngineJob(job)) {
+    const mine = await d.sql.q(`update jobs set attempts = attempts + 1, employee = $3 where ${OWNS} returning id`, [own.id, own.tok, employee]);
+    if (!mine.length) return 'gated';
+    const how = await runEngineJob({ sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, release: d.release }, job);
+    await releaseEmployee(d.sql, own, employee);
+    await d.sql.q(`update jobs set state = 'done' where ${OWNS}`, [own.id, own.tok]);
+    (d.log ?? console.log)(`shift summary: role=engine kind=${job.kind} item=#${job.work_item ?? '-'} outcome=${how} turns=0 tokens=0 cost=$0`);
+    return 'done';
+  }
+
   const gate = await readGate(d.sql, now());
   const fableClosed = role.model === 'fable' && !gate.fableOpen;
   if (!gate.open || fableClosed) {
@@ -238,9 +250,10 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   if (!claimed.length) return 'gated';
   const cap = jobLimits(role, job.kind);
   // The shift's reservation against the daily caps while it runs: half its token budget (see governor.tokensToday).
+  // A Fable shift reserves all of it: it is stopped once the day's Fable share is used, so it must fit whole.
   const [{ id: shiftId }] = await d.sql.q<{ id: number }>(
     'insert into shifts (job, employee, model, billing, tokens) values ($1,$2,$3,$4,$5::jsonb) returning id',
-    [job.id, employee, role.model, billing, JSON.stringify({ reserved: Math.floor(cap.tokens / 2) })]);
+    [job.id, employee, role.model, billing, JSON.stringify({ reserved: role.model === 'fable' ? cap.tokens : Math.floor(cap.tokens / 2) })]);
   await d.sql.q(
     `insert into employees (id, role, state, work_item, status_line, shift_started) values ($1,$2,'working',$3,'Starting',now())
      on conflict (id) do update set state = 'working', work_item = excluded.work_item, status_line = 'Starting', shift_started = now()`,

@@ -94,6 +94,8 @@ describe('the company roster', () => {
   it('queues every routine the roster declares', async () => {
     const { roles } = await roster();
     const sql = await freshNotebook();
+    // The CEO's decide-pitches is skipped on a day with nothing in debate.
+    await sql.q("insert into work_items (kind, title, stage, author) values ('idea','t','debate','ceo')");
     try {
       await dispatch({ sql, gh: fakeGitHub(), roles, now: () => new Date('2027-01-06T12:00:00Z') });
       const got = (await sql.q<{ role: string; kind: string }>("select role, kind from jobs where kind like 'routine:%'"))

@@ -545,3 +545,71 @@ describe('dispatch', () => {
     expect(await sql.q("select 1 from messages where kind = 'alert'")).toHaveLength(1);
   });
 });
+
+describe('what the dispatcher does beside starting shifts', () => {
+  const jobsOf = (item: number) => sql.q<{ role: string; kind: string }>('select role, kind from jobs where work_item = $1 order by role', [item]);
+
+  it("starts the debate on an idea the owner filed from the dashboard, once, with the panel that fits it", async () => {
+    await sql.q(`insert into work_items (kind, title, body, stage, author, size, touches_data) values
+      ('idea', 'Invite a whole class', 'Counselors add students one by one.\n\n**Changes what people see:** no', 'debate', 'owner', 'medium', true),
+      ('idea', 'Dark mode', 'People ask for it.', 'debate', 'owner', 'small', false)`);
+    await run();
+    // No designer when nothing people see changes; counsel because it touches data; no architect for a small one.
+    expect((await jobsOf(1)).map(j => `${j.role} ${j.kind}`)).toEqual(['architect debate', 'counsel debate', 'devils-advocate debate', 'product-manager debate']);
+    expect((await jobsOf(2)).map(j => `${j.role} ${j.kind}`)).toEqual(['devils-advocate debate', 'product-designer debate', 'product-manager debate']);
+    expect((await sql.q<{ changes_screens: boolean }>('select changes_screens from work_items order by id')).map(w => w.changes_screens)).toEqual([false, true]);
+    await sql.q("update jobs set state = 'done'");
+    await run();
+    expect(await jobsOf(1)).toHaveLength(4); // never started twice
+  });
+
+  it("sends a bug the owner reported to the product manager's triage, and leaves employees' items alone", async () => {
+    await sql.q(`insert into work_items (kind, title, stage, author, size) values
+      ('bug', 'The planner forgets the week', 'decided', 'owner', 'small'), ('bug', 'Filed by an employee, already handled', 'decided', 'qa-tester', 'small')`);
+    await run();
+    expect(await jobsOf(1)).toEqual([{ role: 'product-manager', kind: 'triage' }]);
+    expect(await jobsOf(2)).toEqual([]);
+  });
+
+  it('stamps every run for the dashboard, and records whether the live site answered', async () => {
+    const fetchFn = (async () => new Response('ok', { status: 200 })) as typeof fetch;
+    await dispatch({ sql, gh, roles, now: () => now, liveUrl: 'https://quad.example', fetchFn });
+    const [{ at }] = await sql.q<{ at: string }>("select chores->>'dispatch' as at from settings where id = 1");
+    expect(at).toBe(now.toISOString());
+    expect(await sql.q('select status from uptime')).toEqual([{ status: 200 }]);
+    // No live URL configured: nothing is recorded, and nothing fails.
+    await sql.q('delete from uptime');
+    await dispatch({ sql, gh, roles, now: () => new Date(now.getTime() + 600_000) });
+    expect(await sql.q('select 1 from uptime')).toEqual([]);
+  });
+
+  it('a site that is down, or a notebook without the uptime table, never stops the run', async () => {
+    await sql.q('drop table uptime');
+    await add('engineer', 'build', 50);
+    const fetchFn = (async () => { throw new Error('ECONNREFUSED'); }) as typeof fetch;
+    expect((await dispatch({ sql, gh, roles, now: () => now, liveUrl: 'https://quad.example', fetchFn })).started).toEqual([1]);
+  });
+
+  it('starts the nightly backup itself when the last one is over a day old, and not again while one may be running', async () => {
+    const starts = () => gh.calls.filter(c => c === 'dispatch nightly.yml').length;
+    const at = (h: number) => dispatch({ sql, gh, roles, now: () => new Date(now.getTime() + h * 3_600_000) });
+    await at(0);
+    expect(starts()).toBe(1); // never backed up
+    await at(1);
+    expect(starts()).toBe(1); // the one just started may still be running
+    await sql.q("update settings set chores = jsonb_set(chores, '{nightly}', to_jsonb($1::text)) where id = 1", [new Date(now.getTime() + 3_600_000).toISOString()]);
+    await at(20);
+    expect(starts()).toBe(1); // backed up 19 hours ago: the cron, if it works, is not doubled
+    await at(27);
+    expect(starts()).toBe(2);
+  });
+
+  it("reserves a small job's own budget, not the role's whole one", async () => {
+    // The day has room for half a debate (150k / 2) but not for half the role's full shift budget.
+    const big = new Map(roles).set('devils-advocate', { ...roles.get('devils-advocate')!, shift_token_budget: 400_000 });
+    await sql.q('update settings set daily_token_budget = 100000 where id = 1');
+    await add('devils-advocate', 'debate', 40);
+    await add('devils-advocate', 'routine:manual', 60);
+    expect((await run(big)).started).toEqual([1]); // half of 150k fits in the day; half of 400k does not
+  });
+});

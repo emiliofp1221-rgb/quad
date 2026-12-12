@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { signalsNotebook } from './helpers.js';
+import { signalsNotebook, beforeSignals } from './helpers.js';
 import { weeklyDigest, digestFacts, digestKindAllowed } from '../src/credits/digest.js';
 import { MODEL, type ParseApi } from '../src/credits/client.js';
 
@@ -8,13 +8,10 @@ const now = new Date('2026-12-11T04:00:00Z');
 const usage = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 const writes = (text: string) => vi.fn<ParseApi>(async () => ({ model: MODEL, stop_reason: 'end_turn', usage, parsed_output: { text } }) as never);
 
-/** What the coordinator adds to schema.sql: 'digest' among the message kinds. */
-const ALLOW_DIGEST = `alter table messages drop constraint messages_kind_check;
-alter table messages add constraint messages_kind_check check (kind in ('note','argument','summary','alert','digest'))`;
-
+/** allow = false: a notebook whose schema.sql has not been re-applied since 'digest' joined the message kinds. */
 async function company(allow = true) {
   const sql = await signalsNotebook();
-  if (allow) for (const s of ALLOW_DIGEST.split(';\n')) await sql.q(s);
+  if (!allow) await beforeSignals(sql, { digest: true });
   await sql.q(`insert into work_items (kind, title, stage, author, created_at, updated_at) values
     ('idea', 'Export essays as PDF', 'released', 'pm-1', '2026-12-01', '2026-12-09'),
     ('bug', 'Typo on the pricing page', 'released', 'qa-1', '2026-12-08', '2026-12-10'),

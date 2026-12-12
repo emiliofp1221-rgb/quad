@@ -9,7 +9,7 @@ export interface ChecksConfig {
 
 /** Owner-only paths. `.claude/**` and `.mcp.json` are loaded into every later shift (settingSources: ['project']): one merged
  *  settings file could set env (ANTHROPIC_BASE_URL), hooks, an apiKeyHelper or MCP servers for every employee. */
-export const LOCKED_GLOBS = ['company/harness/**', '.github/**', 'dashboard/**', 'company/checks.json', '.claude/**', '.mcp.json'];
+export const LOCKED_GLOBS = ['company/harness/**', '.github/**', 'dashboard/**', 'company/checks.json', '.claude/**', '**/.claude/**', '.mcp.json'];
 const DEFAULT_PATH = new URL('../../checks.json', import.meta.url);
 
 export async function loadChecks(path: string | URL = DEFAULT_PATH): Promise<ChecksConfig> {

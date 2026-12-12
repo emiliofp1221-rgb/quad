@@ -37,6 +37,8 @@ jobs:
           NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
           GH_APP_ID: ${{ secrets.GH_APP_ID }}
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          # Not a secret: each run records whether the live site answers.
+          LIVE_URL: ${{ vars.LIVE_URL }}
   # Closes pull requests from forks. It used to be its own workflow on pull_request_target, which GitHub now blocks by
   # default on public repositories (every run ended in startup_failure). No checkout, no code from the pull request.
   outsiders:

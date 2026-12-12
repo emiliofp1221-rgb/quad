@@ -26,6 +26,35 @@ beforeEach(async () => {
 });
 
 describe('runShift', () => {
+  it('runs a release in the engine itself: no model, no shift row, the job done and the release manager free', async () => {
+    await sql.q("insert into work_items (kind, title, stage, author, owner, branch, pr) values ('idea','t','checks','ceo','engineer-1','w/1-t',7)");
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at, work_item) values ('release-manager','release',10,'running','release-manager', now(), 1)");
+    await sql.q("insert into employees (id, role, state, work_item) values ('release-manager','release-manager','queued',1)");
+    // Even with no room left in the day's token budget: a release spends none.
+    await sql.q('update settings set daily_token_budget = 0 where id = 1');
+    const by: string[] = [], lines: string[] = [];
+    let ran = false;
+    const out = await runShift(await deps(async function* () { ran = true; yield msg.result(); },
+      { release: async (w, b) => { by.push(`${b} #${w.id}`); return 'Released #1.'; }, log: l => lines.push(l) }), 2);
+    expect(out).toBe('done');
+    expect(ran).toBe(false);
+    expect(by).toEqual(['engine #1']);
+    expect(await sql.q('select 1 from shifts')).toEqual([]);
+    expect((await sql.q<{ state: string }>('select state from jobs where id = 2'))[0].state).toBe('done');
+    expect((await sql.q<{ state: string }>("select state from employees where id = 'release-manager'"))[0].state).toBe('off');
+    expect(lines).toEqual(['shift summary: role=engine kind=release item=#1 outcome=done turns=0 tokens=0 cost=$0']);
+  });
+
+  it('hands a release the engine could not finish to the release manager, as a release-review job', async () => {
+    await sql.q("insert into work_items (kind, title, stage, author, owner, branch, pr) values ('idea','t','checks','ceo','engineer-1','w/1-t',7)");
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at, work_item) values ('release-manager','release',10,'running','release-manager', now(), 1)");
+    const out = await runShift(await deps(async function* () { yield msg.result(); },
+      { release: async () => { throw new Error('the deploy never answered'); }, log: () => {} }), 2);
+    expect(out).toBe('done');
+    expect(await sql.q("select role, kind, state from jobs where id > 2")).toEqual([{ role: 'release-manager', kind: 'release-review', state: 'queued' }]);
+    expect((await sql.q<{ body: string }>("select body from messages where kind = 'alert'"))[0].body).toMatch(/could not release #1: the deploy never answered/);
+  });
+
   it('tells the employee the live site', async () => {
     let prompt = '';
     await runShift(await deps(async function* (p, _o, tools) {

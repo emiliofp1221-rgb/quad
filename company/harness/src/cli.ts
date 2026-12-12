@@ -15,7 +15,8 @@ import { runShift } from './shift.js';
 import { makeRelease } from './release.js';
 import { applyMigrations } from './apply.js';
 import { supabaseSandbox } from './sandbox-supabase.js';
-import { compactAfterBackup, exportTables } from './nightly.js';
+import { compactAfterBackup, exportTables, nightlySignals } from './nightly.js';
+import { runAudit } from './signals/advisories.js';
 import { enqueue, PRIORITY } from './jobs.js';
 import { boostCommand } from './boost.js';
 
@@ -50,7 +51,7 @@ try {
     case 'dispatch':
       // The roster first, so the dashboard shows every employee; written only when the role files changed.
       if (await seedRoster(sql, roles)) console.log('seeded the roster from company/roles');
-      console.log(JSON.stringify(await dispatch({ sql, gh, roles, roleErrors: errors, cfg })));
+      console.log(JSON.stringify(await dispatch({ sql, gh, roles, roleErrors: errors, cfg, liveUrl: env.LIVE_URL || undefined })));
       break;
     case 'shift': {
       await ensureClone(workDir);
@@ -88,7 +89,7 @@ try {
         sandbox: isolateAs ? { liveUrl } : undefined,
         handbook: await readFile(join(harnessDir, 'company/HANDBOOK.md'), 'utf8'),
         // Trimmed: a secret pasted with a stray space or line break is refused by the API (seen on day one).
-        secrets: { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN?.trim() || undefined, apiKey: env.ANTHROPIC_API_KEY?.trim() || undefined, codeMode: env.CODE_MODE || undefined },
+        secrets: { oauthToken: env.CLAUDE_CODE_OAUTH_TOKEN?.trim() || undefined, apiKey: env.ANTHROPIC_API_KEY?.trim() || undefined },
       }, Number(args[0]));
       console.log(`shift for job ${args[0]}: ${outcome}`);
       break;
@@ -96,6 +97,13 @@ try {
     case 'nightly':
       // Export first: the workflow pushes the backup before anything is pruned, so compaction never loses data.
       console.log(`exported ${(await exportTables(sql, resolve(args[0] ?? 'backup'))).length} files`);
+      // The dispatcher starts the nightly workflow itself when this is over a day old (GitHub's cron can't be relied on).
+      await sql.q("update settings set chores = jsonb_set(chores, '{nightly}', to_jsonb($1::text)) where id = 1", [new Date().toISOString()]);
+      break;
+    case 'signals':
+      // After the backup and compaction: dependency advisories, duplicate notes, the weekly digest. One line each;
+      // each is skipped or fails on its own and never fails the run.
+      await nightlySignals({ sql, env, audit: () => runAudit(harnessDir, env) });
       break;
     case 'compact': {
       // nightly.yml says whether tonight's backup was pushed. Without one, old events are kept unless the notebook is filling up.
@@ -132,7 +140,7 @@ try {
       break;
     }
     default:
-      console.error('usage: company dispatch | shift <job> | nightly <dir> | compact | seed | enqueue <role> [kind] [note] | show [shift] | boost [cap|off]');
+      console.error('usage: company dispatch | shift <job> | nightly <dir> | compact | signals | seed | enqueue <role> [kind] [note] | show [shift] | boost [cap|off]');
       process.exitCode = 1;
   }
 } finally {
