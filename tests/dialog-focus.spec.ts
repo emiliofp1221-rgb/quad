@@ -221,15 +221,19 @@ test('backdrop click still closes the dialog', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
-test('ConfirmDialog: focus moves in, stays in while busy, and returns to the opener', async ({ page }) => {
+test('ConfirmDialog: focus moves in, is trapped, returns to the opener, and stays in while busy', async ({ page }) => {
   await openSettings(page, 'Security')
-  // Global sign-out fails slowly: ConfirmDialog stays busy, then closes.
-  await page.route('**/auth/v1/logout**', (route) =>
-    new Promise<void>((r) => setTimeout(r, 400)).then(() =>
-      json(route, { message: 'Simulated failure' }, 500),
-    ),
-  )
-  const opener = page.getByRole('button', { name: 'Sign out everywhere' })
+  // Hold the global sign-out request open so the busy state can be inspected.
+  // (Supabase clears the local session after any sign-out, so the test stops
+  // at the busy check rather than waiting for the dialog to close.)
+  let release = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  await page.route('**/auth/v1/logout**', async (route) => {
+    await held
+    await json(route, { message: 'Simulated failure' }, 500).catch(() => {})
+  })
+  // The page's button comes before the dialog's, which is portalled to the end of <body>.
+  const opener = page.getByRole('button', { name: 'Sign out everywhere' }).first()
   await opener.focus()
   await page.keyboard.press('Enter')
   const dialog = page.getByRole('dialog')
@@ -238,16 +242,27 @@ test('ConfirmDialog: focus moves in, stays in while busy, and returns to the ope
 
   for (let i = 0; i < 5; i++) {
     await page.keyboard.press('Shift+Tab')
-    expect(await focusInDialog(page)).toBe(true)
+    expect(await focusInDialog(page), `Shift+Tab #${i + 1} left the dialog`).toBe(true)
+  }
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab')
+    expect(await focusInDialog(page), `Tab #${i + 1} left the dialog`).toBe(true)
   }
 
-  const confirm = dialog.getByRole('button', { name: 'Sign out everywhere' })
-  await confirm.focus()
-  await page.keyboard.press('Enter')
-  // Busy: focus has not fallen to <body>.
-  expect(await activeDesc(page)).not.toBe('body')
-  expect(await focusInDialog(page)).toBe(true)
-
+  await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(opener).toBeFocused()
+
+  await page.keyboard.press('Enter')
+  const confirm = dialog.getByRole('button', { name: 'Sign out everywhere' })
+  await confirm.focus()
+  const signingOut = page.waitForRequest('**/auth/v1/logout**')
+  await page.keyboard.press('Enter')
+  await signingOut
+  // Busy: focus has not fallen to <body>, and Tab stays inside.
+  expect(await activeDesc(page)).not.toBe('body')
+  expect(await focusInDialog(page)).toBe(true)
+  await page.keyboard.press('Tab')
+  expect(await focusInDialog(page)).toBe(true)
+  release()
 })
