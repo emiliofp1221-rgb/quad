@@ -77,6 +77,24 @@ for (const { path, key } of PAGES) {
     }
   })
 
+  test(`${path}: on a phone (375px) and at 200% zoom (640px) a jumped-to heading sits below the wrapped sticky nav`, async ({ page }) => {
+    for (const width of [375, 640]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(path)
+      const links = page.getByRole('navigation', { name: LEGAL_TOC_LABEL }).getByRole('link')
+      await expect(links.first()).toBeVisible()
+      // A middle section: the page can scroll it to the very top.
+      const link = links.nth(Math.floor((await links.count()) / 2))
+      const id = (await link.getAttribute('href'))!.slice(1)
+      await link.click()
+      const heading = page.locator(`h2[id="${id}"]`)
+      await expect(heading).toBeFocused()
+      const navBottom = (await page.locator('header.mk-nav').boundingBox())!
+      const box = (await heading.boundingBox())!
+      expect(box.y, `width ${width}`).toBeGreaterThanOrEqual(navBottom.y + navBottom.height)
+    }
+  })
+
   test(`${path}#section loaded directly focuses that section`, async ({ page }) => {
     await page.goto(path)
     const href = await page
@@ -154,6 +172,22 @@ test('privacy notice names each data category and service provider the code uses
     /13 or older/i, /billing|payment/i,
   ]
   for (const re of categories) expect(src, String(re)).toMatch(re)
+})
+
+test('privacy notice discloses read times, the activity log, counselor seat links, and Do Not Track / cross-site tracking', () => {
+  const src = read('PrivacyPage.tsx')
+  // activity, essay_reads, chat_reads (20260718000001, 000005, 20260719000016)
+  expect(src).toMatch(/<strong>Activity\.<\/strong>/)
+  expect(src).toMatch(/last opened[^.]*essay/i)
+  // counselor_seats / counselor_invites (20260719000018_billing.sql)
+  expect(src).toMatch(/counselor seat/i)
+  // CalOPPA §22575(b)(5)-(6)
+  expect(src).toMatch(/Do Not Track/)
+  expect(src).toMatch(/across other websites/i)
+  // Export leaves these out (not in EXPORT_TABLES, src/lib/account.ts).
+  const leavesOut = src.slice(src.search(/leaves out/i))
+  expect(leavesOut).toMatch(/last opened[^.]*essay/i)
+  expect(leavesOut).toMatch(/counselor seat/i)
 })
 
 test('privacy notice makes no response-time promise and no SOPIPA, FERPA or DPA statement', () => {

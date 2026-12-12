@@ -3485,6 +3485,13 @@
   scroll-margin-top: 86px;
 }
 
+/* At 780px and below the nav wraps to two rows (about 121px tall). */
+@media (max-width: 780px) {
+  .mk-legal h2 {
+    scroll-margin-top: 136px;
+  }
+}
+
 .mk-legal-summary {
   margin-top: 36px;
 }
