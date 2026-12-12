@@ -72,7 +72,7 @@ const SECTIONS: LegalSection[] = [
             their email), and scholarships you track.
           </li>
           <li>
-            <strong>Schools and plans.</strong> Your school list, requirements, deadlines, tasks
+            <strong>Schools and plans.</strong> Your school list, requirements, deadlines, to-dos
             and decisions.
           </li>
           <li>
@@ -92,6 +92,11 @@ const SECTIONS: LegalSection[] = [
             and which kinds you’ve muted.
           </li>
           <li>
+            <strong>Activity.</strong> A log of changes in your workspace (who added or changed
+            what, and when), and when each person last opened an essay or read the chat. People who
+            can see an essay can see when others last opened it.
+          </li>
+          <li>
             <strong>Your age confirmation.</strong> When you create an account with email and
             password, the sign-up form asks you to confirm you’re 13 or older, and Quad records
             that you did.
@@ -99,7 +104,8 @@ const SECTIONS: LegalSection[] = [
           <li>
             <strong>Billing.</strong> If you pay for Quad Plus or a counselor plan, Quad keeps your
             Stripe customer reference and the plan’s status. Stripe holds your card details; Quad
-            never sees them.
+            never sees them. For a counselor plan, Quad records which students each counselor seat
+            is linked to.
           </li>
           <li>
             <strong>Guests.</strong> A guest who opens an essay share link signs in with an emailed
@@ -110,6 +116,11 @@ const SECTIONS: LegalSection[] = [
           Your browser also keeps your sign-in session and a few display settings (such as which
           workspace you last opened) on your own device. Quad has no advertising or analytics
           trackers.
+        </p>
+        <p>
+          Quad doesn’t track you across other websites, and it doesn’t let other companies do so
+          through Quad. Because there’s no tracking to turn off, Quad treats every visit the same
+          whether or not your browser sends a Do Not Track signal.
         </p>
       </>
     ),
@@ -139,7 +150,7 @@ const SECTIONS: LegalSection[] = [
         <p>
           Each workspace belongs to one student. Only the people the workspace owner invites can
           see it, and each person sees only the sections they’ve been given, at the level they’ve
-          been given. The database checks this on every read, not only the screen.
+          been given. Quad’s servers check this every time anyone opens your work.
         </p>
         <p>
           An essay share link lets a guest see that one essay and nothing else. You can turn a
@@ -196,7 +207,7 @@ const SECTIONS: LegalSection[] = [
         <p>
           In <strong>Settings</strong>, open <strong>Your data</strong> and choose{' '}
           <strong>Download my data</strong>. You get one file with your profile and the workspaces
-          you belong to, including schools, essays and their drafts and versions, comments, tasks,
+          you belong to, including schools, essays and their drafts and versions, comments, to-dos,
           deadlines, your academic profile, activities, recommenders, scholarships, decisions and
           notifications.
         </p>
@@ -208,6 +219,8 @@ const SECTIONS: LegalSection[] = [
           <li>cost and aid figures</li>
           <li>essay review requests and your workspace’s spelling dictionary</li>
           <li>your notification settings and billing records</li>
+          <li>when people last opened essays and the chat</li>
+          <li>counselor seat links</li>
           <li>
             the contents of uploaded files, which are listed by name only. You can download each
             file from Materials.
