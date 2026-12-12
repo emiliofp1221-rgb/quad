@@ -216,8 +216,8 @@ function SinceList({ news, now, name }: { news: Since; now: Date; name(id: strin
   return (
     <div className="since">
       <p className="since-counts num">
-        {[[news.releases.length, 'releases'], [news.decisions.length, 'decisions'], [news.items.length, 'new items'], [news.alerts.length, 'alerts']]
-          .map(([n, w]) => `${n} ${w}`).join(' · ')}
+        {([[news.releases.length, 'release'], [news.decisions.length, 'decision'], [news.items.length, 'new item'], [news.alerts.length, 'alert']] as const)
+          .map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`).join(' · ')}
       </p>
       <ul className="feed">
         {news.releases.slice(0, cap).map(r => (

@@ -66,7 +66,7 @@ describe('home', () => {
 
   it('lists what happened since the last visit (a day, the first time)', () => {
     const h = html(<Dashboard {...base} />);
-    for (const s of ['1 releases · 1 decisions · 2 new items · 1 alerts', 'Released', 'Clearer sign-in email', 'Approved: Weekly summary for counselors',
+    for (const s of ['1 release · 1 decision · 2 new items · 1 alert', 'Released', 'Clearer sign-in email', 'Approved: Weekly summary for counselors',
       'New change', 'Essay page on phones', 'New idea', 'Parent view', 'Mark seen']) expect(h, s).toContain(s);
   });
 

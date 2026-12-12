@@ -250,7 +250,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); width
 .fig-label { font-size: var(--fs-1); color: var(--muted); }
 .fig-value { font: 500 var(--fs-5) / 1.2 var(--mono); font-variant-numeric: tabular-nums; color: var(--tone, var(--ink)); }
 .fig-sub { font-size: var(--fs-1); color: var(--muted); }
-.meter { position: relative; height: 6px; border-radius: 3px; background: var(--sunk); overflow: visible; }
+.meter { position: relative; height: 6px; border-radius: 3px; background: var(--line-soft); overflow: visible; }
 .meter-fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--tone-fill, var(--info-fill)); }
 .meter-cap { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
 .windows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
@@ -263,7 +263,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); width
 .spark-line { fill: none; stroke: currentColor; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .spark-area { fill: currentColor; opacity: 0.12; }
 .spark-dot { fill: currentColor; }
-.spark-row { display: grid; grid-template-columns: auto minmax(0, 240px); align-items: center; gap: var(--s-2) var(--s-3); }
+.spark-row { display: grid; grid-template-columns: max-content minmax(0, 240px); justify-content: start; align-items: center; gap: var(--s-2) var(--s-3); }
 
 /* ---------- Tables ---------- */
 .tbl { width: 100%; border-collapse: collapse; font-size: var(--fs-2); }
@@ -279,7 +279,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); width
 .doing { color: var(--ink-2); }
 @media (max-width: 760px) {
   .tbl.stackable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .tbl.stackable, .tbl.stackable tbody, .tbl.stackable tr, .tbl.stackable th, .tbl.stackable td { display: block; }
+  .tbl.stackable, .tbl.stackable caption, .tbl.stackable tbody, .tbl.stackable tr, .tbl.stackable th, .tbl.stackable td { display: block; }
   .tbl.stackable tr { padding: var(--s-2) 0; border-bottom: 1px solid var(--line-soft); }
   .tbl.stackable tr:last-child { border-bottom: 0; }
   .tbl.stackable th, .tbl.stackable td { border: 0; padding: 2px 0; text-align: left; }
@@ -522,3 +522,4 @@ details.earlier summary { font-size: var(--fs-2); color: var(--muted); min-heigh
   .routines li { flex-direction: column; }
   .inline-action { align-items: flex-start; }
 }
+.num .sub { font-family: var(--sans); }
