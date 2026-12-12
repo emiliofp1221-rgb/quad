@@ -44,6 +44,8 @@ export const WAKE_MAX_MS = 60 * MIN;
 export const WAKE_RUNNING_MS = 25 * MIN;
 /** Work that is due waits behind an open gate (headroom, a daily share) with nothing running: look again this often. */
 export const WAKE_POLL_MS = 15 * MIN;
+/** How long an armed waker is taken on trust before the next run sends a new one (which cancels it). */
+export const WAKE_TRUST_MS = 5 * MIN;
 
 /**
  * When the dispatcher must run next, whatever else happens: GitHub's cron may never fire (it didn't, for this repo's first
@@ -176,7 +178,17 @@ function stageJob(w: WorkItem): { role: string; kind: string; employee?: string;
   if (w.stage === 'build') return w.owner ? { role: roleIdOf(w.owner), kind: 'fix', employee: w.owner, priority: PRIORITY.fix } : { role: 'engineer', kind: 'build', priority: PRIORITY.work };
   if (w.stage === 'plan') return w.plan && w.size !== 'small' && !w.tech_plan ? { role: 'architect', kind: 'tech-plan', priority: PRIORITY.work } : { role: 'product-manager', kind: 'plan', priority: PRIORITY.work };
   if (w.stage === 'design') return { role: 'product-designer', kind: 'design', priority: PRIORITY.work };
+  // A bug whose triage failed for good would otherwise wait in 'decided' for ever.
+  if (w.stage === 'decided' && w.kind === 'bug') return { role: 'product-manager', kind: 'triage', priority: PRIORITY.fix };
   return null;
+}
+
+/** A bug the product manager approved in triage but left without the plan it was to write in that same shift: its
+ *  plan job is queued at the next sweep, not a day later. */
+async function unplanned(sql: Sql, w: WorkItem): Promise<boolean> {
+  if (w.stage !== 'plan' || w.plan) return false;
+  const [last] = await sql.q<{ kind: string; state: string }>('select kind, state from jobs where work_item = $1 order by id desc limit 1', [w.id]);
+  return last?.kind === 'triage' && last.state === 'done';
 }
 
 /**
@@ -197,7 +209,23 @@ async function held(sql: Sql, gh: GitHubPort, cfg: ChecksConfig, w: WorkItem,
   if (!allPassed(st)) return null;
   const [rel] = await sql.q<{ at: Date }>("select created_at as at from jobs where work_item = $1 and kind = 'release' order by id desc limit 1", [w.id]);
   const newest = Math.max(0, ...reviews.filter(r => r.commit_sha === info.headSha).map(r => new Date(r.created_at).getTime()));
+  // Work this item depends on is not live yet: its release would only be refused again, every hour.
+  const deps = (w.depends_on ?? []).map(Number).filter(Number.isInteger);
+  if (deps.length) {
+    const open = await sql.q<{ id: number; stage: string }>(
+      "select id, stage from work_items where id = any($1::int[]) and stage <> 'released' order by id", [`{${deps.join(',')}}`]);
+    const dead = open.filter(o => o.stage === 'rejected' || o.stage === 'parked');
+    if (dead.length) return `passed every check, but it depends on ${dead.map(o => `#${o.id} (${o.stage})`).join(', ')}, which will not be released as things stand. `
+      + 'The architect or the product manager should drop the dependency or reopen that work.';
+    if (open.length) return `passed every check and waits for ${open.map(o => `#${o.id} (${o.stage})`).join(', ')} to be released first. It is released once they are live.`;
+  }
   if (!rel || new Date(rel.at).getTime() < newest) return null;
+  // The engine already tried this commit and handed it to the release manager: trying again would only repeat the refusal
+  // and call the release manager in again, every hour. A new commit, or the release manager's own release, moves it on.
+  const [handed] = await sql.q<{ at: Date }>("select created_at as at from jobs where work_item = $1 and kind = 'release-review' order by id desc limit 1", [w.id]);
+  if (handed && new Date(handed.at).getTime() >= newest)
+    return 'passed every check, but the engine could not release it and the release manager has looked at it. It is not tried again every hour: '
+      + 'see the release manager\'s note on the item. A new commit on the change starts it again.';
   const [{ paused }] = await sql.q<{ paused: boolean }>('select releases_paused as paused from settings where id = 1');
   if (paused) return 'passed every check, but releases are paused until a deploy is seen working. Its release is tried again once they resume.';
   const ci = await gh.ciState(info.headSha);
@@ -218,7 +246,7 @@ async function sweep(d: Deps, now: Date) {
   // A builder's look-back owed for over a week becomes its own job again.
   await queueOverdueLookBacks(d.sql, now).catch(e => console.error(`sweep: look-backs: ${String(e).slice(0, 200)}`));
   const items = await d.sql.q<WorkItem>(
-    `select * from work_items w where stage in ('checks','build','plan','design','broken')
+    `select * from work_items w where stage in ('checks','build','plan','design','broken','decided')
         and not exists (select 1 from jobs j where j.work_item = w.id and j.state in ('queued','running')) order by id`);
   const ctx = { sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, employee: 'engine', role: undefined, release: async () => '' } as unknown as Ctx;
   for (const w of items) {
@@ -235,7 +263,7 @@ async function sweep(d: Deps, now: Date) {
       } else if (w.stage === 'broken') {
         await alert(d.sql, `#${w.id} "${w.title}" is broken${w.applied_sha ? ': its migrations are applied to production but its PR is not merged'
           : w.merged_sha ? `: its release failed and ${w.merged_sha.slice(0, 7)} may still be on main` : ''}. Fix it by hand, or have the chief of staff reopen it.`);
-      } else if (new Date(w.updated_at).getTime() < now.getTime() - DAY) {
+      } else if (new Date(w.updated_at).getTime() < now.getTime() - DAY || await unplanned(d.sql, w)) {
         const j = stageJob(w);
         if (!j || !d.roles.has(j.role)) continue;
         await enqueue(d.sql, { ...j, work_item: w.id, note: `#${w.id} sat in ${w.stage} for a day with nothing queued. Pick it up where it stopped.` });
@@ -272,6 +300,8 @@ export const NIGHTLY_LATE_MS = 25 * 3_600_000, NIGHTLY_AGAIN_MS = 3 * 3_600_000;
 async function nightly(d: Deps, now: Date) {
   const [{ last }] = await d.sql.q<{ last: string | null }>("select chores->>'nightly' as last from settings where id = 1");
   if (last && now.getTime() - new Date(last).getTime() < NIGHTLY_LATE_MS) return;
+  if (last && now.getTime() - new Date(last).getTime() > 2 * NIGHTLY_LATE_MS)
+    await alert(d.sql, `The nightly backup has not gone through since ${new Date(last).toISOString().slice(0, 10)}. Look at the nightly workflow's last runs on GitHub.`);
   if (!(await due(d.sql, 'nightly-start', NIGHTLY_AGAIN_MS, now))) return;
   await d.gh.dispatch('nightly.yml', {}).catch(e => console.error(`could not start the nightly backup: ${String(e).slice(0, 200)}`));
 }
@@ -291,14 +321,16 @@ export async function dispatch(d: Deps) {
     console.error('dispatch: another dispatcher holds the lease; skipping this run');
     return { started: [] as number[], reaped: [] as number[], gate: 'locked', wake: null as string | null };
   }
-  let ran = false;
+  let armed = false;
   try {
     const out = await run(d, now);
-    ran = true;
-    return { ...out, wake: await arm(d, now) };
+    const wake = await arm(d, now);
+    armed = true;
+    return { ...out, wake };
   } finally {
-    // Even after a failed run, something must call the dispatcher again.
-    if (!ran) await arm(d, now).catch(e => console.error(`could not arm the waker: ${String(e).slice(0, 200)}`));
+    // Even after a failed run (or a failed first try at arming), something must call the dispatcher again. wake.yml also
+    // arms its own successor an hour out, so a run that dies before this line is still followed by another.
+    if (!armed) await arm(d, now).catch(e => console.error(`could not arm the waker: ${String(e).slice(0, 200)}`));
     await d.sql.q('update settings set last_dispatch_at = null where id = 1');
   }
 }
@@ -318,22 +350,27 @@ async function arm(d: Deps, now: Date): Promise<string | null> {
   const routines = [...d.roles.values()].flatMap(r => r.routines.map(rt => nextDue(rt.every, now).getTime()));
   const at = wakeAt(now, { gate: await readGate(sql, now), running: j.running, waiting: j.waiting,
     nextNotBefore: j.next ? new Date(j.next) : null, nextRoutine: routines.length ? new Date(Math.min(...routines)) : null });
-  const [{ armed }] = await sql.q<{ armed: string | null }>("select chores->>'wake' as armed from settings where id = 1");
-  if (armed && new Date(armed) > now && new Date(armed).getTime() <= at.getTime() + MIN) return armed;
+  const [{ armed, sent }] = await sql.q<{ armed: string | null; sent: string | null }>(
+    "select chores->>'wake' as armed, chores->>'wake_sent' as sent from settings where id = 1");
+  // The armed time is only what this side remembers: the waker itself may have died, or been skipped while the company
+  // was switched off. So it is trusted for a few minutes (a burst of runs as shifts end), and sent again after that.
+  if (armed && sent && now.getTime() - new Date(sent).getTime() < WAKE_TRUST_MS
+    && new Date(armed) > now && new Date(armed).getTime() <= at.getTime() + MIN) return armed;
   try {
     await d.gh.dispatch('wake.yml', { at: at.toISOString() });
   } catch (e) {
     console.error(`could not arm the waker: ${String(e).slice(0, 200)}`);
     return null;
   }
-  await sql.q("update settings set chores = jsonb_set(chores, '{wake}', to_jsonb($1::text)) where id = 1", [at.toISOString()]);
+  await sql.q("update settings set chores = chores || jsonb_build_object('wake', $1::text, 'wake_sent', $2::text) where id = 1", [at.toISOString(), now.toISOString()]);
   return at.toISOString();
 }
 
 // A running job is stale when its current attempt's shifts (started at or after the job) have no recent
 // heartbeat, or, with no such shift, the job itself started long ago. A job with no shift row yet gets 25 more minutes
 // (45 in all): its runner may be queued, or still in setup (npm ci, images for a local database, browser libraries).
-const STALE = `coalesce((select max(s.heartbeat_at) from shifts s where s.job = j.id and s.started_at >= j.started_at), j.started_at + interval '25 minutes') < $1`;
+// A release runs in the engine with no shift row at all (enginejobs.ts), through migrations and a deploy: 90 in all.
+const STALE = `coalesce((select max(s.heartbeat_at) from shifts s where s.job = j.id and s.started_at >= j.started_at), j.started_at + case when j.kind = 'release' then interval '70 minutes' else interval '25 minutes' end) < $1`;
 
 async function run(d: Deps, now: Date) {
   const { sql } = d;
@@ -367,7 +404,9 @@ async function run(d: Deps, now: Date) {
     reaped.push(j.id);
     if (cur) await sql.q("update shifts set ended_at = $2, outcome = 'lost' where id = $1 and ended_at is null", [cur.id, now]);
     if (j.employee) await sql.q("update employees set state = 'off', status_line = '', work_item = null where id = $1", [j.employee]);
-    if (dead) await alert(sql, `Job ${j.id} (${j.kind}) failed: two shifts in a row stopped reporting.`);
+    if (dead) await alert(sql, j.kind === 'release'
+      ? `Job ${j.id} (release of #${j.work_item}) stopped without finishing. Check the change on GitHub and the live site before it is released again.`
+      : `Job ${j.id} (${j.kind}) failed: two shifts in a row stopped reporting.`);
   }
 
   // 2. Queue routines that have come due. One with nothing to do is skipped, and counts as done for that period.
@@ -394,7 +433,7 @@ async function run(d: Deps, now: Date) {
           and exists (select 1 from messages m where m.work_item = w.id and m.kind = 'argument')
           and not exists (select 1 from jobs j where j.work_item = w.id and j.state in ('queued','running'))
           and not exists (select 1 from jobs c where c.role = 'ceo' and c.kind = 'routine:decide-pitches'
-                            and c.created_at > (select max(m.created_at) from messages m where m.work_item = w.id))
+                            and c.created_at > (select max(m.created_at) from messages m where m.work_item = w.id and m.author <> 'engine'))
         order by w.id`);
     if (done.length) await enqueue(sql, { role: 'ceo', kind: 'routine:decide-pitches', priority: PRIORITY.debate,
       note: `The debate on ${done.map(r => `#${r.id}`).join(', ')} has finished. Decide it now.` });
@@ -434,13 +473,13 @@ async function run(d: Deps, now: Date) {
   // A Fable shift is stopped once the day's Fable share is used, and then redone: so each one, running or about to start,
   // counts at its whole budget (or what it has used, if more), whatever its shift row reserved.
   let fable = today.fable;
-  for (const x of await sql.q<{ role: string; used: string | null; counted: string | null }>(
-    `select j.role, s.total_tokens as used,
+  for (const x of await sql.q<{ role: string; kind: string; used: string | null; counted: string | null }>(
+    `select j.role, j.kind, s.total_tokens as used,
             case when s.started_at >= $1 then greatest(s.total_tokens, coalesce((s.tokens->>'reserved')::bigint, 0)) else 0 end as counted
        from jobs j left join lateral (select * from shifts s where s.job = j.id and s.ended_at is null order by s.id desc limit 1) s on true
       where j.state = 'running'`, [utcMidnight(now)])) {
     const r = d.roles.get(x.role);
-    if (r?.model === 'fable') fable += Math.max(r.shift_token_budget, Number(x.used ?? 0)) - Number(x.counted ?? 0);
+    if (r?.model === 'fable') fable += Math.max(jobLimits(r, x.kind).tokens, Number(x.used ?? 0)) - Number(x.counted ?? 0);
   }
 
   // Aging: each hour a job has been due moves it one priority level (10) up, to no higher than a release's. Without it a
@@ -456,14 +495,14 @@ async function run(d: Deps, now: Date) {
     const r = d.roles.get(j.role);
     if (!r) continue;
     if (r.model === 'fable' && !gate.fableOpen) continue;
-    const reserve = Math.floor(jobLimits(r, j.kind).tokens / 2);
+    const whole = jobLimits(r, j.kind).tokens, reserve = Math.floor(whole / 2);
     if (today.total + reserve > settings.daily_token_budget) continue;
-    if (r.model === 'fable' && r.shift_token_budget > settings.fable_daily_tokens) {
-      await alert(sql, `${r.id}'s shift budget (${r.shift_token_budget} tokens) is larger than the whole daily Fable share `
+    if (r.model === 'fable' && whole > settings.fable_daily_tokens) {
+      await alert(sql, `${r.id}'s shift budget (${whole} tokens) is larger than the whole daily Fable share `
         + `(${settings.fable_daily_tokens}), so its jobs cannot start. Raise the Fable share or lower the role's budget.`);
       continue;
     }
-    if (r.model === 'fable' && fable + r.shift_token_budget > settings.fable_daily_tokens) continue;
+    if (r.model === 'fable' && fable + whole > settings.fable_daily_tokens) continue;
     if (r.max_concurrent && (perRole.get(r.id) ?? 0) >= r.max_concurrent) continue;
     // A fix (or redesign) waits until every review of its item has finished: started beside them, its push would void
     // them all, and blocks arriving at different times would each start a round. Aging does not override this; a check
@@ -491,7 +530,7 @@ async function run(d: Deps, now: Date) {
     slots--;
     active++;
     today.total += reserve;
-    if (r.model === 'fable') fable += r.shift_token_budget;
+    if (r.model === 'fable') fable += whole;
   }
   return out;
 }

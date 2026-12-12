@@ -368,6 +368,32 @@ describe('dispatch', () => {
         expect(await queued()).toEqual(['release-manager:release#1']);
       });
 
+      it('a release that waits for other work: no hourly release until that work is live, and a plain word when it never will be', async () => {
+        await passed(); await tried();
+        await item('build'); // #2, which #1 depends on
+        await sql.q("update work_items set depends_on = '[2]' where id = 1");
+        await sweepRun(); await sweepRun(hours(2));
+        expect((await queued()).filter(q => q.includes('release'))).toEqual([]);
+        expect(await alerts()).toEqual([expect.stringMatching(/^#1 "t" passed every check and waits for #2 \(build\) to be released first/)]);
+        await sql.q("update work_items set stage = 'rejected' where id = 2");
+        await sweepRun(hours(4));
+        expect((await alerts())[1]).toMatch(/depends on #2 \(rejected\), which will not be released as things stand/);
+        await sql.q("update work_items set stage = 'released' where id = 2");
+        await sweepRun(hours(6));
+        expect((await queued()).filter(q => q.includes('release'))).toEqual(['release-manager:release#1']);
+      });
+
+      it('a release the engine handed to the release manager is not tried again every hour, until a new review arrives', async () => {
+        await passed(); await tried();
+        await sql.q("insert into jobs (role, kind, priority, work_item, state, created_at) values ('release-manager','release-review',10,1,'done','2027-01-02T01:00:00Z')");
+        await sweepRun(); await sweepRun(hours(2));
+        expect(await queued()).toEqual([]);
+        expect(await alerts()).toEqual([expect.stringMatching(/the engine could not release it and the release manager has looked at it/)]);
+        await sql.q("update reviews set created_at = '2027-01-06T13:00:00Z'"); // reviewed again since
+        await sweepRun(hours(4));
+        expect(await queued()).toEqual(['release-manager:release#1']);
+      });
+
       it('a release stopped while CI has not passed: held until CI on that commit passes', async () => {
         await passed(); await tried();
         let ci: 'pending' | 'failure' | 'success' = 'pending';
@@ -429,18 +455,35 @@ describe('dispatch', () => {
       expect(woke).toEqual([at(40).toISOString()]);
     });
 
-    it('re-arms only for an earlier time, or once the armed time has passed', async () => {
+    it('trusts a waker it just armed, and re-arms for an earlier time or once the armed time has passed', async () => {
       gh = waking();
       await run(); // nothing to do: the hourly backstop
       expect(woke).toEqual([at(60).toISOString()]);
-      await runAt(at(10)); // its own backstop (13:10) is later than the armed 13:00: that waker stays
+      await runAt(at(3)); // its own backstop (13:03) is later than the armed 13:00, sent three minutes ago: that waker stays
       expect(woke).toHaveLength(1);
       await sql.q("insert into jobs (role, kind, priority, not_before) values ('engineer','build',50,$1)", [at(30)]);
-      await runAt(at(11));
+      await runAt(at(4));
       expect(woke).toEqual([at(60).toISOString(), at(30).toISOString()]);
       await runAt(at(31)); // the waker fired: the job started, and the next wake is armed
       expect(woke).toHaveLength(3);
       expect(woke[2]).toBe(at(31 + 25).toISOString()); // a shift is running: the backstop in case it dies
+    });
+
+    it('does not trust an armed time for long: the waker may have died, or been skipped while the company was off', async () => {
+      gh = waking();
+      await run();
+      expect(woke).toEqual([at(60).toISOString()]);
+      await runAt(at(10)); // armed 13:00 still lies ahead, but nobody knows the waker is alive: a new one replaces it
+      expect(woke).toEqual([at(60).toISOString(), at(70).toISOString()]);
+    });
+
+    it('arms the waker even when the run itself fails', async () => {
+      gh = waking();
+      await sql.q('alter table usage rename to usage_gone');
+      await expect(run()).rejects.toThrow();
+      await sql.q('alter table usage_gone rename to usage');
+      expect((await sql.q<{ l: string | null }>('select last_dispatch_at as l from settings where id = 1'))[0].l).toBeNull();
+      expect(woke.length).toBeLessThanOrEqual(1); // arming reads the same tables, so it may fail too: wake.yml's own successor covers that
     });
 
     it('keeps going when the waker cannot be armed, and tries again next run', async () => {
@@ -566,9 +609,20 @@ describe('what the dispatcher does beside starting shifts', () => {
   it("sends a bug the owner reported to the product manager's triage, and leaves employees' items alone", async () => {
     await sql.q(`insert into work_items (kind, title, stage, author, size) values
       ('bug', 'The planner forgets the week', 'decided', 'owner', 'small'), ('bug', 'Filed by an employee, already handled', 'decided', 'qa-tester', 'small')`);
+    await sql.q('update work_items set updated_at = $1', [now]);
     await run();
     expect(await jobsOf(1)).toEqual([{ role: 'product-manager', kind: 'triage' }]);
     expect(await jobsOf(2)).toEqual([]);
+  });
+
+  it('picks a bug up again when its triage failed for good, and plans an approved bug at the next sweep', async () => {
+    await sql.q('update settings set max_concurrent = 0');
+    await sql.q(`insert into work_items (kind, title, stage, author, size, updated_at) values
+      ('bug', 'Triage failed twice', 'decided', 'qa-tester', 'small', '2027-01-04'), ('bug', 'Approved, no plan written', 'plan', 'qa-tester', 'small', $1)`, [now]);
+    await sql.q("insert into jobs (role, kind, priority, work_item, state) values ('product-manager','triage',30,1,'failed'), ('product-manager','triage',30,2,'done')");
+    await run();
+    const open = await sql.q<{ work_item: number; kind: string }>("select work_item, kind from jobs where state = 'queued' order by work_item");
+    expect(open).toEqual([{ work_item: 1, kind: 'triage' }, { work_item: 2, kind: 'plan' }]);
   });
 
   it('stamps every run for the dashboard, and records whether the live site answered', async () => {

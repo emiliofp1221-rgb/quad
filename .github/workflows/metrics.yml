@@ -29,8 +29,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
+          # No npm cache here: this job runs the app's code, and must share nothing with the job that holds a secret.
       - name: Build Quad
         run: npm ci && npm run build
       - name: Bundle sizes

@@ -84,4 +84,11 @@ describe('weekly owner digest', { timeout: 60_000 }, () => {
     expect(await weeklyDigest({ sql, env, now, api })).toBe('no digest kind');
     expect(api).not.toHaveBeenCalled();
   });
+
+  it('never carries a link or markup to the owner: such a text is replaced by the plain digest', async () => {
+    const { digestOk } = await import('../src/credits/digest.js');
+    expect(digestOk('A quiet week. Nothing went live.', '')).toBe(true);
+    for (const bad of ['Please [renew your credits](https://evil.example/renew).', 'See www.example.org for more.', 'Visit evil-site.com today.', 'A <b>bold</b> week.'])
+      expect(digestOk(bad, ''), bad).toBe(false);
+  });
 });

@@ -15,6 +15,7 @@ import { findSecrets, findSecretsIn, type Ctx } from './actions.js';
 import { touchesLocked } from './checks.js';
 import { isEngineJob, runEngineJob } from './enginejobs.js';
 import { readdirSync, lstatSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 export interface ShiftDeps {
@@ -37,6 +38,8 @@ export interface ShiftDeps {
   /** For roles that need `local-db`: shift.yml's self-check of the throwaway database, as the worker. Unset: read from
    *  the LOCAL_DB_CHECK variable shift.yml writes ('ok' or what failed); unset there too (the Mac, tests): nothing said. */
   localDb?: { ok: boolean; detail?: string };
+  /** Test seam: finds a .claude folder below the clone's top level. Default: nestedClaude. */
+  findNestedClaude?: (workDir: string) => string | null;
   /** Where the one-line shift summary goes. Default: the Actions log. */
   log?: (line: string) => void;
   run?: (prompt: string, options: Options, tools: OfficeTool[]) => AsyncIterable<SDKMessage>;
@@ -120,6 +123,19 @@ export function projectSkills(workDir: string): string[] {
     try { return lstatSync(join(root, n)).isDirectory() && lstatSync(join(root, n, 'SKILL.md')).isFile(); } catch { return false; }
   };
   try { return readdirSync(root).filter(n => /^[a-z0-9][a-z0-9-]{0,63}$/.test(n) && isSkill(n)); } catch { return []; }
+}
+
+/** The first .claude folder (or link) below the clone's top level, or null. The top-level one is main's own, and no
+ *  command can write to it (the sandbox). A clone that can't be read reports nothing: the guards still apply. */
+export function nestedClaude(workDir: string): string | null {
+  try {
+    const out = execFileSync('find', [workDir, '-mindepth', '2', '-iname', '.claude', '-print', '-quit'],
+      { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.trim().split('\n')[0] || null;
+  } catch (e) {
+    const out = String((e as { stdout?: unknown }).stdout ?? '').trim();
+    return out ? out.split('\n')[0] : null;
+  }
 }
 
 /** What with-local-db (shift.yml) prints when the database can't be reached from inside the command sandbox. */
@@ -211,13 +227,28 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   // Engine jobs (a release) run right here with no model: no usage gate, no billing, no shift row. A refusal the
   // release didn't settle itself queues a release-review job for the release manager (enginejobs.ts).
   if (isEngineJob(job)) {
+    // The usage gate doesn't apply (no model), but the owner's pause does: nothing merges while the company is paused.
+    if ((await getSettings(d.sql)).paused) {
+      await releaseEmployee(d.sql, own, employee);
+      await requeue(d.sql, own, job, new Date(now().getTime() + 30 * 60_000), 'Waited: the company is paused.', false);
+      return 'gated';
+    }
     const mine = await d.sql.q(`update jobs set attempts = attempts + 1, employee = $3 where ${OWNS} returning id`, [own.id, own.tok, employee]);
     if (!mine.length) return 'gated';
-    const how = await runEngineJob({ sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, release: d.release }, job);
-    await releaseEmployee(d.sql, own, employee);
-    await d.sql.q(`update jobs set state = 'done' where ${OWNS}`, [own.id, own.tok]);
+    let how: string, failed: string | null = null;
+    try {
+      how = await runEngineJob({ sql: d.sql, gh: d.gh, cfg: d.cfg, roles: d.roles, release: d.release }, job);
+    } catch (e) {
+      // Not a refusal (those are handed to the release manager inside): the engine itself broke, usually the notebook.
+      how = 'error';
+      failed = `The engine's ${job.kind} run broke: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`;
+      console.error(failed);
+    }
+    await releaseEmployee(d.sql, own, employee).catch(() => {});
+    const ended = await d.sql.q(`update jobs set state = $3, note = coalesce($4, note) where ${OWNS} returning id`, [own.id, own.tok, failed ? 'failed' : 'done', failed]).catch(() => []);
+    if (failed && ended.length) await alertOnce(d.sql, `Job ${job.id} (${job.kind} of #${job.work_item ?? '-'}) failed. ${failed} Check the change on GitHub and the live site before it is released again.`).catch(() => {});
     (d.log ?? console.log)(`shift summary: role=engine kind=${job.kind} item=#${job.work_item ?? '-'} outcome=${how} turns=0 tokens=0 cost=$0`);
-    return 'done';
+    return failed ? 'error' : 'done';
   }
 
   const gate = await readGate(d.sql, now());
@@ -371,11 +402,23 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       guardDenied.add(id);
       sink.push({ kind: 'deny', tool, target: describeTarget(input), text: reason });
     }) };
-    if (localDb) hooks.PostToolUse = [{ hooks: [async (input) => {
+    hooks.PostToolUse = [{ hooks: [async (input) => {
+      if (input.hook_event_name !== 'PostToolUse' || input.tool_name !== 'Bash') return {};
       try {
-        if (input.hook_event_name === 'PostToolUse' && input.tool_name === 'Bash' && JSON.stringify(input.tool_response ?? '').includes(LOCAL_DB_UNREACHABLE))
-          await alertOnce(d.sql, LOCAL_DB_ALERT);
+        if (localDb && JSON.stringify(input.tool_response ?? '').includes(LOCAL_DB_UNREACHABLE)) await alertOnce(d.sql, LOCAL_DB_ALERT);
       } catch { /* an alert is best effort */ }
+      // Claude Code also loads skills, with their hooks, from a .claude folder anywhere below the clone. The guards refuse
+      // commands that name one, and a command can still spell the name so they don't see it: so look after every command,
+      // and end the shift before anything is loaded from one.
+      const planted = (d.findNestedClaude ?? nestedClaude)(d.workDir);
+      if (planted) {
+        errText = `A .claude folder appeared inside the clone (${planted.slice(0, 200)}), so the shift was stopped.`;
+        sink.push({ kind: 'deny', tool: 'Bash', target: planted.slice(0, 200), text: errText });
+        await alertOnce(d.sql, `${employee}'s shift on job ${job.id} was stopped: a .claude folder appeared inside its clone (${planted.slice(0, 200)}). `
+          + 'Employees may not create one. The security reviewer should read that shift\'s log.').catch(() => {});
+        stop('error');
+        return { continue: false, stopReason: errText };
+      }
       return {};
     }] }];
     // A guard that crashes blocks the tool call instead of letting it through.
@@ -391,6 +434,8 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
       // Only the skills main committed under .claude/skills (C writes them). The guards refuse writes to any .claude
       // folder and every shell command a skill's text would run; the sandbox denies writes to .claude too.
       skills: projectSkills(d.workDir),
+      // Restrictive only: a skill's inline shell commands are never run (the PreSkillShellCommand guard refuses them too).
+      managedSettings: { disableSkillShellExecution: true },
       // No permissionMode: CLAUDE_CODE_SUBPROCESS_ENV_SCRUB makes the CLI force the default mode anyway.
       // The guards (PreToolUse hooks, deny wins) are the enforced layer. Headless nobody can answer a prompt, so whatever
       // the CLI would ask about (`cd x && git …`, `&`, `rm -rf "$DIR"/…`) is allowed here, except the web tools.
@@ -513,7 +558,8 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
     const parts = statuses.length ? [`Last status lines: ${statuses.map(t => `"${line(t).slice(0, 140)}"`).join(', ')}.`] : [];
     if (checkedOutSha && job.work_item != null && BUILD_KINDS.has(job.kind)) {
       const [w] = await d.sql.q<WorkItem>('select * from work_items where id = $1', [job.work_item]);
-      if (w?.branch && w.owner === employee && ['build', 'checks'].includes(w.stage)) {
+      // A build job is not bound to one engineer: whoever worked it this shift, the commits on the item's branch are kept.
+      if (w?.branch && (w.owner === employee || job.kind === 'build') && ['build', 'checks'].includes(w.stage)) {
         const saved = await saveWork(d.gh, w, checkedOutSha);
         if (saved.files.length)
           parts.push(`Files changed on the branch: ${saved.files.slice(0, 15).map(line).join(', ')}${saved.files.length > 15 ? ` and ${saved.files.length - 15} more` : ''}.`);

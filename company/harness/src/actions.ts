@@ -93,6 +93,8 @@ export async function startTriage(c: { sql: Sql; roles: Map<string, Role> }, w: 
 export const sameTitle = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 async function refuseDuplicate(ctx: Ctx, title: string) {
+  // One line: a title is shown on the board and in every briefing, where a line break could pass for a heading.
+  if (/[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(title) || !title.trim()) throw new Refusal('The title must be one line of plain text.');
   const open = await ctx.sql.q<{ id: number; title: string; stage: string }>(
     "select id, title, stage from work_items where stage not in ('released','rejected') order by id");
   const dup = open.find(r => sameTitle(r.title) === sameTitle(title));

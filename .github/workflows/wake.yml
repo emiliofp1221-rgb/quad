@@ -2,6 +2,10 @@ name: wake
 # The dispatcher's alarm clock. Every dispatch run arms this for the next time the dispatcher must run (a closed gate's
 # retry time, the next job or routine coming due, or within the hour at the latest), so the company never stalls when
 # GitHub's cron doesn't fire. One waker sleeps at a time: a newer one cancels the older.
+# It also arms its own successor an hour out, so the chain survives a dispatch run that fails before arming the next one
+# (the dispatcher's own waker normally replaces that successor within a minute). And it ignores COMPANY_ENABLED on
+# purpose: dispatch.yml and shift.yml check that switch themselves, so with the company off this only starts runs that
+# are skipped, and turning it back on needs nothing else. To start the chain by hand: run the dispatch workflow once.
 on:
   workflow_dispatch:
     inputs:
@@ -15,13 +19,11 @@ permissions:
   actions: write
 jobs:
   wake:
-    # The run gate: closed until the owner sets the COMPANY_ENABLED repository variable to true on setup day
-    # (docs/company/setup-day-checklist.md). Unset or anything else, the job is skipped. It is also the kill switch.
-    if: github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'
+    if: github.repository == 'emiliofp1221-rgb/quad'
     runs-on: ubuntu-latest
     timeout-minutes: 340
     steps:
-      - name: Sleep until the wake time, then start the dispatcher
+      - name: Sleep until the wake time, start the dispatcher, arm the next waker
         env:
           AT: ${{ inputs.at }}
           GH_TOKEN: ${{ github.token }}
@@ -34,4 +36,6 @@ jobs:
           # Never past 5 hours (GitHub stops a job at 6): the dispatcher it starts arms the next waker.
           if [ "$wait" -gt 18000 ]; then wait=18000; fi
           if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
-          gh workflow run dispatch.yml --repo "$REPO" --ref main
+          gh workflow run dispatch.yml --repo "$REPO" --ref main || echo "::warning::could not start the dispatcher"
+          # Last, because starting it cancels this run (one waker at a time): everything above is already done.
+          gh workflow run wake.yml --repo "$REPO" --ref main -f at="$(date -u -d '+60 minutes' +%Y-%m-%dT%H:%M:%SZ)"

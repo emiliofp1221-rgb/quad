@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES, msg, callTool } from './helpers.js';
-import { runShift, MAX_INFRA, sandboxSettings, jobLimits, type ShiftDeps } from '../src/shift.js';
+import { runShift, MAX_INFRA, sandboxSettings, jobLimits, nestedClaude, type ShiftDeps } from '../src/shift.js';
 import type { SDKMessage, Options } from '@anthropic-ai/claude-agent-sdk';
 import type { OfficeTool } from '../src/office.js';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
@@ -43,6 +43,40 @@ describe('runShift', () => {
     expect((await sql.q<{ state: string }>('select state from jobs where id = 2'))[0].state).toBe('done');
     expect((await sql.q<{ state: string }>("select state from employees where id = 'release-manager'"))[0].state).toBe('off');
     expect(lines).toEqual(['shift summary: role=engine kind=release item=#1 outcome=done turns=0 tokens=0 cost=$0']);
+  });
+
+  it('a release run that breaks in the engine itself ends the job as failed, frees the release manager and says so once', async () => {
+    await sql.q("insert into work_items (kind, title, stage, author) values ('idea','t','checks','ceo')");
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at, work_item) values ('release-manager','release',10,'running','release-manager', now(), 1)");
+    await sql.q("insert into employees (id, role, state) values ('release-manager','release-manager','queued')");
+    // No release-manager role: the alert about the missing item is all runEngineJob does, so break the notebook under it.
+    const broken = { ...sql, q: (async (text: string, params?: unknown[]) => { if (/from work_items where id/.test(text)) throw new Error('notebook unreachable'); return sql.q(text, params); }) as typeof sql.q };
+    const out = await runShift({ ...(await deps(async function* () { yield msg.result(); }, { log: () => {} })), sql: broken }, 2);
+    expect(out).toBe('error');
+    expect((await sql.q<{ state: string; note: string }>('select state, note from jobs where id = 2'))[0]).toMatchObject({ state: 'failed', note: expect.stringMatching(/notebook unreachable/) });
+    expect((await sql.q<{ state: string }>("select state from employees where id = 'release-manager'"))[0].state).toBe('off');
+    expect(await sql.q("select 1 from messages where kind = 'alert' and body like 'Job 2 (release of #1) failed.%'")).toHaveLength(1);
+  });
+
+  it("holds a release while the owner has the company paused, without counting a try", async () => {
+    await sql.q("insert into work_items (kind, title, stage, author, owner, branch, pr) values ('idea','t','checks','ceo','engineer-1','w/1-t',7)");
+    await sql.q("insert into jobs (role, kind, priority, state, employee, started_at, work_item) values ('release-manager','release',10,'running','release-manager', now(), 1)");
+    await sql.q('update settings set paused = true where id = 1');
+    let released = false;
+    const out = await runShift(await deps(async function* () { yield msg.result(); }, { release: async () => { released = true; return 'Released.'; }, log: () => {} }), 2);
+    expect(out).toBe('gated');
+    expect(released).toBe(false);
+    expect((await sql.q<{ state: string; attempts: number }>('select state, attempts from jobs where id = 2'))[0]).toEqual({ state: 'queued', attempts: 0 });
+  });
+
+  it('finds a .claude folder planted below the top of the clone, and leaves the top-level one alone', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'quad-nested-'));
+    await mkdir(join(dir, '.claude', 'skills', 'quad-testing'), { recursive: true });
+    await mkdir(join(dir, 'src', 'app'), { recursive: true });
+    expect(nestedClaude(dir)).toBeNull();
+    await mkdir(join(dir, 'src', 'app', '.claude', 'skills', 'quad-testing'), { recursive: true });
+    expect(nestedClaude(dir)).toBe(join(dir, 'src', 'app', '.claude'));
+    expect(nestedClaude(join(dir, 'missing'))).toBeNull();
   });
 
   it('hands a release the engine could not finish to the release manager, as a release-review job', async () => {

@@ -55,8 +55,8 @@ describe('nightly duplicate detection', () => {
     expect(await findDuplicates({ sql, env, now, api })).toEqual({ checked: 2, posted: 2 });
     const msgs = await sql.q('select work_item, author, kind, body from messages order by id');
     expect(msgs).toEqual([
-      { work_item: 3, author: 'engine', kind: 'note', body: 'Possible duplicate of #1: Both are about signing in on iOS Safari.' },
-      { work_item: 4, author: 'engine', kind: 'note', body: 'Possible duplicate of #1: item 1 is not new' },
+      { work_item: 3, author: 'engine', kind: 'note', body: 'Possible duplicate of #1: an automatic check suggests it, and the product manager decides. Its reason, quoted: "Both are about signing in on iOS Safari."' },
+      { work_item: 4, author: 'engine', kind: 'note', body: 'Possible duplicate of #1: an automatic check suggests it, and the product manager decides. Its reason, quoted: "item 1 is not new"' },
     ]);
     // Nothing is closed or rejected.
     expect(await sql.q("select id from work_items where stage in ('rejected','parked')")).toEqual([]);

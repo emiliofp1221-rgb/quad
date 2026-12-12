@@ -87,7 +87,8 @@ describe('workflows', () => {
     expect(Object.keys(w.on)).toEqual(['workflow_dispatch']);
     expect(w.concurrency).toEqual({ group: 'wake', 'cancel-in-progress': true });
     expect(w.permissions).toEqual({ actions: 'write' });
-    expect(j.if).toBe("github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'");
+    // Not behind the company's switch: what it starts is, and the chain must survive the switch going off and on.
+    expect(j.if).toBe("github.repository == 'emiliofp1221-rgb/quad'");
     expect(j['timeout-minutes']).toBeLessThan(360);
     const s = j.steps[0];
     expect(j.steps).toHaveLength(1);
@@ -95,7 +96,10 @@ describe('workflows', () => {
     expect(s.run).not.toMatch(/\$\{\{/);
     expect(s.run).toMatch(/=~ \^\[0-9\]\{4\}/);
     expect(s.run).toMatch(/if \[ "\$wait" -gt 18000 \]; then wait=18000; fi/);
-    expect(s.run).toMatch(/gh workflow run dispatch\.yml --repo "\$REPO" --ref main\s*$/);
+    // It starts the dispatcher, then (last: this cancels the run) its own successor an hour out, whatever the first did.
+    expect(s.run).toMatch(/gh workflow run dispatch\.yml --repo "\$REPO" --ref main \|\| echo/);
+    expect(s.run).toMatch(/gh workflow run wake\.yml --repo "\$REPO" --ref main -f at="\$\(date -u -d '\+60 minutes' \+%Y-%m-%dT%H:%M:%SZ\)"\s*$/);
+    expect(s.run!.indexOf('wake.yml')).toBeGreaterThan(s.run!.indexOf('dispatch.yml'));
     expect(await raw('wake.yml')).not.toMatch(/secrets\./);
   });
 

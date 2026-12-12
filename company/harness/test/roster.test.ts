@@ -17,8 +17,9 @@ const HANDBOOK = new URL('../../HANDBOOK.md', import.meta.url);
 const SKILLS_DIR = new URL('../../../.claude/skills/', import.meta.url);
 /** A role's job description, in words (about 600 tokens): it is sent, cached, on every turn of every shift. */
 const MAX_PROMPT_WORDS = 450;
-/** The whole appended system prompt (handbook, shift rules, role), in characters: about 4,500 tokens. */
-const MAX_SYSTEM_CHARS = 18_000;
+/** The whole appended system prompt (handbook, shift rules, role), in characters: about 4,700 tokens. Raised from 18,000
+ *  on 2026-12-12 for the rule on who writes a briefing's headings and the handbook's lines on the new roles and flow. */
+const MAX_SYSTEM_CHARS = 18_800;
 
 const roster = async () => {
   const { roles, errors } = await loadRoles(ROLES_DIR);

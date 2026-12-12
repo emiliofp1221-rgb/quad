@@ -58,7 +58,8 @@ export async function findDuplicates(d: CreditsDeps): Promise<{ checked: number;
     const had = await d.sql.q("select 1 from messages where work_item = $1 and author = 'engine' and starts_with(body, $2) limit 1", [newer, head]);
     if (had.length) continue;
     await d.sql.q("insert into messages (work_item, author, kind, body) values ($1, 'engine', 'note', $2)",
-      [newer, `${head} ${flat(p.reason, 300) || 'no reason given'}`]);
+      // The reason is a model's reading of what employees wrote: quoted, so it never reads as the engine's own word.
+      [newer, `${head} an automatic check suggests it, and the product manager decides. Its reason, quoted: "${flat(p.reason, 300).replace(/"/g, "'") || 'none given'}"`]);
     posted++;
   }
   return { checked: fresh.length, posted };

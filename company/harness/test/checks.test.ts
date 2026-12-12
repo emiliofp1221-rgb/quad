@@ -56,7 +56,10 @@ describe('checks', () => {
   it('flags the Claude settings every later shift loads: .claude/** and .mcp.json, whatever their case', () => {
     const paths = ['.claude/settings.json', '.claude/skills/review/SKILL.md', '.claude/settings.local.json', '.mcp.json', '.CLAUDE/Settings.json', '.MCP.json'];
     expect(touchesLocked(paths.map(p => f(p)))).toEqual(paths);
-    expect(touchesLocked([f('docs/.claude-notes.md'), f('src/mcp.json'), f('CLAUDE.md')])).toEqual([]);
+    expect(touchesLocked([f('docs/.claude-notes.md'), f('src/mcp.json'), f('docs/claude.md.txt')])).toEqual([]);
+    // CLAUDE.md is loaded as instructions by every later shift on the branch, reviewers included: at any depth, any case.
+    const notes = ['CLAUDE.md', 'CLAUDE.local.md', 'src/app/CLAUDE.md', 'docs/claude.md'];
+    expect(touchesLocked(notes.map(p => f(p)))).toEqual(notes);
   });
 
   it('every changed file owes code review, docs and dotfiles included', () => {

@@ -94,6 +94,8 @@ const numbers = (s: string) => new Set((s.match(NUM) ?? []).map(x => x.replace(/
 /** True when the text is short enough and every number in it appears in the facts. */
 export function digestOk(text: string, facts: string): boolean {
   if (!text.trim() || text.trim().split(/\s+/).length > MAX_WORDS) return false;
+  // Plain words only: no link, address or markup can ride to the owner on text a model wrote from employees' titles.
+  if (/https?:|www\.|\]\(|[<>`]|\b[\w-]+\.(com|net|org|io|dev|app|co)\b/i.test(text)) return false;
   const allowed = numbers(facts);
   return [...numbers(text)].every(n => allowed.has(n));
 }

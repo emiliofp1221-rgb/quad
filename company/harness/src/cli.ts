@@ -50,7 +50,7 @@ try {
   switch (cmd) {
     case 'dispatch':
       // The roster first, so the dashboard shows every employee; written only when the role files changed.
-      if (await seedRoster(sql, roles)) console.log('seeded the roster from company/roles');
+      if (await seedRoster(sql, roles).catch(e => { console.error(`could not seed the roster: ${String(e).slice(0, 200)}`); return false; })) console.log('seeded the roster from company/roles');
       console.log(JSON.stringify(await dispatch({ sql, gh, roles, roleErrors: errors, cfg, liveUrl: env.LIVE_URL || undefined })));
       break;
     case 'shift': {
