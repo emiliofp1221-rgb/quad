@@ -46,7 +46,7 @@ test.afterAll(async () => {
 async function signup(page: Page, name: string, email: string) {
   await page.getByPlaceholder('Jordan Rivera').fill(name)
   await page.getByPlaceholder('you@example.com').fill(email)
-  await page.getByPlaceholder('At least 8 characters').fill(PASSWORD)
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   // The 13+ attestation is a hard gate — without it "Create account" no-ops.
   await page.locator('.field-check input[type=checkbox]').check()
   await page.getByRole('button', { name: 'Create account' }).click()
@@ -160,7 +160,7 @@ test.describe('sign-up journeys (need the local test database)', () => {
     // Student signs back in
     await page.goto('/login')
     await page.getByPlaceholder('you@example.com').fill(studentEmail)
-    await page.getByPlaceholder('••••••••').fill(PASSWORD)
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: 'Sign in' }).click()
     await expect(page.locator('.brief-headline')).toBeVisible()
 

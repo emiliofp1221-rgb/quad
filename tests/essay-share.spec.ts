@@ -86,7 +86,7 @@ test('share link: guest joins, comments, student sees it, revoke ends access', a
   // Student creates a share link from the editor.
   await page.goto('/login')
   await page.getByPlaceholder('you@example.com').fill(studentEmail)
-  await page.getByPlaceholder('••••••••').fill(PASSWORD)
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL(/\/app/, { timeout: 15_000 })
   await page.goto(`/app/essays/${essayId}`)

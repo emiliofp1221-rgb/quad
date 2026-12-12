@@ -1363,6 +1363,22 @@ button.row:hover,
 .linkish:hover { text-decoration: underline; text-underline-offset: 3px; }
 .linkish.danger { color: var(--danger); }
 
+/* A link or button inside a sentence: underlined so it doesn't rely on colour (#11). */
+.inline-link {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text-brand);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.inline-link:hover { text-decoration-thickness: 2px; }
+.inline-link:disabled { opacity: 0.5; cursor: not-allowed; }
+
 .golink {
   font-size: var(--text-sm);
   font-weight: 570;

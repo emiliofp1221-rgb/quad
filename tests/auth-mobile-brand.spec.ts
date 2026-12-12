@@ -125,7 +125,7 @@ test('/login?next= still lands on the next path after signing in', async ({ page
   await page.setViewportSize({ width: 375, height: 667 })
   await page.goto(`/login?next=${encodeURIComponent('/pricing')}`)
   await page.getByPlaceholder('you@example.com').fill('someone@quadtest.dev')
-  await page.getByPlaceholder('••••••••').fill('quadtest123')
+  await page.getByLabel('Password', { exact: true }).fill('quadtest123')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).toHaveURL(/\/pricing$/)
 })
