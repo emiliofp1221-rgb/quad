@@ -127,6 +127,8 @@ async function stubParentSession(page: Page) {
     const req = route.request()
     const url = req.url()
     const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
+    // An email account confirmed 13+ at sign-up (#13).
+    if (url.includes('/rest/v1/rpc/age_confirmed')) return route.fulfill({ status: 200, contentType: 'application/json', body: 'true' })
     if (url.includes('/rest/v1/profiles') && req.method() === 'GET') {
       const profile = { id: userId, name: 'Pat Parent', role_hint: 'parent', onboarded: false }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(single ? profile : [profile]) })

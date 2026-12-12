@@ -171,6 +171,8 @@ async function setup(page: Page, opts: { owned: boolean; joined?: boolean; objec
     }
 
     // ---- PostgREST ----
+    // An email account confirmed 13+ at sign-up (#13).
+    if (path === '/rest/v1/rpc/age_confirmed') return json(route, 200, true)
     if (path === '/rest/v1/rpc/delete_account') {
       fake.rpcCalls++
       return json(route, 200, { deleted_workspaces: opts.owned ? 1 : 0 })
