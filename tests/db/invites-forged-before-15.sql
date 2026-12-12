@@ -105,6 +105,12 @@ insert into invites (workspace_id, created_by, role, label, token, code, code_ex
   -- created_at) would not see a years-long code or link
   ('00000000-0000-0000-0000-00000000aaaa', '00000000-0000-0000-0000-0000000000a1', 'supporter', 'bad_r5_future_code', 'tok_bad_r5a', 'R5AAAA', now() + interval '5 years', now() + interval '5 years', 1, 0, now() + interval '5 years' - interval '1 minute'),
   ('00000000-0000-0000-0000-00000000aaaa', '00000000-0000-0000-0000-0000000000a1', 'supporter', 'bad_r5_future_link', 'tok_bad_r5b', null, null, now() + interval '5 years', 1, 0, now() + interval '5 years' - interval '1 day');
+-- Pre-revoked forgery: a 5-year link the forger revoked themselves before the
+-- fix, so the migration (which only looks at unrevoked rows) passes over it,
+-- meaning to switch it back on afterwards (review #128).
+insert into invites (workspace_id, created_by, role, label, token, expires_at, revoked) values
+  ('00000000-0000-0000-0000-00000000aaaa', '00000000-0000-0000-0000-0000000000a1',
+   'supporter', 'bad_prerevoked_link_long', 'tok_bad_prerevoked', now() + interval '5 years', true);
 
 -- ---------- before the fix ----------
 select t.chk('before: forged invite shows the forged inviter',
@@ -126,9 +132,9 @@ create table t.before as select * from invites;
 
 -- ---------- exactly the bad rows are revoked ----------
 select t.chk('after: revoked set is exactly the seeded bad rows (got: ' ||
-  coalesce((select string_agg(label, ',' order by label) from invites where revoked and label <> 'already_revoked'), '') || ')',
+  coalesce((select string_agg(label, ',' order by label) from invites where revoked and label not in ('already_revoked', 'bad_prerevoked_link_long')), '') || ')',
   (select array_agg(label order by label) from invites where revoked) =
-  array['already_revoked', 'bad_r1_forged_inviter', 'bad_r2_code_long', 'bad_r2_code_many_uses',
+  array['already_revoked', 'bad_prerevoked_link_long', 'bad_r1_forged_inviter', 'bad_r2_code_long', 'bad_r2_code_many_uses',
         'bad_r2_code_no_expiry', 'bad_r2_code_token_long', 'bad_r3_link_long',
         'bad_r4_negative_uses', 'bad_r5_future_code', 'bad_r5_future_link']);
 select t.chk('after: no column other than revoked changed, no row added or removed', not exists (
@@ -195,3 +201,26 @@ select t.chk('done4: a code minted after the fix works',
   t.try_as('00000000-0000-0000-0000-0000000000d1', format('select accept_invite_code(%L)',
     t.info_as('00000000-0000-0000-0000-0000000000a1',
       $s$select public.create_invite_code('00000000-0000-0000-0000-00000000aaaa', 'viewer')$s$) ->> 'code')) = 'ok');
+
+-- ---------- revocation is one-way (review #128) ----------
+-- In the #15 gap the forger is an owner of the workspace, and invites_all_owner
+-- lets an owner update its invites. Un-revoking must be refused, for the rows
+-- this migration revoked and for rows the forger revoked beforehand.
+select t.chk('oneway: owner A cannot un-revoke ' || k || ' through RLS', t.try_as(
+  '00000000-0000-0000-0000-0000000000a1',
+  format('update invites set revoked = false where token = %L', k)) <> 'ok')
+from unnest(array['tok_bad_r1', 'tok_bad_r3', 'tok_bad_r5a', 'tok_bad_prerevoked', 'tok_already_revoked']) k;
+select t.chk('oneway: ' || k || ' still reports revoked after the attempt',
+  get_invite_info(k) = '{"valid": false, "reason": "revoked"}'::jsonb)
+from unnest(array['tok_bad_r1', 'tok_bad_r3', 'tok_bad_prerevoked']) k;
+select t.chk('oneway: code R5AAAA still reports revoked after the attempt',
+  t.info_as('00000000-0000-0000-0000-0000000000d2', $s$select get_invite_code_info('R5AAAA')$s$)
+    = '{"valid": false, "reason": "revoked"}'::jsonb);
+select t.chk('oneway: every revoked row is still revoked',
+  not exists (select 1 from t.after1 a join invites i using (id) where a.revoked and not i.revoked));
+-- The app's own revoke (PeoplePage.tsx:444) still works.
+select t.chk('oneway: owner A can still revoke an honest invite', t.try_as(
+  '00000000-0000-0000-0000-0000000000a1',
+  $s$update invites set revoked = true where token = 'tok_good_link_multi'$s$) = 'ok');
+select t.chk('oneway: the honest invite now reports revoked',
+  get_invite_info('tok_good_link_multi') = '{"valid": false, "reason": "revoked"}'::jsonb);
