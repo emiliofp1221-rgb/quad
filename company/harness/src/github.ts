@@ -12,8 +12,9 @@ export interface GitHubPort {
   /** The branch checked out in the employee's clone. */
   currentBranch(): Promise<string>;
   /** The employee's committed work compared with origin/main, plus whether uncommitted edits exist. Records the inspected commit for pushBranch. */
-  localChanges(): Promise<{ files: ChangedFile[]; diff: string; dirty: boolean; messages: string }>;
-  /** Shift start, before the employee runs. create=true: new branch from origin/main. create=false: the existing remote branch.
+  localChanges(): Promise<{ files: ChangedFile[]; diff: string; dirty: boolean; messages: string; head?: string }>;
+  /** Shift start, before the employee runs. create=true: new branch from origin/main. create=false: the existing remote
+   *  branch, or a new one from origin/main when the remote has no such branch (recorded but never pushed).
    *  Returns the commit checked out, read from the harness clone. */
   checkout(branch: string, create: boolean): Promise<string>;
   /** Pushes the commit the last localChanges() inspected. Never main; only to a `w/` branch or `recordedBranch` (the work item's branch). */
@@ -320,11 +321,16 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
         dirty,
         // Commit messages go to the public repository too, so the secret scan reads them (M2).
         messages: await hgit(['log', '--no-show-signature', '--format=%B', 'origin/main..refs/company/work']),
+        head: (await hgit(['rev-parse', '--verify', 'refs/company/work^{commit}'])).trim(),
       };
     },
-    async checkout(branch, create) {
+    async checkout(branch, wantCreate) {
       checkBranch(branch);
       await fetchMain();
+      // A recorded branch that was never pushed (its shift died before open_change) starts again from main. A remote
+      // that can't be asked still throws: that is infrastructure, not a missing branch.
+      const create = wantCreate
+        || !(await hgit(['ls-remote', '--heads', remote, `refs/heads/${branch}`], true)).trim();
       if (!create) await hgit(['fetch', '--quiet', '--no-tags', remote, `+refs/heads/${branch}:refs/remotes/origin/${branch}`], true);
       if (!existsSync(join(o.workDir, '.git'))) await wgit(['init', '--quiet']);
       const refs = ['main', ...(create ? [] : [branch])].map(b => `+refs/remotes/origin/${b}:refs/remotes/origin/${b}`);
@@ -502,10 +508,12 @@ export function noGitHub(workDir: string): GitHubPort {
         diff: await git(['diff', ...DIFF, 'origin/main...HEAD']),
         dirty: (await git(['status', '--porcelain'])).trim().length > 0,
         messages: await git(['log', '--format=%B', 'origin/main..HEAD']),
+        head: (await git(['rev-parse', 'HEAD'])).trim(),
       };
     },
-    async checkout(branch, create) {
+    async checkout(branch, wantCreate) {
       checkBranch(branch);
+      const create = wantCreate || !(await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false));
       await git(['checkout', '--quiet', ...(create ? ['-B', branch, 'origin/main'] : [branch]), '--']);
       return (await git(['rev-parse', 'HEAD'])).trim();
     },

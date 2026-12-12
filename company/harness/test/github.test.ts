@@ -180,6 +180,41 @@ describe('realGitHub git', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it('a recorded branch that was never pushed is created from main instead of failing the shift (the stuck build)', async () => {
+    // A build shift records w/3-new before anything is pushed; the shift dies; the retry asks for the existing branch.
+    const r = await repos();
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    const main = g(r.origin, 'rev-parse', 'refs/heads/main').trim();
+    expect(await gh.checkout('w/3-new', false)).toBe(main);
+    expect(await gh.currentBranch()).toBe('w/3-new');
+    expect(g(r.work, 'rev-parse', 'HEAD').trim()).toBe(main);
+  });
+
+  it('a recorded branch that is on the remote is still checked out from the remote', async () => {
+    const r = await repos();
+    g(r.work, 'checkout', '--quiet', '-b', 'w/4-x');
+    await writeFile(join(r.work, 'z.ts'), 'export const z = 1;\n');
+    g(r.work, 'add', 'z.ts');
+    g(r.work, 'commit', '--quiet', '-m', 'z');
+    g(r.work, 'push', '--quiet', r.origin, 'HEAD:refs/heads/w/4-x');
+    const tip = g(r.work, 'rev-parse', 'HEAD').trim();
+    g(r.work, 'checkout', '--quiet', 'main');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    expect(await gh.checkout('w/4-x', false)).toBe(tip);
+  });
+
+  it('a failing remote is still an error, not a fresh branch', async () => {
+    const r = await repos();
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: join(r.root, 'gone.git'), fetchFn: fakeApi().fetchFn });
+    await expect(gh.checkout('w/5-x', false)).rejects.toThrow();
+  });
+
+  it('localChanges gives the commit it inspected, so the shift can tell new work from what it checked out', async () => {
+    const r = await repos();
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    expect((await gh.localChanges()).head).toBe(g(r.work, 'rev-parse', 'HEAD').trim());
+  });
+
   it('keeps the token out of git errors', async () => {
     const r = await repos();
     const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: '/nonexistent/repo.git', fetchFn: fakeApi({ token: LONG_TOKEN }).fetchFn });
