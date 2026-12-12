@@ -76,9 +76,8 @@ that port refuses the connection (curl gives `000`, Playwright `ECONNREFUSED`). 
 
 Check the backend first with `with-local-db curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:54321/auth/v1/health`
 (`200` means it is up). When it is up, a backend spec failure is a real failure, not an environment gap. Open bugs
-on those specs: #44 (`e2e`: the local school catalog starts empty until `with-local-db npm run seed`), #40
-(`essay-collab`), #46 (sign-in sometimes hangs on the local backend). The `quad-testing` skill says what to do when
-the backend doesn't answer.
+on those specs: #40 (`essay-collab`), #46 (sign-in sometimes hangs on the local backend). The school catalog is
+seeded automatically (below). The `quad-testing` skill says what to do when the backend doesn't answer.
 
 The school catalog is seeded automatically for local runs. Playwright's `globalSetup` (`tests/global-setup.ts`, set in
 `playwright.config.ts`) loads `supabase/data/schools_catalog_import.csv` into `schools_catalog` before any spec runs,
