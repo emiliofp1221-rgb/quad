@@ -1,6 +1,7 @@
 name: dispatch
 on:
   schedule:
+    # GitHub registers a schedule when this file changes on main; the recreated repo's schedules never fired until it did.
     - cron: '*/10 * * * *'
   workflow_dispatch: {}
 concurrency:
