@@ -198,12 +198,13 @@ test('/privacy has a "Your data" section: Settings labels, a link to Settings, a
   await page.goto('/privacy')
   const section = page.locator('section', { has: page.locator('h2#your-data') })
   await expect(section).toBeVisible()
-  // CEO amended condition 4: the exact Settings labels, taken from SettingsPage so a rename fails here.
+  // CEO amended condition 4: the Settings tab and the buttons people press, checked against
+  // SettingsPage so a rename fails here. Words review #245: one name per thing, so the bolded
+  // names must be the tab and button labels, the same ones the export/deletion sections use.
   const settings = readFileSync(join(process.cwd(), 'src', 'app', 'SettingsPage.tsx'), 'utf8')
-  for (const label of ['Export your data', 'Delete account…']) {
-    expect(settings).toContain(label)
-    await expect(section).toContainText(label)
-  }
+  const bolded = await section.locator('strong').allTextContents()
+  expect(bolded).toEqual(['Your data', 'Download my data', 'Delete account'])
+  for (const label of bolded) expect(settings).toContain(label)
   await expect(section.locator('a[href="/app/settings"]')).toHaveCount(1)
   // Says plainly that no other channel exists, and offers none: no address, no form.
   await expect(section).toContainText(/no other way/i)

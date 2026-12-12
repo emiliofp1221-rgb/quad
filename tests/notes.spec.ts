@@ -41,7 +41,7 @@ test.afterAll(async () => {
 async function signup(page: Page, name: string) {
   await page.getByPlaceholder('Jordan Rivera').fill(name)
   await page.getByPlaceholder('you@example.com').fill(email)
-  await page.getByPlaceholder('At least 8 characters').fill(PASSWORD)
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('checkbox').check() // 13+ age gate (v0.17.0)
   await page.getByRole('button', { name: 'Create account' }).click()
 }

@@ -267,17 +267,15 @@ const SECTIONS: LegalSection[] = [
     body: (
       <>
         <p>
-          If you have a Quad account, you can download or delete your data yourself in{' '}
+          If you have a Quad account, you can download or delete your data yourself. In{' '}
           <Link to="/app/settings" className="inline-link">
             Settings
           </Link>
-          : use <strong>Export your data</strong> for a copy, and <strong>Delete account…</strong>{' '}
-          to delete your account. The sections above say what each one covers.
+          , open <strong>Your data</strong>: choose <strong>Download my data</strong> for a copy, or{' '}
+          <strong>Delete account</strong> to delete your account. The sections above say what each
+          one covers.
         </p>
-        <p>
-          Quad has no other way to make a privacy request yet. There is no email address or form
-          for it.
-        </p>
+        <p>There is no other way to make a privacy request yet. Quad has no email address or form for it.</p>
       </>
     ),
   },

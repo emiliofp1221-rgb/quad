@@ -2705,6 +2705,15 @@
   align-self: center;
 }
 
+/* Below 900px ui.css turns `.row` into a wrapping flex row and gives its first
+   child `flex: 1 1 100%` (the title owns the first line). A row that LEADS with
+   an avatar keeps the avatar a 24px circle and gives the first line to the
+   name beside it instead; the trailing tag or time flows beneath (#36). */
+@media (max-width: 900px) {
+  .row > .ed-ava:first-child { flex: 0 0 auto; }
+  .row > .ed-ava:first-child + * { flex: 1 1 calc(100% - 36px); min-width: 0; }
+}
+
 .sm-settled {
   color: var(--text-muted);
   text-decoration: line-through;

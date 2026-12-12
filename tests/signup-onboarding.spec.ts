@@ -74,7 +74,7 @@ async function stubBackend(page: Page) {
 async function fillSignup(page: Page, ageOk: boolean) {
   await page.getByPlaceholder('Jordan Rivera').fill('Hana Handoff')
   await page.getByPlaceholder('you@example.com').fill(EMAIL)
-  await page.getByPlaceholder('At least 8 characters').fill('quadtest123')
+  await page.getByLabel('Password', { exact: true }).fill('quadtest123')
   if (ageOk) await page.getByRole('checkbox').check()
   await page.getByRole('button', { name: 'Create account' }).click()
 }

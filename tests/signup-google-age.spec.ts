@@ -158,7 +158,7 @@ test('/signup: a non-age error stays when the box is ticked', async ({ page }) =
   )
   await page.getByPlaceholder('Jordan Rivera').fill('Sam Student')
   await page.getByPlaceholder('you@example.com').fill('sam@quadtest.dev')
-  await page.getByPlaceholder('At least 8 characters').fill('quadtest123')
+  await page.getByLabel('Password', { exact: true }).fill('quadtest123')
   await age.check()
   await page.getByRole('button', { name: 'Create account' }).click()
   await expect(alert).toHaveText(AUTH_MESSAGES.alreadyRegistered)

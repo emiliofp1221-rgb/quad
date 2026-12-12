@@ -10,6 +10,7 @@
  * and the spec runs without a backend.
  */
 import { test, expect, type Page } from '@playwright/test'
+import { AUTH_MESSAGES } from '../src/auth/authErrors'
 const PASSWORD = 'quadtest123'
 
 /** Count text added inside the alert region, so a repeat announcement is visible to the test. */
@@ -50,7 +51,7 @@ test('login: a wrong password is announced, again on repeat, and described on th
   await expect(alert).toHaveCount(1)
   await expect(alert).toHaveText('')
   const emailInput = page.getByPlaceholder('you@example.com')
-  const pwInput = page.getByPlaceholder('••••••••')
+  const pwInput = page.getByLabel('Password', { exact: true })
   await expect(emailInput).not.toHaveAttribute('aria-describedby', /.+/)
   await expect(pwInput).not.toHaveAttribute('aria-describedby', /.+/)
   // Nothing new shows on screen while there is no error.
@@ -61,7 +62,8 @@ test('login: a wrong password is announced, again on repeat, and described on th
   await pwInput.fill('wrong-password')
   await page.getByRole('button', { name: 'Sign in' }).click()
 
-  await expect(alert).toHaveText(/Invalid login credentials/)
+  // The backend's raw text is translated into Quad's words (src/auth/authErrors.ts).
+  await expect(alert).toHaveText(AUTH_MESSAGES.invalidCredentials)
   await expect(alert).toHaveClass(/auth-error/)
   await expect(alert).toBeVisible()
   const id = await alert.getAttribute('id')
@@ -73,7 +75,7 @@ test('login: a wrong password is announced, again on repeat, and described on th
   // Same wrong password again: the same text must be announced again.
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect.poll(() => alertAdds(page)).toBe(2)
-  await expect(alert).toHaveText(/Invalid login credentials/)
+  await expect(alert).toHaveText(AUTH_MESSAGES.invalidCredentials)
 })
 
 test('signup: the 13+ age-gate error is announced each time', async ({ page }) => {
@@ -91,7 +93,9 @@ test('signup: the 13+ age-gate error is announced each time', async ({ page }) =
   await expect.poll(() => alertAdds(page)).toBe(1)
   const id = await alert.getAttribute('id')
   await expect(page.getByPlaceholder('you@example.com')).toHaveAttribute('aria-describedby', id!)
-  await expect(page.getByPlaceholder('At least 8 characters')).toHaveAttribute('aria-describedby', id!)
+  // On sign-up the password is also described by its rule (#11), so the error id is one of two.
+  const pwDescribedBy = await page.getByLabel('Password', { exact: true }).getAttribute('aria-describedby')
+  expect(pwDescribedBy?.split(' ')).toContain(id!)
 
   // The same message again is announced again.
   await create.click()
@@ -139,7 +143,7 @@ test('onboarding: a bad invite link is announced and wired to its input', async 
   await stubParentSession(page)
   await page.goto('/login')
   await page.getByPlaceholder('you@example.com').fill('parent@quadtest.dev')
-  await page.getByPlaceholder('••••••••').fill(PASSWORD)
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL((u) => !u.pathname.startsWith('/login'))
   await page.goto('/onboarding')

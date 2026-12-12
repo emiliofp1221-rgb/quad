@@ -15,6 +15,8 @@ import { useWorkspace } from '../lib/workspace-context'
 import { createInvite, inviteLink, parseInviteToken } from '../lib/invites'
 import { counselorInviteLink, createCounselorInvite, listCounselorInvites } from '../lib/billing'
 import { QuadMark } from '../components/QuadMark'
+import { PAGE_TITLES } from '../lib/auth-copy'
+import { usePageTitle } from '../lib/usePageTitle'
 import { useToast } from '../components/ui'
 import type { Profile } from '../lib/types'
 
@@ -29,6 +31,7 @@ const ROLE_OPTIONS: Array<{ value: RoleHint; icon: React.ReactNode; label: strin
 
 export default function OnboardingPage() {
   const navigate = useNavigate()
+  usePageTitle(PAGE_TITLES.onboarding)
   const toast = useToast()
   const { session, profile, refreshProfile, refreshMemberships, setWsId } = useWorkspace()
   const [step, setStep] = useState(0)
@@ -305,7 +308,7 @@ export default function OnboardingPage() {
               <p className="u-sm u-muted">
                 A student invited <em>you</em> to their workspace instead?{' '}
                 <button
-                  style={{ color: 'var(--moss)', fontWeight: 600 }}
+                  type="button" className="inline-link"
                   onClick={() => goToStep(3)}
                 >
                   Paste their link
@@ -350,7 +353,7 @@ export default function OnboardingPage() {
                 No link yet? Ask your student to open <strong>People → Invite</strong> in
                 their workspace. You can also{' '}
                 <button
-                  style={{ color: 'var(--moss)', fontWeight: 600 }}
+                  type="button" className="inline-link"
                   onClick={finish}
                   disabled={busy}
                 >
@@ -360,7 +363,7 @@ export default function OnboardingPage() {
                   <>
                     {' '}or{' '}
                     <button
-                      style={{ color: 'var(--moss)', fontWeight: 600 }}
+                      type="button" className="inline-link"
                       onClick={() => goToStep(1)}
                     >
                       go back to inviting a student
@@ -445,7 +448,7 @@ export default function OnboardingPage() {
               <p className="u-sm u-muted">
                 Signed in as <strong>{session?.user.email}</strong> — signing back in later
                 brings you straight here.{' '}
-                <button style={{ color: 'var(--moss)', fontWeight: 600 }} onClick={signOut}>
+                <button type="button" className="inline-link" onClick={signOut}>
                   Sign out
                 </button>
                 .
