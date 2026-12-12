@@ -43,7 +43,8 @@ The mission doesn't change. The CEO decides how to pursue it and writes that dow
 | | **User tester** | Uses the live Quad as a student or a counselor, and reports problems and ideas. |
 | Legal | **Counsel** | Privacy, student-data rules, terms of use, email rules. Writes drafts, not legal advice. |
 | | **Claims checker** | Makes sure the website and app promise only what Quad really does. |
-| Operations | **Release manager** | Puts approved changes live, updates the database, checks the live site, undoes anything that breaks. |
+| Operations | **Release manager** | Handles releases the engine couldn't finish, and undoes anything that breaks. Routine releases run on their own. |
+| | **Build steward** | Runs every test on main each week, finds stale and flaky tests and dependency advisories, and files each problem as a bug. |
 | | **Site watcher** | Watches the live site and database for errors and slowdowns, and files them as work. |
 | People | **HR lead** | Reviews how employees perform, and proposes new, changed or retired roles. |
 
@@ -85,7 +86,7 @@ Search the board before you file. An idea or bug with the same title as an open 
 - what is out of scope
 - who it affects: students, counselors, guests
 
-Every condition of approval appears in the plan.
+Every condition of approval appears in the plan. It ends with "Expected signal: …": what we expect to see once it is live.
 
 For medium and large work, the architect adds how it will be built, what changes in the database, the risks, and which checks it will owe. Large work is split into small pieces that each ship on their own. When a piece needs other work items live first, the architect names them as its dependencies, and it is not released before they are.
 
@@ -99,6 +100,7 @@ After two rounds of critique, the critic either approves or names exactly what b
 **4.7 Build.** An engineer builds the change on its own branch:
 - in small commits
 - with tests that would fail if the change were wrong
+- merged with the current `main` and tested again before it is opened; reviewers judge it that way
 
 A database change comes with the matching safety checks for who can read and write what.
 
@@ -150,8 +152,9 @@ A reviewer only judges its own area. "Couldn't check" counts as a block, never a
 ## 7. Building on Quad
 
 - Quad's code lives in this repository. The live site updates whenever a change reaches `main`.
-- Only the release manager puts changes on `main`, and only through the release tool.
-- Database changes ship as numbered files in `supabase/migrations/`. Each one adds to the database, and only the release manager applies them.
+- Changes reach `main` only through the release tool: the engine's own release, or the release manager's.
+- Database changes ship as numbered files in `supabase/migrations/`. Each one only adds to the database and can't change rows that exist; only the release tool applies them.
+- `docs/quad/field-guide.md` is the map of Quad's code: keep it true. `.claude/skills/` holds how we test, migrate, review and pitch.
 - The company's own engine (`company/harness/`) and the GitHub workflows can't be changed by any employee. Only the owner changes them.
 - Secrets are never read, printed, copied or committed. An employee who sees one stops and files a security problem.
 
@@ -165,8 +168,10 @@ A reviewer only judges its own area. "Couldn't check" counts as a block, never a
 | Weekly | CEO, product manager, chief of staff | Plan the week. Choose the order of approved work. |
 | Weekly | Everyone who shipped | Look back: what broke, what slowed us down, and what to change. |
 | Weekly | User tester | A full pass through Quad as a student, then as a counselor. |
+| Weekly | Build steward | The health of main: every test, advisories, the field guide. |
 | Monthly | CEO and leads | Strategy: revisit the roadmap and parked ideas. |
 | Monthly | HR lead | Performance reviews, plus proposed role changes. |
+| Monthly | Product manager | Outcomes: did what shipped do what its plan expected? |
 | Quarterly | Security, accessibility, counsel, claims checker, design critic | Full audits. Each one ends in pitches, never in direct changes. |
 
 ## 9. Company records
