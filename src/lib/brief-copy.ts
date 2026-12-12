@@ -224,6 +224,47 @@ export const PEOPLE_SOLO = {
   to: '/app/people',
 } as const
 
+/* ------------------------------------------------------------------ *
+ * The student headline when the desk below has nothing open (#49).
+ *
+ * The all-clear headline, its deck and a FLOURISH.allClear line are for
+ * that state only: every lane item done. A desk that is settled but still
+ * has one open item gets one of the OPEN_DESK pairs instead.
+ * ------------------------------------------------------------------ */
+
+export const ALL_CLEAR = {
+  headline: (firstName: string): string => `Everything that needed you today is done, ${firstName}.`,
+  deck: 'The notes are answered, nothing is late, and the list is sorted.',
+} as const
+
+export const OPEN_DESK = {
+  /** Someone asked the student to read something. */
+  asks: {
+    headline: 'Nothing is late. Someone is waiting on your read.',
+    deck: 'The list is sorted and no writing is open, so that read is the one thing left today.',
+  },
+  /** Schools are on the list, but nothing has a date yet. */
+  undated: {
+    headline: 'The list is sorted. None of it has a date yet.',
+    deck: 'Once the first deadline is in, Today can tell you what is close and what can wait.',
+  },
+  /** A read the student asked for hasn't come back. */
+  nudge: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'The one loose end is a read you asked for that hasn’t come back yet.',
+  },
+  /** The student is the only member of the workspace. */
+  solo: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'One thing is still open: who else should see all this.',
+  },
+  /** Any other open item. Kept so the all-clear is never the fallback. */
+  other: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'One thing below is still open.',
+  },
+} as const
+
 export const PEOPLE_CLEAR = {
   body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
   action: 'Open messages',

@@ -21,7 +21,7 @@
  */
 import {
   andList, cap, conditions, decayed, FLOURISH, flourishAllowed, pick, plural,
-  LATE_ACTION, PEOPLE_CLEAR, PEOPLE_SOLO, spell, todayKey, TURNS,
+  ALL_CLEAR, LATE_ACTION, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO, spell, todayKey, TURNS,
 } from './brief-copy'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
@@ -480,13 +480,27 @@ export function composeBrief(input: BriefInput): Brief {
   } else if (unsorted.length > 0) {
     headline = 'Nothing is late, and nobody is waiting on you.'
     deck = `A good evening to argue with your own list — ${plural(unsorted.length, 'school')} still ${unsorted.length === 1 ? 'needs' : 'need'} sorting.`
-  } else {
-    headline = `Everything that needed you today is done, ${input.firstName}.`
-    deck = 'The notes are answered, nothing is late, and the list is sorted.'
+  } else if (liveItems === 0) {
+    /* THE ALL-CLEAR ONLY OVER AN EMPTY DESK (#49). Reaching this point means
+       nothing is late, no writing is open and the list is sorted — but a lane
+       can still be open (an ask, a solo workspace, nothing dated yet). */
+    headline = ALL_CLEAR.headline(input.firstName)
+    deck = ALL_CLEAR.deck
     // The one place a flourish may fire — a rare state, behind the tone gate.
     if (flourishAllowed({ overdue: overdue.length, peopleWaiting, lastFlourishOn: input.lastFlourishOn, today })) {
       headline = `${headline} ${pick(FLOURISH.allClear, `${seedBase}:flourish`)}`
     }
+  } else {
+    // Someone waiting outranks a first date; a first date outranks a nudge
+    // or an invite, which are the student's own call.
+    const workOpen = items.some((i) => i.lane === 'work' && !i.done)
+    const open = input.incomingAsks > 0 ? OPEN_DESK.asks
+      : workOpen && input.dated.length === 0 ? OPEN_DESK.undated
+      : staleAsk ? OPEN_DESK.nudge
+      : input.othersInWorkspace === 0 ? OPEN_DESK.solo
+      : OPEN_DESK.other
+    headline = open.headline
+    deck = open.deck
   }
 
   const fresh = input.schools.length === 0 && input.essays.length === 0 && dated.length === 0
