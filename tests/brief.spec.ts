@@ -396,8 +396,11 @@ test('a UC PIQ is eligible for the shuffle', () => {
 test('activity drafts are not counted as application writing', () => {
   const b = composeBrief(base({
     essays: [essay({ id: 'act', kind: 'activity', activity_entry_id: 'e1', status: 'drafting' })],
+    // The base school has a round_date, so (as fetchDatedItems would) it is dated.
+    dated: datedFrom([school()]),
   }))
   const work = b.items.find((i) => i.lane === 'work')!
+  expect(work.eyebrow).toBe('Next up')
   expect(work.done).toBe(true)
 })
 
@@ -497,4 +500,100 @@ test('a late to-do with no school offers the to-dos, a late checklist item keeps
   const req = late({ kind: 'requirement', schoolId: 's1', schoolName: 'Tufts University', link: '/app/schools/s1' })
   expect(req.action?.label).toBe(LATE_ACTION.checklist)
   expect(req.action?.to).toBe('/app/schools/s1')
+})
+
+/* ---------------- 5c. "Next up" is not done for a student who has never dated anything (#39) ----------------
+   Lane 2 fell through to its last branch — DONE, "Nothing is dated" — both for a
+   brand-new student and for one whose dated items were all finished. The first
+   is a false DONE; the second was a false sentence. */
+
+const workItem = (b: ReturnType<typeof composeBrief>) => b.items.find((i) => i.lane === 'work')!
+const shapeItem = (b: ReturnType<typeof composeBrief>) => b.items.find((i) => i.lane === 'shape')!
+const linksOf = (i: { action?: { to?: string }; alt?: { to?: string }; body: Array<string | { to: string }> }) => [
+  i.action?.to, i.alt?.to, ...i.body.map((s) => (typeof s === 'string' ? undefined : s.to)),
+].filter(Boolean)
+
+/** A list school's dated item, built the way fetchDatedItems builds it
+    (src/lib/deadlines.ts, the round_date loop). */
+const roundItem = (s: ListSchool): BriefInput['dated'][number] => ({
+  id: `round-${s.id}`, rowId: s.id, date: s.round_date!, title: `${s.name} — Early decision deadline`,
+  kind: 'round', schoolId: s.id, schoolName: s.name,
+  done: s.app_status === 'submitted' || s.app_status === 'decided', link: `/app/schools/${s.id}`,
+})
+const datedFrom = (schools: ListSchool[]) => schools.filter((s) => s.round_date).map(roundItem)
+
+test('never dated, no schools: Next up is not done, talks about dates, and opens the list', async () => {
+  const { NEXT_UNDATED } = await import('../src/lib/brief-copy')
+  const b = composeBrief(base({ schools: [], essays: [], dated: [] }))
+  const w = workItem(b)
+  expect(w.eyebrow).toBe('Next up')
+  expect(w.done).toBeFalsy()
+  expect(bodyText(w)).toBe(NEXT_UNDATED.bodyNoSchools)
+  expect(w.action?.label).toBe(NEXT_UNDATED.listAction)
+  expect(w.action?.to).toBe(NEXT_UNDATED.listTo)
+  // Lane 3 already asks for the first school; lane 2 must not ask again.
+  const s = shapeItem(b)
+  expect(w.action?.label).not.toBe(s.action?.label)
+  expect(bodyText(w)).not.toBe(bodyText(s))
+})
+
+test('never dated, with schools: Next up opens the first undated school in list order', async () => {
+  const { NEXT_UNDATED } = await import('../src/lib/brief-copy')
+  const schools = [
+    school({ id: 'late', position: 3, round_date: null }),
+    school({ id: 'first', position: 1, round_date: null }),
+    school({ id: 'mid', position: 2, round_date: null }),
+  ]
+  const w = workItem(composeBrief(base({ schools, dated: datedFrom(schools) })))
+  expect(w.eyebrow).toBe('Next up')
+  expect(w.done).toBeFalsy()
+  expect(bodyText(w)).toBe(NEXT_UNDATED.bodySchools)
+  expect(w.action?.label).toBe(NEXT_UNDATED.setAction)
+  expect(w.action?.to).toBe('/app/schools/first')
+})
+
+test('never dated is judged before the done filter: all dated items done stays done, with true copy', async () => {
+  const { NEXT_UNDATED, NEXT_ALL_DONE } = await import('../src/lib/brief-copy')
+  const schools = [
+    school({ id: 'a', position: 0, round_date: '2026-11-01', app_status: 'submitted' }),
+    school({ id: 'b', position: 1, round_date: '2026-10-01', app_status: 'decided' }),
+  ]
+  const dated = [
+    ...datedFrom(schools),
+    { id: 't', rowId: 't', date: '2026-12-01', title: 'Thank-you note', kind: 'task' as const, link: '/app/planner', done: true },
+  ]
+  const w = workItem(composeBrief(base({ schools, dated })))
+  expect(w.eyebrow).toBe('Next up')
+  expect(w.done).toBe(true)
+  expect(bodyText(w)).toBe(NEXT_ALL_DONE.body)
+  expect(bodyText(w)).not.toBe(NEXT_UNDATED.bodySchools)
+  expect(bodyText(w)).not.toBe(NEXT_UNDATED.bodyNoSchools)
+})
+
+test('no lane-2 branch changed by #39 links to the planner', () => {
+  const cases = [
+    base({ schools: [], essays: [], dated: [] }),
+    base({ schools: [school({ round_date: null })], dated: [] }),
+    base({ dated: [{ id: 'd', rowId: 'd', date: '2026-12-01', title: 'X', kind: 'task', link: '/app/planner', done: true }] }),
+  ]
+  for (const c of cases) expect(linksOf(workItem(composeBrief(c)))).not.toContain('/app/planner')
+})
+
+test('setting a round_date moves lane 2 to Next up with that date; a past date makes it late', async () => {
+  const { NEXT_UNDATED } = await import('../src/lib/brief-copy')
+  const before = [school({ id: 's1', name: 'Tufts University', position: 0, round_date: null })]
+  const w0 = workItem(composeBrief(base({ schools: before, dated: datedFrom(before) })))
+  expect(w0.action?.to).toBe('/app/schools/s1')
+  expect(w0.done).toBeFalsy()
+
+  const future = [{ ...before[0], round_date: '2026-11-01' }]
+  const w1 = workItem(composeBrief(base({ schools: future, dated: datedFrom(future) })))
+  expect(w1.eyebrow).toBe('Next up')
+  expect(bodyText(w1)).toContain(roundItem(future[0]).title)
+  expect(bodyText(w1)).not.toBe(NEXT_UNDATED.bodySchools)
+
+  const past = [{ ...before[0], round_date: '2026-10-01' }]
+  const w2 = workItem(composeBrief(base({ schools: past, dated: datedFrom(past) })))
+  expect(w2.eyebrow).toBe('One late thing')
+  expect(bodyText(w2)).toContain(roundItem(past[0]).title)
 })
