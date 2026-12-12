@@ -1,0 +1,86 @@
+name: metrics
+# Numbers per release: for every change to the app that lands on main, the bundle sizes and Lighthouse scores of the
+# built site, stored in the notebook (release_metrics) for the company's briefings.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'api/**'
+      - 'index.html'
+      - 'public/**'
+      - 'package*.json'
+      - 'vite.config.ts'
+permissions:
+  contents: read
+concurrency:
+  group: metrics-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  # Builds and runs the app's code (install scripts included), so it gets no secret at all. It hands over plain data.
+  measure:
+    if: github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build Quad
+        run: npm ci && npm run build
+      - name: Bundle sizes
+        run: |
+          mkdir -p metrics
+          js=$(find dist -type f -name '*.js' -printf '%s\n' | awk '{s+=$1} END {print s+0}')
+          css=$(find dist -type f -name '*.css' -printf '%s\n' | awk '{s+=$1} END {print s+0}')
+          printf '{"js_bytes":%d,"css_bytes":%d}\n' "$js" "$css" > metrics/sizes.json
+          cat metrics/sizes.json
+      - name: Lighthouse
+        run: |
+          npx --no-install vite preview --port 4173 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/ > /dev/null && break; sleep 1; done
+          lh() {
+            npx --yes lighthouse@13.8.0 "http://localhost:4173$1" --quiet --output=json --output-path="metrics/$2" \
+              --only-categories=performance,accessibility,best-practices,seo --chrome-flags="--headless=new --no-sandbox"
+          }
+          lh / lh-home.json
+          lh /login lh-login.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metrics
+          path: metrics/
+          retention-days: 7
+  # Runs only the engine from main, reads the measure job's files as data (validated), and writes them to the notebook.
+  record:
+    needs: measure
+    if: github.repository == 'emiliofp1221-rgb/quad' && vars.COMPANY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: company/harness/package-lock.json
+      # Before any secret exists: npm ci runs install scripts.
+      - name: Install the engine
+        working-directory: company/harness
+        run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: metrics
+          path: ${{ runner.temp }}/metrics
+      - name: Record the numbers
+        working-directory: company/harness
+        run: npx --no-install tsx src/signals/metrics.ts "$RUNNER_TEMP/metrics"
+        env:
+          NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
+          NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
