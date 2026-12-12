@@ -7,7 +7,7 @@
 import { supabase } from './supabase'
 import { ROUND_LABELS } from './schools'
 import type { DatedItem } from './deadlines-shape'
-import { isCalendarEvent } from './deadlines-shape'
+import { isCalendarEvent, PLANNER_LINKS } from './deadlines-shape'
 import type { Essay, ListSchool, Requirement, Scholarship, Task, WsEvent } from './types'
 
 export * from './deadlines-shape'
@@ -107,7 +107,7 @@ export async function fetchDatedItems(
       schoolName: t.list_school_id ? (byId.get(t.list_school_id)?.name ?? null) : null,
       assignedTo: t.assigned_to,
       done: t.status === 'done',
-      link: '/app/tasks',
+      link: PLANNER_LINKS.todos,
     })
   }
 
@@ -121,7 +121,7 @@ export async function fetchDatedItems(
       eventKind: e.kind,
       schoolId: e.list_school_id,
       schoolName: e.list_school_id ? (byId.get(e.list_school_id)?.name ?? null) : null,
-      link: '/app/calendar',
+      link: PLANNER_LINKS.month,
     })
   }
 

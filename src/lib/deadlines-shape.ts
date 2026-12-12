@@ -29,6 +29,18 @@ export interface DatedItem {
   eventKind?: WsEvent['kind']
 }
 
+/**
+ * Where to-dos and calendar dates live now. Tasks and Calendar were merged
+ * into the Planner; the old /app/tasks and /app/calendar routes only redirect
+ * here (App.tsx) so stored notification links still resolve. Every live link
+ * uses these, so the person lands under the highlighted "Planner" tab.
+ * PlannerPage reads `?view=` when it mounts.
+ */
+export const PLANNER_LINKS = {
+  todos: '/app/planner?view=todos',
+  month: '/app/planner?view=month',
+} as const
+
 export const KIND_LABEL: Record<DeadlineKind, string> = {
   round: 'App deadline',
   requirement: 'Requirement',

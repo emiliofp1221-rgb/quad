@@ -4,6 +4,7 @@ import { CircleDollarSign, Heart, ListChecks, Users } from 'lucide-react'
 import { useWorkspace } from '../../lib/workspace-context'
 import { readinessPct, daysUntil, type CaseloadRow } from '../../lib/caseload'
 import { cls, fmtDate } from '../../lib/utils'
+import { PLANNER_LINKS } from '../../lib/deadlines-shape'
 import { Avatar, EmptyState, Spinner } from '../../components/ui'
 import { SectionHead, useCaseload } from './parts'
 
@@ -176,7 +177,7 @@ export default function ParentDashboard() {
                 {rows
                   .filter((r) => r.tasks_assigned_to_me > 0)
                   .map((r) => (
-                    <Link key={r.workspace_id} to="/app/tasks" className="next-row">
+                    <Link key={r.workspace_id} to={PLANNER_LINKS.todos} className="next-row">
                       <span className="u-truncate" style={{ flex: 1 }}>
                         {r.tasks_assigned_to_me} task
                         {r.tasks_assigned_to_me === 1 ? '' : 's'} for {r.student_name.split(' ')[0]}
