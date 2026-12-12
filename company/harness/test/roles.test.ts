@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseRole, loadRoles, employeeIds, roleIdOf, roleProblems, ENGINE_ROLES } from '../src/roles.js';
+import { parseRole, loadRoles, employeeIds, roleIdOf, roleProblems, ENGINE_ROLES, RESERVED_AUTHORS } from '../src/roles.js';
 import { readFile } from 'node:fs/promises';
 
 const file = (front: string, body = 'You are a test.') => `---\n${front}\n---\n${body}\n`;
@@ -18,6 +18,13 @@ describe('roles', () => {
   it('rejects fable outside the security reviewer and the architect', () => {
     expect(() => parseRole('ceo.md', file(`id: ceo\n${base.replace('opus', 'fable')}`))).toThrow(/fable/);
     expect(parseRole('architect.md', file(`id: architect\n${base.replace('opus', 'fable')}`)).model).toBe('fable');
+  });
+
+  it('never lets a role take a reserved author name (owner, engine)', () => {
+    expect(RESERVED_AUTHORS).toEqual(['owner', 'engine']);
+    expect(() => parseRole('owner.md', file(`id: owner\n${base}`))).toThrow(/reserved/);
+    expect(() => parseRole('engine.md', file(`id: engine\n${base}`))).toThrow(/reserved/);
+    expect(parseRole('engineer.md', file(`id: engineer\n${base}`)).id).toBe('engineer');
   });
 
   it('rejects a bad cadence and a file name that does not match the id', () => {

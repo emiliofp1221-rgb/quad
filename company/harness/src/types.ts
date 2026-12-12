@@ -11,6 +11,17 @@ export interface WorkItem {
   applied_sha?: string | null;
   /** The commit the release merged to main: what revert undoes. */
   merged_sha?: string | null;
+  /** Does the pitch change something people see? Decides whether the designer debates it. Default true. */
+  changes_screens?: boolean;
+  /** What the approval required of the plan. */
+  conditions?: string[];
+  /** Work items that must be released before this one is. */
+  depends_on?: number[];
+  /** The builder who owes this item's three-line look-back, and since when. */
+  lookback_owed?: string | null;
+  lookback_since?: Date | null;
+  /** The pull request's description: the original summary, then one section per fix round. */
+  change_summary?: string | null;
 }
 
 export interface Finding { where: string; why: string; fix: string; ruling?: 'upheld' | 'narrowed' | 'refuted'; ruling_note?: string }

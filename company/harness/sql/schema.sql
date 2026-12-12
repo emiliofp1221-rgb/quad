@@ -155,3 +155,15 @@ alter table work_items add column if not exists merged_sha text;
 -- I9: releases stop while deploys can't be observed, until one is seen working.
 alter table settings add column if not exists releases_paused boolean not null default false;
 alter table settings add column if not exists releases_paused_reason text;
+-- The debate panel: does the pitch change something people see? True when nobody said (the designer joins).
+alter table work_items add column if not exists changes_screens boolean not null default true;
+-- What the decision required of the plan (short strings), and the items this one needs released first (item ids).
+alter table work_items add column if not exists conditions jsonb not null default '[]';
+alter table work_items add column if not exists depends_on jsonb not null default '[]';
+-- The builder's three-line look-back, owed since the release: shown in that builder's briefings until posted.
+alter table work_items add column if not exists lookback_owed text;
+alter table work_items add column if not exists lookback_since timestamptz;
+-- PR descriptions: the original summary, then a section per fix round.
+alter table work_items add column if not exists change_summary text;
+-- One line the owner sets from the dashboard: what he'd like the company to lean towards.
+alter table settings add column if not exists owner_focus text not null default '';
