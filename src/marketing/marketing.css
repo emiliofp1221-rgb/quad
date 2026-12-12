@@ -3455,3 +3455,95 @@
   margin-top: 3px;
   color: var(--brand);
 }
+
+/* ---------------- privacy notice / terms of use (#14) ---------------- */
+/* A plain document: one reading column, no cards, no accents. */
+.mk-legal-col {
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+  padding-bottom: 72px;
+}
+
+.mk-legal h1 {
+  font-size: clamp(2rem, 4.4vw, 2.75rem);
+  color: var(--text-primary);
+  padding-top: clamp(40px, 7vw, 84px);
+  text-wrap: balance;
+}
+
+.mk-legal-updated {
+  color: var(--text-secondary);
+  margin-top: 8px;
+}
+
+.mk-legal h2 {
+  font-size: clamp(1.3rem, 2.2vw, 1.6rem);
+  color: var(--text-primary);
+  margin-top: 44px;
+  text-wrap: balance;
+  /* jump links shouldn't park a heading under the sticky nav */
+  scroll-margin-top: 86px;
+}
+
+.mk-legal-summary {
+  margin-top: 36px;
+}
+
+.mk-legal-summary h2 {
+  margin-top: 0;
+}
+
+.mk-legal-summary ul,
+.mk-legal-body ul {
+  padding-left: 1.25em;
+  list-style: disc;
+}
+
+.mk-legal-summary li {
+  font-family: var(--font-editorial);
+  font-size: var(--text-lg);
+  line-height: 1.6;
+  margin-top: 8px;
+}
+
+.mk-legal-toc {
+  margin-top: 36px;
+  padding-bottom: 28px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.mk-legal-toc ol {
+  list-style: decimal;
+  padding-left: 1.5em;
+  margin-top: 8px;
+}
+
+.mk-legal-toc li {
+  margin-top: 4px;
+}
+
+.mk-legal-toc a {
+  color: var(--moss);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.mk-legal-body p,
+.mk-legal-body li {
+  font-family: var(--font-editorial);
+  font-size: var(--text-md);
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+
+.mk-legal-body h2 + p,
+.mk-legal-body h2 + ul {
+  margin-top: 12px;
+}
+
+.mk-legal-body p + p,
+.mk-legal-body p + ul,
+.mk-legal-body ul + p,
+.mk-legal-body li + li {
+  margin-top: 12px;
+}

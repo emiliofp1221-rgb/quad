@@ -31,6 +31,9 @@ const MarketingLayout = lazy(() => import('./marketing/MarketingLayout'))
 const StudentsMarketing = lazy(() => import('./marketing/StudentsMarketing'))
 const CounselorsMarketing = lazy(() => import('./marketing/CounselorsMarketing'))
 const PricingMarketing = lazy(() => import('./marketing/PricingMarketing'))
+// The privacy notice and terms of use (#14): public, in the marketing chrome.
+const PrivacyPage = lazy(() => import('./marketing/PrivacyPage'))
+const TermsPage = lazy(() => import('./marketing/TermsPage'))
 // The editor pulls in TipTap + Yjs (~170 KB gz) — keep it out of the initial bundle.
 const EssayEditorPage = lazy(() => import('./app/essays/EssayEditorPage'))
 // The activity/honor drafting hub (two boxes → the editor).
@@ -107,6 +110,8 @@ export default function App() {
               <Route path="/" element={<StudentsMarketing />} />
               <Route path="/for-counselors" element={<CounselorsMarketing />} />
               <Route path="/pricing" element={<PricingMarketing />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
+              <Route path="/terms" element={<TermsPage />} />
             </Route>
             <Route path="/login" element={<AuthPage mode="login" />} />
             <Route path="/signup" element={<AuthPage mode="signup" />} />

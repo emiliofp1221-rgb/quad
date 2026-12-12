@@ -1401,3 +1401,16 @@ button.row:hover,
 
   .row > * { text-align: left !important; }
 }
+
+/* A link inside running text: brand colour and always underlined, so colour
+   alone never carries the link (WCAG 1.4.1). The base `a` style only underlines
+   on hover, which is fine for nav rows but not for prose. */
+.inline-link {
+  color: var(--moss);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.inline-link:hover {
+  color: var(--moss-deep);
+}
