@@ -375,6 +375,9 @@
   .role-grid {
     grid-template-columns: 1fr;
   }
+  .age-choices {
+    flex-direction: column;
+  }
 }
 
 /* ---------------- App shell ---------------- */
@@ -4320,6 +4323,26 @@ a.aw-box:hover {
   }
 }
 
+/* #13: the one-time 13+ question. Two equal choices, side by side; they
+   stack at ≤440px (above). */
+.age-choices {
+  display: flex;
+  gap: 12px;
+  margin-top: 20px;
+}
+.age-choices > .btn {
+  flex: 1 1 0;
+  white-space: normal;
+  height: auto;
+  min-height: 44px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.age-signed-in {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+
 /* Blast-radius callouts in the delete dialog. */
 .set-impact {
   border: 1px solid var(--border-subtle);
@@ -4356,6 +4379,10 @@ a.aw-box:hover {
 
 .set-impact-list li {
   margin: 2px 0;
+}
+
+.set-impact-danger .set-impact-list li {
+  overflow-wrap: break-word;
 }
 
 .danger-zone {
