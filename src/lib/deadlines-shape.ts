@@ -41,6 +41,18 @@ export const PLANNER_LINKS = {
   month: '/app/planner?view=month',
 } as const
 
+/* The Planner's Schedule view (#28). Its empty state promises "add a date",
+   so the same screen carries the button that does it. Someone who can't edit
+   planning gets neither the button nor the instruction. */
+export const SCHEDULE_COPY = {
+  add: 'Add a date',
+  emptyTitle: 'A clear calendar',
+  emptyEditable:
+    'Set application rounds on your schools, or add a date, and everything with a deadline shows up here.',
+  emptyReadOnly:
+    'Application deadlines, test dates and other dated plans show up here as soon as someone adds them.',
+} as const
+
 export const KIND_LABEL: Record<DeadlineKind, string> = {
   round: 'App deadline',
   requirement: 'Requirement',
