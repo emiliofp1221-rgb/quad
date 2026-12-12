@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { PLANNER_LINKS } from './lib/deadlines-shape'
 import { WorkspaceProvider, useWorkspace } from './lib/workspace-context'
 import { ToastProvider, Spinner } from './components/ui'
 import AuthPage from './auth/AuthPage'
@@ -14,8 +15,6 @@ import StudentDetailPage from './app/students/StudentDetailPage'
 import StudentEssayRedirect from './app/students/StudentEssayRedirect'
 import SchoolsPage from './app/schools/SchoolsPage'
 import SchoolDetailPage from './app/schools/SchoolDetailPage'
-import CalendarPage from './app/CalendarPage'
-import TasksPage from './app/TasksPage'
 import EssaysPage from './app/essays/EssaysPage'
 import NotesPage from './app/notes/NotesPage'
 import ProfilePage from './app/ProfilePage'
@@ -153,12 +152,13 @@ export default function App() {
               <Route path="students/:wsId/essay/:essayId" element={<StudentEssayRedirect />} />
               <Route path="schools" element={<SchoolsPage />} />
               <Route path="schools/:id" element={<SchoolDetailPage />} />
-              {/* Planner is the nav destination; calendar and tasks keep
+              {/* Planner is the nav destination. calendar and tasks keep
                   resolving because stored notification links point at them
-                  (see RETIRED.md — nothing is removed). */}
+                  (see RETIRED.md), but only as redirects into the matching
+                  Planner view, replacing the history entry (#27). */}
               <Route path="planner" element={<PlannerPage />} />
-              <Route path="calendar" element={<CalendarPage />} />
-              <Route path="tasks" element={<TasksPage />} />
+              <Route path="calendar" element={<Navigate to={PLANNER_LINKS.month} replace />} />
+              <Route path="tasks" element={<Navigate to={PLANNER_LINKS.todos} replace />} />
               <Route path="essays" element={<EssaysPage />} />
               <Route path="essays/activity/:entryId" element={<ActivityWritingPage />} />
               {/* Static segments outrank dynamic ones in React Router v6, so

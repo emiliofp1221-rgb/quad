@@ -4,18 +4,22 @@
  * merged doc must survive a reload. Setup uses the service role for speed.
  */
 import { test, expect, type Page } from '@playwright/test'
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
-const admin = createClient(
-  process.env.VITE_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { persistSession: false } },
+// Setup needs the service-role admin client against the local test database.
+// Without the key, skip with a clear reason instead of aborting the whole run.
+// The client is built in beforeAll, not at load time: a top-level createClient
+// with no key throws while Playwright loads specs and takes every file down.
+test.skip(
+  !process.env.SUPABASE_SERVICE_ROLE_KEY,
+  'Skipped: SUPABASE_SERVICE_ROLE_KEY is not set (needs the local test database)',
 )
+let admin: SupabaseClient
 
 const stamp = Date.now()
 const studentEmail = `collab-student-${stamp}@quadtest.dev`
@@ -27,6 +31,11 @@ let anchorEssayId = ''
 const userIds: string[] = []
 
 test.beforeAll(async () => {
+  admin = createClient(
+    process.env.VITE_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY!,
+    { auth: { persistSession: false } },
+  )
   const a = await admin.auth.admin.createUser({
     email: studentEmail,
     password: PASSWORD,
@@ -70,6 +79,7 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
+  if (!admin) return
   for (const id of userIds) await admin.auth.admin.deleteUser(id).catch(() => {})
 })
 
