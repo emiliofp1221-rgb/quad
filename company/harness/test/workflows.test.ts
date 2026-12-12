@@ -110,6 +110,26 @@ describe('workflows', () => {
     for (const f of ['ci.yml', 'dispatch.yml', 'metrics.yml', 'nightly.yml', 'shift.yml', 'wake.yml']) expect(Object.keys((parse(await raw(f)) as { on: object }).on), f).not.toContain('pull_request_target');
   });
 
+  it('A2: shift.yml gives sandboxed commands a root-owned way to the local database, and checks the database as the worker', async () => {
+    const steps = (await job('shift.yml')).steps as (Step & { 'continue-on-error'?: boolean })[];
+    const sandbox = steps.find(s => s.name === 'Command sandbox for the worker')!.run!;
+    expect(sandbox).toMatch(/sudo tee \/usr\/local\/bin\/with-local-db/);
+    expect(sandbox).toMatch(/PROXY:\$phost:127\.0\.0\.1:54321/);
+    expect(sandbox).toMatch(/sudo chown root:root \/usr\/local\/bin\/with-local-db/);
+    expect(sandbox).toMatch(/the local database is unreachable from the command sandbox/);
+    const db = steps.findIndex(s => s.name === 'Throwaway local database');
+    const check = steps.findIndex(s => s.name === 'Check the local database');
+    expect(steps[db]['continue-on-error']).toBe(true);
+    expect(check).toBeGreaterThan(db);
+    expect(check).toBeLessThan(steps.findIndex(s => s.name === 'Run the shift'));
+    expect(steps[check].if).toBe("contains(inputs.needs, 'local-db')");
+    expect(steps[check].run).toMatch(/sudo -n -u "\$WORKER_USER"[\s\S]*curl[\s\S]*LOCAL_DB_CHECK=ok" >> "\$GITHUB_ENV"/);
+  });
+
+  it('A2: shift.yml no longer passes CODE_MODE, which does nothing headless', async () => {
+    expect(await raw('shift.yml')).not.toMatch(/CODE_MODE/);
+  });
+
   it("CI retries the engine's own tests once", async () => {
     expect((await step('ci.yml', 'Test the company engine')).run).toMatch(/npm test -- --retry=1/);
   });

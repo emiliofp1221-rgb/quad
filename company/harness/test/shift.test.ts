@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { freshNotebook, fakeGitHub, ALL_ROLES, msg, callTool } from './helpers.js';
-import { runShift, MAX_INFRA, sandboxSettings, type ShiftDeps } from '../src/shift.js';
+import { runShift, MAX_INFRA, sandboxSettings, jobLimits, type ShiftDeps } from '../src/shift.js';
 import type { SDKMessage, Options } from '@anthropic-ai/claude-agent-sdk';
+import type { OfficeTool } from '../src/office.js';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { loadChecks } from '../src/checks.js';
 import type { SpawnFn } from '../src/isolate.js';
 import type { Sql } from '../src/db.js';
@@ -56,9 +60,9 @@ describe('runShift', () => {
     expect(sawOptions.permissionMode).toBeUndefined();
     expect(sawOptions.allowDangerouslySkipPermissions).toBeUndefined();
     // The model sees only the guarded tools and the role's office tools.
-    expect(sawOptions.tools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'ToolSearch', 'TaskStop',
+    expect(sawOptions.tools).toEqual(expect.arrayContaining(['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'ToolSearch', 'TaskStop', 'Skill',
       'mcp__office__set_status', 'mcp__office__post', 'mcp__office__end_shift']));
-    for (const t of ['Monitor', 'Workflow', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Skill', 'NotebookEdit', 'TodoWrite', 'mcp__office__release'])
+    for (const t of ['Monitor', 'Workflow', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'NotebookEdit', 'TodoWrite', 'mcp__office__release'])
       expect(sawOptions.tools, t).not.toContain(t);
     // A static Claude Code prompt that the next shift on the same model reads from cache (plan 2, Task 2).
     expect(sawOptions.systemPrompt).toMatchObject({ type: 'preset', preset: 'claude_code', excludeDynamicSections: true });
@@ -92,7 +96,7 @@ describe('runShift', () => {
     expect(s.args.slice(0, 4)).toEqual(['-n', '-u', 'worker', '-H']);
     expect(s.args).toContain('HOME=/home/worker');
     expect(s.args.slice(-3)).toEqual(['/usr/local/bin/claude-company', '--output-format', 'stream-json']);
-    expect(Object.keys(s.env).sort()).toEqual(['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXPERIMENTAL_CODE_MODE', 'CLAUDE_CODE_OAUTH_TOKEN',
+    expect(Object.keys(s.env).sort()).toEqual(['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_OAUTH_TOKEN',
       'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'DISABLE_AUTOUPDATER']);
     expect(s.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('OAUTH-VALUE');
     expect(s.args.join(' ')).not.toContain('OAUTH-VALUE');
@@ -487,6 +491,8 @@ describe('runShift', () => {
       expect(seen[0].sandbox).toEqual({
         enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false,
         network: { allowedDomains: ['registry.npmjs.org', 'quad.example', 'localhost', '127.0.0.1'], strictAllowlist: true, allowLocalBinding: true },
+        // Skills load from .claude: no command may write there, whatever the guards miss.
+        filesystem: { denyWrite: ['/srv/work/.claude'] },
         credentials: { envVars: [{ name: 'CLAUDE_CODE_OAUTH_TOKEN', mode: 'deny' }, { name: 'ANTHROPIC_API_KEY', mode: 'deny' }] },
       });
       await sql.q("update jobs set state = 'running', started_at = now() where id = 1");
@@ -501,6 +507,228 @@ describe('runShift', () => {
       const matchers = Object.values(o.hooks as Record<string, { onFailure?: string }[]>).flat();
       expect(matchers.length).toBeGreaterThan(0);
       for (const m of matchers) expect(m.onFailure).toBe('block');
+    });
+  });
+});
+
+describe('shift reliability (A2)', () => {
+  const builderItem = async () => {
+    await sql.q("insert into work_items (kind, title, stage, author, owner, branch) values ('idea','Reminders','build','ceo','engineer-1','w/1-reminders')");
+    await sql.q("update jobs set role = 'engineer', kind = 'fix', work_item = 1, employee = 'engineer-1' where id = 1");
+  };
+  const maxTurns = (async function* (_p: string, _o: Options, tools: OfficeTool[]) {
+    await callTool(tools, 'set_status', { text: 'Writing the reminder job' });
+    await callTool(tools, 'set_status', { text: 'Running the tests' });
+    yield msg.say('working');
+    yield msg.result('error_max_turns');
+  }) as ShiftDeps['run'];
+  type Local = Awaited<ReturnType<ReturnType<typeof fakeGitHub>['localChanges']>>;
+
+  describe('unfinished work is saved to the item branch', () => {
+    it('pushes new commits through the same vetting as open_change, without a pull request, and says so in the requeue note', async () => {
+      await builderItem();
+      gh = fakeGitHub({ currentBranch: async () => 'w/1-reminders', localChanges: async () => ({
+        files: [{ path: 'src/remind.ts', additions: 5, deletions: 0 }, { path: 'src/remind.test.ts', additions: 9, deletions: 0 }],
+        diff: '+++ b/src/remind.ts\n+export const r = 1;', dirty: true, messages: 'Add reminders.\n', head: 'sha2' }) });
+      expect(await runShift(await deps(maxTurns), 1)).toBe('max_turns');
+      expect(gh.calls).toContain('push w/1-reminders');
+      expect(gh.calls.some(c => c.startsWith('pr '))).toBe(false);
+      const j = await job();
+      expect(j.state).toBe('queued');
+      expect(j.note).toMatch(/max_turns/);
+      expect(j.note).toMatch(/saved to w\/1-reminders/i);
+      expect(j.note).toMatch(/src\/remind\.ts/);
+      expect(j.note).toMatch(/Running the tests/);
+      expect(j.note).toMatch(/uncommitted changes were lost/i);
+      expect(await sql.q('select 1 from reviews')).toHaveLength(0);
+    });
+
+    it('saves the work when the shift is stopped by the usage cap too', async () => {
+      await builderItem();
+      gh = fakeGitHub({ currentBranch: async () => 'w/1-reminders',
+        localChanges: async () => ({ files: [{ path: 'src/a.ts', additions: 1, deletions: 0 }], diff: '+ok', dirty: false, messages: 'x\n', head: 'sha2' }) });
+      const reset = Math.floor(Date.now() / 1000) + 3600;
+      expect(await runShift(await deps(async function* () { yield msg.say('x'); yield msg.limit('rejected', 1, reset); }), 1)).toBe('rate_limited');
+      expect(gh.calls).toContain('push w/1-reminders');
+      expect((await job()).note).toMatch(/saved to w\/1-reminders/i);
+    });
+
+    it('refuses to push a secret, a locked path or another branch, and records why', async () => {
+      const cases: [string, Partial<Local>, string, RegExp][] = [
+        ['secret in the diff', { diff: '+++ b/src/a.ts\n+const k = "sk-ant-abcdefghijklmnop";' }, 'w/1-reminders', /secret/i],
+        ['secret in a commit message', { messages: 'token ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' }, 'w/1-reminders', /secret/i],
+        ['locked path', { files: [{ path: '.github/workflows/x.yml', additions: 1, deletions: 0 }] }, 'w/1-reminders', /locked/i],
+        ['other branch', {}, 'w/9-other', /w\/9-other/],
+      ];
+      for (const [name, over, branch, why] of cases) {
+        sql = await freshNotebook();
+        await sql.q("insert into jobs (role, kind, priority, state, employee, started_at) values ('hello','routine:manual',60,'running','hello', now())");
+        await builderItem();
+        gh = fakeGitHub({ currentBranch: async () => branch, localChanges: async () => ({
+          files: [{ path: 'src/a.ts', additions: 1, deletions: 0 }], diff: '+++ b/src/a.ts\n+ok', dirty: false, messages: 'x\n', head: 'sha2', ...over }) });
+        await runShift(await deps(maxTurns), 1);
+        expect(gh.calls.some(c => c.startsWith('push')), name).toBe(false);
+        expect((await job()).note, name).toMatch(/not saved/i);
+        expect((await job()).note, name).toMatch(why);
+      }
+    });
+
+    it('pushes nothing when there is nothing new, and never for a reviewer', async () => {
+      await builderItem();
+      gh = fakeGitHub({ currentBranch: async () => 'w/1-reminders', localChanges: async () => ({ files: [{ path: 'src/a.ts', additions: 1, deletions: 0 }], diff: '+ok', dirty: false, messages: '', head: 'sha1' }) });
+      await runShift(await deps(maxTurns), 1);
+      expect(gh.calls.some(c => c.startsWith('push'))).toBe(false);
+      expect((await job()).note).toMatch(/no new commits/i);
+
+      await sql.q("update jobs set role = 'code-reviewer', kind = 'check:code-review', employee = 'code-reviewer', state = 'running', started_at = now(), attempts = 0 where id = 1");
+      gh = fakeGitHub({ currentBranch: async () => 'w/1-reminders', localChanges: async () => ({ files: [{ path: 'src/a.ts', additions: 1, deletions: 0 }], diff: '+ok', dirty: false, messages: '', head: 'sha9' }) });
+      await runShift(await deps(maxTurns), 1);
+      expect(gh.calls.some(c => c.startsWith('push'))).toBe(false);
+    });
+  });
+
+  describe('limits per kind of job', () => {
+    const big = new Map(ALL_ROLES);
+    big.set('engineer', { ...ALL_ROLES.get('engineer')!, max_turns: 150, shift_token_budget: 1_500_000 });
+
+    it('caps small jobs at the lower of the role and the kind; builds keep the role cap', () => {
+      const eng = big.get('engineer')!;
+      expect(jobLimits(eng, 'debate')).toEqual({ maxTurns: 15, tokens: 150_000 });
+      expect(jobLimits(eng, 'rebuttal')).toEqual({ maxTurns: 15, tokens: 150_000 });
+      expect(jobLimits(eng, 'look-back')).toEqual({ maxTurns: 10, tokens: 100_000 });
+      expect(jobLimits(eng, 'release-review')).toEqual({ maxTurns: 20, tokens: 200_000 });
+      for (const k of ['build', 'fix', 'check:code-review', 'plan', 'routine:sweep']) expect(jobLimits(eng, k), k).toEqual({ maxTurns: 150, tokens: 1_500_000 });
+      expect(jobLimits(ALL_ROLES.get('engineer')!, 'debate')).toEqual({ maxTurns: 15, tokens: 100_000 }); // the role is lower
+    });
+
+    it('a debate shift runs, reserves and stops by the kind cap', async () => {
+      await sql.q("insert into work_items (kind, title, stage, author) values ('idea','x','debate','ceo')");
+      await sql.q("update jobs set role = 'engineer', kind = 'debate', work_item = 1, employee = 'engineer-1' where id = 1");
+      let o: Options | undefined, reserved = -1;
+      const out = await runShift(await deps(async function* (_p, opts) {
+        o = opts;
+        reserved = Number((await sql.q<{ r: string }>("select tokens->>'reserved' as r from shifts"))[0].r);
+        yield msg.say('long', 160_000);
+        yield msg.say('more', 1);
+      }, { roles: big }), 1);
+      expect(o?.maxTurns).toBe(15);
+      expect(reserved).toBe(75_000);
+      expect(out).toBe('budget');
+    });
+  });
+
+  describe('a job whose main office call succeeded is done without end_shift', () => {
+    it('a check whose review was recorded', async () => {
+      await sql.q("insert into work_items (kind, title, stage, author, owner, branch, pr) values ('idea','x','checks','ceo','engineer-1','w/1-x',7)");
+      await sql.q("update jobs set role = 'code-reviewer', kind = 'check:code-review', work_item = 1, employee = 'code-reviewer' where id = 1");
+      const out = await runShift(await deps(async function* (_p, _o, tools) {
+        const r = await callTool(tools, 'submit_review', { work_item: 1, check: 'code-review', verdict: 'pass', findings: [] });
+        expect(r.isError).toBeFalsy();
+        yield msg.result('error_max_turns');
+      }), 1);
+      expect(out).toBe('done');
+      expect(await job()).toMatchObject({ state: 'done' });
+    });
+
+    it('a debate whose argument was recorded; a call on another item does not count', async () => {
+      await sql.q("insert into work_items (kind, title, stage, author) values ('idea','x','debate','ceo'), ('idea','y','debate','ceo')");
+      await sql.q("update jobs set role = 'product-manager', kind = 'debate', work_item = 1, employee = 'product-manager' where id = 1");
+      expect(await runShift(await deps(async function* (_p, _o, tools) {
+        await callTool(tools, 'argue', { work_item: 2, position: 'Elsewhere.' });
+        yield msg.result();
+      }), 1)).toBe('error');
+      await sql.q("update jobs set state = 'running', started_at = now() where id = 1");
+      expect(await runShift(await deps(async function* (_p, _o, tools) {
+        await callTool(tools, 'argue', { work_item: 1, position: 'Yes, because.' });
+        yield msg.result();
+      }), 1)).toBe('done');
+    });
+
+    it('a refused call does not count', async () => {
+      await sql.q("insert into work_items (kind, title, stage, author) values ('idea','x','parked','ceo')");
+      await sql.q("update jobs set role = 'product-manager', kind = 'debate', work_item = 1, employee = 'product-manager' where id = 1");
+      expect(await runShift(await deps(async function* (_p, _o, tools) {
+        expect((await callTool(tools, 'argue', { work_item: 1, position: 'Late.' })).isError).toBe(true);
+        yield msg.result();
+      }), 1)).toBe('error');
+    });
+  });
+
+  it('prints one summary line with no secrets', async () => {
+    const lines: string[] = [];
+    await sql.q("insert into work_items (kind, title, stage, author) values ('idea','x','debate','ceo')");
+    await sql.q('update jobs set work_item = 1 where id = 1');
+    await runShift(await deps(async function* (_p, _o, tools) {
+      await callTool(tools, 'end_shift', { summary: 'Done.', next_steps: 'None.' });
+      yield msg.result();
+    }, { log: (l: string) => lines.push(l), secrets: { oauthToken: 'OAUTH-SECRET' } }), 1);
+    expect(lines).toEqual(['shift summary: role=hello kind=routine:manual item=#1 outcome=done turns=3 tokens=200 cache_read=500 cache_write=30 cost=$0.0100']);
+  });
+
+  it('loads the project skills, and refuses the shell commands a skill would run', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'skills-'));
+    for (const n of ['review-checklist', 'quad-stack']) {
+      await mkdir(join(dir, '.claude/skills', n), { recursive: true });
+      await writeFile(join(dir, '.claude/skills', n, 'SKILL.md'), `---\nname: ${n}\ndescription: x\n---\n`);
+    }
+    await mkdir(join(dir, '.claude/skills/no-skill-file'), { recursive: true });
+    let o: Options | undefined;
+    await runShift(await deps(async function* (_p, opts) { o = opts; yield msg.result(); }, { workDir: dir }), 1);
+    expect(o?.tools).toContain('Skill');
+    expect([...(o?.skills as string[])].sort()).toEqual(['quad-stack', 'review-checklist']);
+    expect(o?.settingSources).toEqual(['project']);
+    expect((o?.env as Record<string, string>).CLAUDE_CODE_EXPERIMENTAL_CODE_MODE).toBeUndefined();
+    const h = o!.hooks!.PreSkillShellCommand![0].hooks[0];
+    const r = await h({ hook_event_name: 'PreSkillShellCommand', tool_name: 'Bash', tool_input: { command: 'ls' }, tool_use_id: 'k', command_name: 'quad-stack',
+      invoked_by: 'claude', session_id: 's', transcript_path: '', cwd: dir } as never, 'k', { signal: new AbortController().signal });
+    expect(r).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+  });
+
+  describe('the local database for local-db roles', () => {
+    const qa = new Map(ALL_ROLES);
+    qa.set('qa-tester', { ...ALL_ROLES.get('qa-tester')!, needs: ['local-db'] });
+    beforeEach(async () => { await sql.q("update jobs set role = 'qa-tester', employee = 'qa-tester' where id = 1"); });
+
+    it('when the self-check failed: one alert, and the employee is told the backend is unavailable', async () => {
+      for (let i = 0; i < 2; i++) {
+        await sql.q("update jobs set state = 'running', started_at = now(), attempts = 0 where id = 1");
+        let prompt = '';
+        await runShift(await deps(async function* (p, _o, tools) {
+          prompt = p;
+          await callTool(tools, 'end_shift', { summary: 'Done.', next_steps: 'None.' });
+          yield msg.result();
+        }, { roles: qa, localDb: { ok: false, detail: 'curl exit 7' } }), 1);
+        expect(prompt).toMatch(/local backend is unavailable this shift/i);
+      }
+      const alerts = await sql.q<{ body: string }>("select body from messages where kind = 'alert'");
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0].body).toMatch(/local test database/i);
+    });
+
+    it('when it works: the employee is told how to reach it from the command sandbox', async () => {
+      let prompt = '';
+      await runShift(await deps(async function* (p) { prompt = p; yield msg.result(); }, { roles: qa, localDb: { ok: true } }), 1);
+      expect(prompt).toMatch(/with-local-db/);
+      expect(await sql.q("select 1 from messages where kind = 'alert'")).toHaveLength(0);
+    });
+
+    it('a report from inside the sandbox that the database is unreachable is recorded once', async () => {
+      await runShift(await deps(async function* (_p, o) {
+        const post = o.hooks!.PostToolUse![0].hooks[0];
+        for (let i = 0; i < 2; i++)
+          await post({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'with-local-db npm test' },
+            tool_response: { stdout: '', stderr: 'with-local-db: the local database is unreachable from the command sandbox' },
+            tool_use_id: 'b', session_id: 's', transcript_path: '', cwd: '/srv/work' } as never, 'b', { signal: new AbortController().signal });
+        yield msg.result();
+      }, { roles: qa, localDb: { ok: true } }), 1);
+      expect(await sql.q("select 1 from messages where kind = 'alert'")).toHaveLength(1);
+    });
+
+    it('roles without local-db are told nothing', async () => {
+      await sql.q("update jobs set role = 'hello', employee = 'hello' where id = 1");
+      let prompt = '';
+      await runShift(await deps(async function* (p) { prompt = p; yield msg.result(); }, { localDb: { ok: false, detail: 'x' } }), 1);
+      expect(prompt).not.toMatch(/local backend|with-local-db/);
     });
   });
 });

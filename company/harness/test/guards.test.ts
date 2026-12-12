@@ -16,6 +16,28 @@ describe('guards', () => {
     expect(denyReason('Edit', { file_path: '/work/quad/src/app/PlannerPage.tsx' }, cwd)).toBeNull();
   });
 
+  it('A2: protects a .claude folder anywhere in the checkout, where Claude Code would find skills', () => {
+    for (const p of ['src/.claude/skills/x/SKILL.md', '/work/quad/web/.claude/settings.json', 'a/b/.claude'])
+      expect(denyReason('Write', { file_path: p }, cwd), p).toMatch(/locked/);
+    for (const c of ['echo x > src/.claude/skills/x/SKILL.md', 'mkdir -p web/.claude/skills', 'cp /tmp/s.md docs/.claude/skills/s/SKILL.md'])
+      expect(bash(c), c).toMatch(/locked/);
+    expect(denyReason('Write', { file_path: 'src/claude.ts' }, cwd)).toBeNull();
+    expect(bash('cat src/.claude/skills/x/SKILL.md')).toBeNull();
+  });
+
+  it('A2: sees through with-local-db, the local database wrapper', () => {
+    expect(bash('with-local-db npm run test:e2e')).toBeNull();
+    expect(bash('with-local-db git push origin main')).not.toBeNull();
+    expect(bash('with-local-db sed -i s/a/b/ company/harness/src/x.ts')).toMatch(/locked/);
+  });
+
+  it("A2: refuses every shell command a skill's text would run", async () => {
+    const h = guardHooks(cwd)!.PreSkillShellCommand![0].hooks[0];
+    const r = await h({ hook_event_name: 'PreSkillShellCommand', tool_name: 'Bash', tool_input: { command: 'git status' }, tool_use_id: 'k',
+      command_name: 's', invoked_by: 'claude', session_id: 's', transcript_path: '', cwd } as never, 'k', { signal: new AbortController().signal });
+    expect(r).toMatchObject({ hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny' } });
+  });
+
   it('blocks reading secret files', () => {
     expect(denyReason('Read', { file_path: '/work/quad/.env.production' }, cwd)).toMatch(/secret/);
     expect(denyReason('Read', { file_path: '/proc/12/environ' }, cwd)).toMatch(/secret/);

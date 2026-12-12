@@ -12,8 +12,9 @@ const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const SECRET_FILE = /(^|\/)\.env(?!\.example$)(?=$|[.*?[{])|(^|\/)\.claude\/\.credentials|(^|\/)\.git-credentials/;
 const SECRET_CMD = /(^|[\s/'"=:])\.env(?!\.example(?=$|[\s'";|&]))(?=$|[.*?[{\s'";|&)])|\.claude\/\.credentials|\.git-credentials/;
 const PROC_ENV = /\/proc\/.*env/;
-const PROT_REL = /^(company\/harness|\.github|dashboard|\.git|\.claude)(\/|$)|^company\/checks\.json$/;
-const PROT_MENTION = /(?<![\w/.-])(company\/harness|\.github|\.git|\.claude|dashboard|company\/checks\.json)(?=\/|\b)/;
+// A .claude folder anywhere: Claude Code finds skills (and their hooks) in nested ones too, not only at the top.
+const PROT_REL = /^(company\/harness|\.github|dashboard|\.git|\.claude)(\/|$)|^company\/checks\.json$|(^|\/)\.claude(\/|$)/;
+const PROT_MENTION = /(?<![\w/.-])(company\/harness|\.github|\.git|\.claude|dashboard|company\/checks\.json)(?=\/|\b)|\/\.claude(?=\/|\b)/;
 const SECRET_MSG = 'That file holds secrets and is off limits.';
 const ENV_MSG = 'Reading the environment is not allowed.';
 const LOCKED_MSG = 'That command changes a locked path.';
@@ -201,7 +202,8 @@ const flagless = (a: string[]) => a.filter(t => !t.startsWith('-'));
 const INTERP = new Set(['node', 'python', 'python3', 'perl', 'ruby', 'awk', 'gawk', 'deno', 'bun']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 const ENVRE = /\bprocess\b[^;]{0,60}\benv\b|\bos\.(environ|getenv)\b|%ENV\b|\bENVIRON\b|\bENV\b|\bgetenv\b|\bDeno\.env\b/;
-const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'time', 'nice', 'stdbuf', 'timeout', 'xargs', 'ionice', 'setsid']);
+// with-local-db: shift.yml's wrapper that makes the local database reachable inside the command sandbox.
+const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'time', 'nice', 'stdbuf', 'timeout', 'xargs', 'ionice', 'setsid', 'with-local-db']);
 const KEYWORDS = new Set(['{', '!', 'if', 'then', 'else', 'elif', 'do', 'while', 'until']);
 const PM_BUILTIN = new Set(['install', 'i', 'ci', 'add', 'remove', 'run', 'test', 'build', 'why', 'list', 'info', 'init', 'config', 'cache', 'dedupe', 'outdated', 'upgrade', 'up', 'update']);
 const isCode = (a: string) => /^-[ecpE]/.test(a) || /^-[a-zA-Z]*[ecpE]$/.test(a) || /^--(eval|print)(=|$)/.test(a);
@@ -485,6 +487,12 @@ export function guardHooks(workDir: string, onDeny?: (tool: string, reason: stri
           return deny('guard error — command refused');
         }
       }],
+    }],
+    // A skill's text can hold shell commands that Claude Code runs when the skill loads, outside the Bash tool and so
+    // outside the guard above. Skills are instructions for employees; anything to run, they run with Bash.
+    PreSkillShellCommand: [{
+      hooks: [async () => ({ hookSpecificOutput: { hookEventName: 'PreSkillShellCommand' as const, permissionDecision: 'deny' as const,
+        permissionDecisionReason: 'Skills may not run commands. Run what you need with Bash.' } })],
     }],
   };
 }
