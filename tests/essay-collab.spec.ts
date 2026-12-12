@@ -163,18 +163,32 @@ test('two people type at once: merge, carets, persistence', async ({ browser }) 
 
 /** Select a word inside the (single-paragraph) editor via a native DOM range. */
 async function selectWord(page: Page, word: string) {
+  /* #40: this used a native DOM range, which ProseMirror only adopts when an
+     async `selectionchange` reaches it, and not at all when the editor isn't
+     focused (e.g. right after clicking Accept). Then the Comment / Suggest
+     edit bar, driven by Tiptap's onSelectionUpdate, never appeared. Setting
+     the selection through Tiptap's editor (exposed as `dom.editor`) dispatches
+     the selection transaction the app listens for, synchronously. */
   await page.evaluate((w) => {
-    const p = document.querySelector('.ProseMirror p')
-    if (!p || !p.firstChild) throw new Error('no paragraph')
-    const textNode = p.firstChild as Text
-    const idx = (textNode.textContent ?? '').indexOf(w)
-    if (idx < 0) throw new Error(`word not found: ${w}`)
-    const range = document.createRange()
-    range.setStart(textNode, idx)
-    range.setEnd(textNode, idx + w.length)
-    const sel = window.getSelection()!
-    sel.removeAllRanges()
-    sel.addRange(range)
+    type Node = { isText: boolean; text?: string }
+    const el = document.querySelector('.ProseMirror') as
+      | (Element & {
+          editor?: {
+            state: { doc: { descendants: (f: (n: Node, pos: number) => void) => void } }
+            commands: { setTextSelection: (r: { from: number; to: number }) => boolean }
+          }
+        })
+      | null
+    if (!el?.editor) throw new Error('no tiptap editor on .ProseMirror')
+    let from = -1
+    el.editor.state.doc.descendants((n, pos) => {
+      if (from < 0 && n.isText && n.text) {
+        const i = n.text.indexOf(w)
+        if (i >= 0) from = pos + i
+      }
+    })
+    if (from < 0) throw new Error(`word not found: ${w}`)
+    el.editor.commands.setTextSelection({ from, to: from + w.length })
   }, word)
 }
 
@@ -186,18 +200,21 @@ async function selectWord(page: Page, word: string) {
  *  the test asserted against text it had not actually produced: it read
  *  `Alpha bravo CHARLIE9 delta echo.PREFIX` and failed on the ordering while
  *  the behaviour under test — an anchor surviving an edit ABOVE it — was never
- *  exercised at all. A native range is deterministic across platforms, and
- *  `selectWord` above already uses one. */
+ *  exercised at all. The editor's own focus('start') is the same on every
+ *  platform. */
 async function caretToStart(page: Page) {
+  /* #40: setting a native DOM range raced ProseMirror. It only adopts a DOM
+     selection when the async `selectionchange` event reaches it, so keystrokes
+     sent straight after could still land at the old caret (the end), giving
+     "Alpha bravo CHARLIE9 delta echo.PREFIX ". Tiptap exposes its editor on the
+     editor element (`dom.editor`); `focus('start')` sets ProseMirror's own
+     selection synchronously, so the next key lands at position 0. */
   await page.evaluate(() => {
-    const p = document.querySelector('.ProseMirror p')
-    if (!p || !p.firstChild) throw new Error('no paragraph')
-    const range = document.createRange()
-    range.setStart(p.firstChild, 0)
-    range.collapse(true)
-    const sel = window.getSelection()!
-    sel.removeAllRanges()
-    sel.addRange(range)
+    const el = document.querySelector('.ProseMirror') as
+      | (Element & { editor?: { commands: { focus: (pos: 'start') => boolean } } })
+      | null
+    if (!el?.editor) throw new Error('no tiptap editor on .ProseMirror')
+    el.editor.commands.focus('start')
   })
 }
 
@@ -214,6 +231,8 @@ test('anchored suggestion survives edits above it; tags, filters, replies', asyn
   await expect(page.locator('.sug-card')).toBeVisible({ timeout: 10_000 })
 
   // Type above the anchored region, then accept — it must land exactly.
+  // Click first so the editor already has focus: focus('start') then only
+  // moves the selection and doesn't wait on a deferred focus.
   await page.locator('.ProseMirror').click()
   await caretToStart(page)
   await page.keyboard.type('PREFIX ')
