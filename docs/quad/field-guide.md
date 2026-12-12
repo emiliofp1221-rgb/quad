@@ -40,6 +40,12 @@ print or name them in a command; specs load `.env.local` themselves).
   `decisions`, `docs`, `notes`): none, view, comment or edit. The database decides through `can_view`, `can_comment`,
   `can_edit` and `is_owner` in row-level security policies; `defaultPerm()` in `permissions.ts` mirrors it for the UI.
   The client hides things; only the policies protect them.
+- **The 13+ record.** Email sign-up records it in `signup_attestations` (via `handle_new_user`); Google sign-up
+  can't, so those accounts answer once at `/confirm-age` (`AgeConfirmPage.tsx`) and the answer goes in the
+  insert-only `age_confirmations`. `age_confirmed()` reads both. `RequireAgeConfirmed` / `useAgeGate()`
+  (`src/auth/ageGate.tsx`) hold `/app`, `/onboarding` and both invite pages until it is true. A stub that signs a
+  user in must answer `rpc/age_confirmed` with `true`, and an `admin.createUser` user needs
+  `user_metadata.age_attested: true`, or the screen under test is the step.
 - **Joining.** Invite links (`/join/:token`, `invites` table, `src/lib/invites.ts`), short join codes
   (`create_invite_code`, `accept_invite_code`), counselor invites (`/counselor-invite/:token`). Essay share links
   (`/essay/:token`, `essay_shares`, `src/lib/shares.ts`) admit guests who are not members.
