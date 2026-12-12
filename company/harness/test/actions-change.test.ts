@@ -184,6 +184,31 @@ describe('reviews', () => {
   });
 });
 
+describe('review history survives fix rounds', () => {
+  it('get_item shows earlier reviews of each check with their findings and rulings, newest first', async () => {
+    await A.openChange(await as('engineer-1'), { work_item: 1, title: 't', summary: 's' });
+    await A.submitReview(await as('code-reviewer'), 1, 'code-review', 'block', block);
+    await A.ruleOnFinding(await as('devils-advocate'), 1, 0, 'narrowed', 'Only the first load.');
+    const moved = fakeGitHub({ prInfo: async () => ({ headSha: 'sha2', state: 'open', files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] }) });
+    await A.submitReview(await as('code-reviewer', moved, 'sha2'), 1, 'code-review', 'block', [{ where: 'src/a.ts:3', why: 'Off by one', fix: 'Use <=' }]);
+    const text = await A.itemText(sql, 1);
+    expect(text).toMatch(/Review #2 code-review: block by code-reviewer on sha2/);
+    expect(text).toMatch(/Earlier: review #1 block by code-reviewer on sha1/);
+    expect(text).toMatch(/Crashes when the list is empty.*\[narrowed: Only the first load\.\]/);
+    expect(text.indexOf('Review #2')).toBeLessThan(text.indexOf('review #1'));
+  });
+
+  it('a fix round keeps the original summary and appends a numbered section', async () => {
+    const bodies: string[] = [];
+    const g = fakeGitHub({ openOrUpdatePr: async (_b, _t, body) => { bodies.push(body); return 7; } });
+    await A.openChange(await as('engineer-1', g), { work_item: 1, title: 't', summary: 'Adds the planner card.' });
+    await A.openChange(await as('engineer-1', g), { work_item: 1, title: 't', summary: 'Guards the empty list.' });
+    await A.openChange(await as('engineer-1', g), { work_item: 1, title: 't', summary: 'Uses <= in the loop.' });
+    expect(bodies[0]).toMatch(/^Adds the planner card\.\n\nWork item #1/);
+    expect(bodies[2]).toMatch(/^Adds the planner card\.\n\n## Fix round 1\nGuards the empty list\.\n\n## Fix round 2\nUses <= in the loop\.\n\nWork item #1/);
+  });
+});
+
 describe('design critique', () => {
   it('approving a design draft moves the item to build', async () => {
     await sql.q("update work_items set stage = 'design', owner = null, branch = null where id = 1");

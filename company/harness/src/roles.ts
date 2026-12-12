@@ -34,8 +34,13 @@ export const modelId = (a: ModelAlias) => MODEL_IDS[a];
 
 const CADENCE = /^(daily \d{2}:\d{2}|weekly (mon|tue|wed|thu|fri|sat|sun) \d{2}:\d{2}|monthly ([1-9]|1\d|2[0-8]) \d{2}:\d{2})$/;
 
+/** Authors the engine writes as: the owner (from the dashboard) and the engine itself. No role or employee may have
+ *  these ids, so no employee's message, review or item can pass for theirs. (Employee ids are the role id, or the role id
+ *  and a number, so reserving the role ids is enough.) */
+export const RESERVED_AUTHORS = ['owner', 'engine'];
+
 const Front = z.object({
-  id: z.string().regex(/^[a-z][a-z-]*[a-z]$/),
+  id: z.string().regex(/^[a-z][a-z-]*[a-z]$/).refine(id => !RESERVED_AUTHORS.includes(id), { message: 'this id is reserved (owner and engine are not roles)' }),
   title: z.string().min(1),
   team: z.string().min(1),
   model: z.enum(['fable', 'opus', 'sonnet', 'haiku']),

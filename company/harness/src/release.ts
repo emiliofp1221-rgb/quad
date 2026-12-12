@@ -13,6 +13,25 @@ import type { Review, WorkItem } from './types.js';
 
 export { vetMigration, vetMigrations } from './migrations.js';
 
+/** A refusal the release has already dealt with (the builder has a fix job, or the item waits for something that
+ *  re-queues it on its own): nobody needs to look at it. The engine's release job ends quietly on one. */
+export class Handled extends Refusal {}
+
+/** A builder's look-back is shown in its briefings; one still owed after this long gets its own shift instead. */
+const LOOKBACK_GRACE_MS = 7 * 86_400_000;
+
+/** Look-backs owed for over 7 days fall back to a look-back job for that builder. Returns how many were queued. */
+export async function queueOverdueLookBacks(sql: Sql, now = new Date()): Promise<number> {
+  const due = await sql.q<{ id: number; lookback_owed: string }>(
+    'select id, lookback_owed from work_items where lookback_owed is not null and lookback_since < $1 order by id',
+    [new Date(now.getTime() - LOOKBACK_GRACE_MS)]);
+  for (const w of due) {
+    await enqueue(sql, { role: roleIdOf(w.lookback_owed), employee: w.lookback_owed, kind: 'look-back', priority: PRIORITY.routine, work_item: w.id });
+    await sql.q('update work_items set lookback_owed = null, lookback_since = null where id = $1', [w.id]);
+  }
+  return due.length;
+}
+
 export interface ReleaseDeps {
   sql: Sql; gh: GitHubPort; cfg: ChecksConfig; liveUrl: string;
   /** Backs up production, then applies the change's pending migrations on top of main's (apply.ts). */
@@ -127,7 +146,7 @@ export function makeRelease(d: ReleaseDeps) {
     await say(w, by, 'alert', `Release of PR #${w.pr} refused: ${why.slice(0, 600)} Sent back to ${w.owner ?? 'nobody: the item has no builder'}.`);
     if (w.owner) await enqueue(d.sql, { role: roleIdOf(w.owner), employee: w.owner, kind: 'fix', priority: PRIORITY.fix, work_item: w.id,
       note: `The release refused the change: ${why.slice(0, 800)} Fix it and open the change again.` });
-    throw new Refusal(`${why} The item is sent back to its builder with a fix job.`);
+    throw new Handled(`${why} The item is sent back to its builder with a fix job.`);
   }
 
   /** I9: the deploy can't be observed. Nothing is reverted (the change may be fine); releases pause, the owner is told
@@ -182,9 +201,11 @@ export function makeRelease(d: ReleaseDeps) {
     }
     await d.sql.q("update work_items set stage = 'released', merged_sha = $2, applied_sha = null, updated_at = now() where id = $1", [w.id, mergeSha]);
     await say(w, by, 'summary', `Released PR #${w.pr} as ${mergeSha.slice(0, 7)}${migrations ? ` with ${migrations} migration(s)` : ''}. The live site is up.`);
-    if (w.owner) await enqueue(d.sql, { role: roleIdOf(w.owner), employee: w.owner, kind: 'look-back', priority: PRIORITY.routine, work_item: w.id });
+    // The builder's look-back is no shift of its own: it is shown at the top of the builder's next briefings until posted.
+    if (w.owner) await d.sql.q('update work_items set lookback_owed = $2, lookback_since = now() where id = $1', [w.id, w.owner]);
     await enqueue(d.sql, { role: 'site-watcher', kind: 'look-back', priority: PRIORITY.routine, work_item: w.id,
       not_before: new Date(Date.now() + 30 * 60_000), note: `#${w.id} was released as ${mergeSha.slice(0, 7)}. Check the live site for anything it broke.` });
+    await queueOverdueLookBacks(d.sql);
     return `Released #${w.id} (${mergeSha.slice(0, 7)}). The live site is up.`;
   }
 
@@ -213,8 +234,21 @@ export function makeRelease(d: ReleaseDeps) {
       return afterMerge(w, by, info.mergeSha, 0, beat);
     }
     if (info.state !== 'open') throw new Refusal(`PR #${w.pr} is ${info.state}.`);
+    // Work the architect planned on top of other items waits until those are live. The hourly sweep queues the release
+    // again (the item stays in checks with nothing queued), so this needs nobody.
+    if (!retryMerge && w.depends_on?.length) {
+      const waiting = await d.sql.q<{ id: number; stage: string }>(
+        "select id, stage from work_items where id = any($1::int[]) and stage <> 'released' order by id", [`{${w.depends_on.map(Number).join(',')}}`]);
+      if (waiting.length) {
+        const list = waiting.map(x => `#${x.id} (${x.stage})`).join(', ');
+        const key = `#${w.id} waits for ${waiting.map(x => `#${x.id}`).join(', ')}`;
+        const seen = await d.sql.q("select 1 from messages where work_item = $1 and starts_with(body, $2) limit 1", [w.id, key]);
+        if (!seen.length) await say(w, by, 'summary', `${key}: it depends on work that is not released yet. Its release waits until they are.`);
+        throw new Handled(`#${w.id} depends on ${list}, which is not released yet. Nothing was merged; the release is tried again once that is live.`);
+      }
+    }
     const [{ releases_paused: paused }] = await d.sql.q<{ releases_paused: boolean }>('select releases_paused from settings where id = 1');
-    if (paused) throw new Refusal('Releases are paused until a deploy is seen working (see the alert). Nothing was merged. End your shift.');
+    if (paused) throw new Handled('Releases are paused until a deploy is seen working (see the alert). Nothing was merged. End your shift.');
     const locked = touchesLocked(info.files);
     if (locked.length) return bounce(w, by, `This change touches locked files (${locked.join(', ')}). It can never be released.`);
     const odd = info.files.map(f => f.path).filter(p => isSupabase(p) && !p.startsWith('supabase'));

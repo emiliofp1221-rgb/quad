@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freshNotebook, fakeGitHub } from './helpers.js';
-import { makeRelease } from '../src/release.js';
+import { makeRelease, queueOverdueLookBacks } from '../src/release.js';
 import { loadChecks } from '../src/checks.js';
 import { Refusal } from '../src/actions.js';
 import type { Sql } from '../src/db.js';
@@ -53,8 +53,8 @@ describe('release', () => {
     expect(await makeRelease(await deps(gh))(await item(), 'release-manager')).toMatch(/Released #1/);
     expect(gh.calls).toEqual(['merge 7@sha1']);
     expect((await item()).stage).toBe('released');
-    const [j] = await sql.q<{ kind: string; employee: string }>('select kind, employee from jobs');
-    expect(j).toEqual({ kind: 'look-back', employee: 'engineer-1' });
+    const [w] = await sql.q<{ lookback_owed: string; recent: boolean }>("select lookback_owed, lookback_since > now() - interval '1 minute' as recent from work_items");
+    expect(w).toEqual({ lookback_owed: 'engineer-1', recent: true });
   });
 
   it('waits for CI by queueing its own retry', async () => {
@@ -139,10 +139,38 @@ describe('release safety', () => {
     expect(seen).toEqual(['https://quad.example/']);
   });
 
-  it('a release that goes live queues a look back for the builder and for the site watcher', async () => {
+  it('a release that goes live records the builder\'s look-back and queues the site watcher\'s', async () => {
     await passAll();
     expect(await rel()).toMatch(/Released #1/);
-    expect(await jobs()).toEqual(['engineer:look-back@engineer-1/60', 'site-watcher:look-back/60']);
+    expect(await jobs()).toEqual(['site-watcher:look-back/60']);
+    expect((await item()).lookback_owed).toBe('engineer-1');
+  });
+
+  it('a look-back still owed after 7 days falls back to its own job, once', async () => {
+    await sql.q("insert into work_items (kind, title, stage, author, owner, lookback_owed, lookback_since) values ('idea','old','released','ceo','engineer-2','engineer-2', now() - interval '8 days')");
+    await sql.q("insert into work_items (kind, title, stage, author, owner, lookback_owed, lookback_since) values ('idea','new','released','ceo','engineer-1','engineer-1', now() - interval '2 days')");
+    expect(await queueOverdueLookBacks(sql)).toBe(1);
+    expect(await jobs()).toEqual(['engineer:look-back@engineer-2/60']);
+    expect((await sql.q<{ lookback_owed: string | null }>('select lookback_owed from work_items where id = 2'))[0].lookback_owed).toBeNull();
+    expect(await queueOverdueLookBacks(sql)).toBe(0);
+    // A release runs the same sweep.
+    await sql.q("update work_items set lookback_since = now() - interval '9 days' where id = 3");
+    await passAll();
+    await rel();
+    expect(await jobs()).toContain('engineer:look-back@engineer-1/60');
+  });
+
+  it('refuses while a dependency is not released, and says which', async () => {
+    await sql.q("insert into work_items (kind, title, stage, author) values ('idea','base','build','ceo')");
+    await sql.q("update work_items set depends_on = '[2]' where id = 1");
+    await passAll();
+    const gh = fakeGitHub();
+    await expect(rel(gh)).rejects.toThrow(/depends on #2 .*not released/);
+    expect(gh.calls).toEqual([]);
+    expect(await alerts()).toEqual([]);
+    expect(await summary()).toMatch(/waits for #2/);
+    await sql.q("update work_items set stage = 'released' where id = 2");
+    expect(await rel(gh)).toMatch(/Released #1/);
   });
 
   it('waits for the deploy in short slices and beats while it waits', async () => {
