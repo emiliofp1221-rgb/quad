@@ -155,3 +155,5 @@ alter table work_items add column if not exists merged_sha text;
 -- I9: releases stop while deploys can't be observed, until one is seen working.
 alter table settings add column if not exists releases_paused boolean not null default false;
 alter table settings add column if not exists releases_paused_reason text;
+-- The owner's one-line focus, shown to employees in wide briefings; empty when he has none.
+alter table settings add column if not exists owner_focus text not null default '';
