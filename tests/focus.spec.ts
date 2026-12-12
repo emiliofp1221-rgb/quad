@@ -40,6 +40,10 @@ for (const path of ['/login', '/signup']) {
     expect(resting.style).toBe('none')
 
     for (const btn of [primary, google]) {
+      await page.goto(path) // start each Tab walk from the top of the page
+      // /signup keeps Google disabled until the age box is ticked.
+      const age = page.getByRole('checkbox')
+      if (await age.count()) await age.check()
       await tabTo(page, btn)
       const look = await focusLook(btn)
       expect(look.style).toBe('solid')
@@ -54,6 +58,19 @@ for (const path of ['/login', '/signup']) {
     expect((await focusLook(google)).shadow).toBe(focusedShadow)
   })
 }
+
+test('/: an accent button (own box-shadow) draws the outline on keyboard focus', async ({ page }) => {
+  await page.goto('/')
+  const accent = page.locator('a.btn-accent').first()
+  // A key press puts the page in keyboard mode, so a scripted focus() then
+  // matches :focus-visible, the same as tabbing there.
+  await page.keyboard.press('Tab')
+  await accent.evaluate((el) => (el as HTMLElement).focus())
+  expect(await accent.evaluate((el) => el.matches(':focus-visible'))).toBe(true)
+  const look = await focusLook(accent)
+  expect(look.style).toBe('solid')
+  expect(look.color).toBe(IVY_600)
+})
 
 test('/login: a mouse click on a button does not draw the outline', async ({ page }) => {
   await page.route('**/auth/v1/**', (route) => route.abort())
