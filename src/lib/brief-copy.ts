@@ -224,6 +224,22 @@ export const PEOPLE_SOLO = {
   to: '/app/people',
 } as const
 
+/* ------------------------------------------------------------------ *
+ * The counselor Today deck, when a student leads the headline.
+ *
+ * "The other N students are moving without you" is only said when N >= 1.
+ * When every student is behind there are no others, so the deck ends on the
+ * queue sentence (#45: it used to say "the other zero students").
+ * ------------------------------------------------------------------ */
+
+export const COUNSELOR_DECK = {
+  othersBehind: (n: number) => `${cap(spell(n))} more ${n === 1 ? 'needs' : 'need'} a nudge today.`,
+  nobodyElseBehind: 'Nobody else is behind.',
+  queueSits: (n: number) => `${cap(plural(n, 'essay'))} ${n === 1 ? 'sits' : 'sit'} in your queue`,
+  queueClear: 'Your queue is clear',
+  othersMoving: (calm: number) => `the other ${plural(calm, 'student')} ${calm === 1 ? 'is' : 'are'} moving without you`,
+} as const
+
 export const PEOPLE_CLEAR = {
   body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
   action: 'Open messages',
