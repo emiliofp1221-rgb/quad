@@ -6,7 +6,7 @@
  * no handler ran, no on* attribute and no non-schema element reached the DOM,
  * and that the harmless text and marks did arrive (so the paste was handled).
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
@@ -26,7 +26,9 @@ const PASSWORD = 'quadtest123'
 let essayId = ''
 let userId = ''
 
-test.beforeAll(async () => {
+let session: Awaited<ReturnType<BrowserContext['storageState']>>
+
+test.beforeAll(async ({ browser }) => {
   admin = createClient(process.env.VITE_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
     auth: { persistSession: false },
   })
@@ -55,10 +57,24 @@ test.beforeAll(async () => {
     .single()
   if (esErr) throw new Error(esErr.message)
   essayId = essay.id
+
+  // Sign in once per worker and reuse the session, so each payload doesn't add
+  // another sign-in (the local auth server sometimes stalls: #46).
+  const ctx = await browser.newContext()
+  await login(await ctx.newPage())
+  session = await ctx.storageState()
+  await ctx.close()
 })
 
 test.afterAll(async () => {
-  if (admin && userId) await admin.auth.admin.deleteUser(userId).catch(() => {})
+  // Best-effort cleanup on the throwaway DB. The local auth server can stall
+  // (#46), and a stalled delete must not turn a passing paste check red.
+  if (admin && userId) {
+    await Promise.race([
+      admin.auth.admin.deleteUser(userId).catch(() => {}),
+      new Promise((r) => setTimeout(r, 10_000)),
+    ])
+  }
 })
 
 async function login(page: Page) {
@@ -81,8 +97,9 @@ const PAYLOADS: Record<string, string> = {
 }
 
 for (const [name, html] of Object.entries(PAYLOADS)) {
-  test(`pasted HTML runs nothing and keeps no handler: ${name}`, async ({ page }) => {
-    await login(page)
+  test(`pasted HTML runs nothing and keeps no handler: ${name}`, async ({ browser }) => {
+    const context = await browser.newContext({ storageState: session })
+    const page = await context.newPage()
     await page.goto(`/app/essays/${essayId}`)
     const editor = page.locator('.ProseMirror')
     await expect(editor).toContainText('Start.', { timeout: 15_000 })
@@ -130,5 +147,6 @@ for (const [name, html] of Object.entries(PAYLOADS)) {
     for (const t of ['img', 'script', 'svg', 'iframe', 'details', 'video', 'source']) {
       expect(report.tags, `<${t}> reached the editor`).not.toContain(t)
     }
+    await context.close()
   })
 }
