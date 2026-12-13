@@ -241,11 +241,11 @@ export const OPEN_DESK = {
   /** Someone asked the student to read something. */
   asks: {
     headline: 'Nothing is late. Someone is waiting on your read.',
-    deck: 'The list is sorted and no writing is open, so that read is the one thing left today.',
+    deck: 'The list is sorted and no writing is open, so start with what you were asked to read.',
   },
   /** Schools are on the list, but nothing has a date yet. */
   undated: {
-    headline: 'The list is sorted. None of it has a date yet.',
+    headline: 'The list is sorted. No school has a deadline yet.',
     deck: 'Once the first deadline is in, Today can tell you what is close and what can wait.',
   },
   /** A read the student asked for hasn't come back. */
