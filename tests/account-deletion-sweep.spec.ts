@@ -39,6 +39,8 @@ type Fake = {
   silentRemoves: number
   /** How many upcoming list calls fail with a 400. */
   failLists: number
+  /** Remove calls answer OK for every path but delete nothing, forever (#25: no-progress guard). */
+  stickyRemoves: boolean
   rpcCalls: number
   signOuts: number
 }
@@ -83,6 +85,7 @@ async function setup(page: Page, opts: { owned: boolean; joined?: boolean; objec
     failRemoves: 0,
     silentRemoves: 0,
     failLists: 0,
+    stickyRemoves: false,
     rpcCalls: 0,
     signOuts: 0,
   }
@@ -166,7 +169,9 @@ async function setup(page: Page, opts: { owned: boolean; joined?: boolean; objec
         fake.silentRemoves--
         return json(route, 200, [])
       }
-      const removed = prefixes.filter((p) => fake.objects.delete(p))
+      const removed = fake.stickyRemoves
+        ? prefixes.filter((p) => fake.objects.has(p))
+        : prefixes.filter((p) => fake.objects.delete(p))
       return json(route, 200, removed.map((name) => ({ name, bucket_id: 'vault', id: `id-${name}` })))
     }
 
@@ -276,6 +281,33 @@ test.describe('account deletion: file sweep', () => {
     await expect(page).toHaveURL(/\/$/)
     expect([...fake.objects]).toEqual([])
     expect(fake.rpcCalls).toBe(1)
+  })
+
+  // #25: a docs editor can write a key of any depth under the owner's prefix
+  // (vault_write pins only the first segment). A depth cap made such a file
+  // block the owner's account deletion for good.
+  test('a file 40 folders deep is swept and the account is deleted', async ({ page }) => {
+    const deep = `${OWNED_WS}/${Array.from({ length: 40 }, (_, i) => `f${i}`).join('/')}/x.pdf`
+    const fake = await setup(page, { owned: true, objects: [`${OWNED_WS}/top.pdf`, deep] })
+    const dialog = await openDeleteDialog(page)
+    await dialog.getByRole('button', { name: 'Delete my account' }).click()
+    await expect(page).toHaveURL(/\/$/)
+    expect([...fake.objects]).toEqual([])
+    expect(fake.rpcCalls).toBe(1)
+  })
+
+  test('a sweep that makes no progress stops with the try-again error, not a loop', async ({ page }) => {
+    const fake = await setup(page, {
+      owned: true,
+      objects: [`${OWNED_WS}/a.pdf`, `${OWNED_WS}/sub/b.pdf`],
+    })
+    fake.stickyRemoves = true
+    const dialog = await openDeleteDialog(page)
+    await dialog.getByRole('button', { name: 'Delete my account' }).click()
+    await expect(dialog.getByRole('alert')).toHaveText(FILES_NOT_DELETED_MESSAGE)
+    expect(fake.rpcCalls).toBe(0)
+    expect(fake.signOuts).toBe(0)
+    expect(fake.objects.size).toBe(2)
   })
 
   test('an owned but empty workspace still deletes', async ({ page }) => {
