@@ -92,9 +92,71 @@ when the URL or service-role key is missing, or the backend doesn't answer, it s
 `npm run seed` (`scripts/seed-catalog.mjs`) still clears and reloads the catalog by hand. Both read the CSV through
 `scripts/catalog-records.mjs`.
 
+### Dependency changes
+
+In the employees' Bash sandbox, `package.json`, `package-lock.json`, `node_modules` and `node_modules/.bin` in the
+working tree are mounted read-only (#47). `npm install` there fails with EROFS. So do the install, build and suite in
+a copy under `$TMPDIR`, and have Playwright in the tree run against the copy's Vite. The procedure was first used end
+to end on #41 (PR #44): build, the non-backend specs, and the essay backend specs on the bumped packages, all served
+from the copy. The settings file is never read, copied or linked: Vite loads it from the tree through `envDir`.
+
+a) Copy the branch (not `git worktree add`; `.git/worktrees` is read-only):
+
+```
+D=$TMPDIR/dep && rm -rf $D && mkdir -p $D && git archive HEAD | tar -x -C $D && cd $D
+```
+
+b) In the copy, edit `package.json`, then install, build and run the logic specs:
+
+```
+npm install --package-lock-only --no-audit --no-fund   # registry.npmjs.org is allowed
+npm ci --no-audit --no-fund && npm run build && npm audit --omit=dev
+cat > vite.copy.config.mjs <<'EOF'
+import { mergeConfig } from 'vite'
+import base from './vite.config.ts'
+export default mergeConfig(base, { envDir: '/srv/company/work', server: { port: 5199, strictPort: true } })
+EOF
+```
+
+If `npm install` fails ERESOLVE on an old peer pin, delete that package's `packages` entries in the copy's lock and run
+it again (#41 did this for `@tiptap/*`). Trap: the sandbox's npm (10.9.9) drops the `libc` blocks from the
+rolldown and lightningcss entries, even on a no-op install. Put them back from main's lock, exactly as they were,
+before `npm ci`, then check with `git diff --no-index <main's lock> package-lock.json` that only the bumped
+packages differ.
+
+Then the whole suite, from the tree, against the copy's Vite. Run it all in ONE command, so the server lives as long
+as the run. Playwright reuses the server on :5199 (`reuseExistingServer`):
+
+```
+timeout 590 with-local-db bash -c "cd $D && npx vite --config vite.copy.config.mjs >$D/vite.log 2>&1 & V=\$!;
+  for i in \$(seq 1 40); do curl -sf http://127.0.0.1:5199/ >/dev/null && break; sleep 1; done;
+  cd /srv/company/work && npx playwright test --workers=1 --retries=0; echo EXIT=\$?; kill \$V" > $TMPDIR/dep-run.log 2>&1
+```
+
+Don't stop the server with `pkill -f vite.copy`: that pattern matches the `bash -c` itself. To see that the copy's
+packages were served, look for files in `$D/node_modules/.vite/deps/`. Pure-logic specs import `src/` and
+`node_modules` from the tree, not the copy. For them, run `npx playwright test tests/<name>.spec.ts` inside `$D`.
+That needs the CI placeholder `VITE_SUPABASE_*` values from `.github/workflows/ci.yml` on the command line.
+
+c) Put the copy's final `package.json` and `package-lock.json` into the tree with the editor tools, unchanged (for a
+large lock, Edit with `replace_all` for shared version strings works). Before committing, both must exit 0:
+
+```
+cmp $D/package.json package.json && cmp $D/package-lock.json package-lock.json
+```
+
+The committed lock must be byte-identical to the one the build and suite ran on. Never hand-edit the lock in the
+tree, and never run `npm audit fix --force`. Paste the build, audit and suite output from the copy into the PR
+summary, with the run script, so the tests check can rerun it as is.
+
+d) CI (`ci.yml`) installs from the committed lock and runs `npm ci && npm run build` for Quad. It does **not** run
+Quad's Playwright suite, so green CI doesn't replace step b.
+
 ## Known gaps (dated; remove each when it is fixed)
 
 - 2026-12-11: `tests/db/run.sh` (a throwaway Postgres with a Supabase stub that applies every migration and runs a SQL
   test) exists only on open branches (items #15, #23), not on `main`.
 - Almost every migration on `main` predates the release tool's migration vetter and would be refused today. Don't
   copy their style (see the `quad-migrations` skill).
+- 2026-12-14: `package.json`, `package-lock.json` and `node_modules` are read-only in the sandbox (#47). Build
+  dependency changes in a copy ("Dependency changes" above).
