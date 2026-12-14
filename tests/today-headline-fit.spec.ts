@@ -113,6 +113,8 @@ async function setup(page: Page, opts: Setup) {
     if (path.startsWith('/auth/v1/user')) return json(route, 200, user)
     if (path.startsWith('/auth/v1/')) return json(route, 200, {})
     if (path === '/rest/v1/rpc/caseload_summary') return json(route, 200, caseload)
+    // The seeded user is a confirmed 13+ account (#13), so /app skips the age gate.
+    if (path === '/rest/v1/rpc/age_confirmed') return json(route, 200, true)
     if (path.startsWith('/rest/v1/rpc/')) return json(route, 200, [])
 
     if (path.startsWith('/rest/v1/')) {

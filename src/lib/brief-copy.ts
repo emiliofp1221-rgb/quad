@@ -265,8 +265,49 @@ export const OPEN_DESK = {
   },
 } as const
 
+/* ------------------------------------------------------------------ *
+ * The counselor Today deck, when a student leads the headline.
+ *
+ * "The other N students are moving without you" is only said when N >= 1.
+ * When every student is behind there are no others, so the deck ends on the
+ * queue sentence (#45: it used to say "the other zero students").
+ * ------------------------------------------------------------------ */
+
+export const COUNSELOR_DECK = {
+  othersBehind: (n: number) => `${cap(spell(n))} more ${n === 1 ? 'needs' : 'need'} a nudge today.`,
+  nobodyElseBehind: 'Nobody else is behind.',
+  queueSits: (n: number) => `${cap(plural(n, 'essay'))} ${n === 1 ? 'sits' : 'sit'} in your queue`,
+  queueClear: 'Your queue is clear',
+  othersMoving: (calm: number) => `the other ${plural(calm, 'student')} ${calm === 1 ? 'is' : 'are'} moving without you`,
+} as const
+
 export const PEOPLE_CLEAR = {
   body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
   action: 'Open messages',
   to: '/app/chat',
+} as const
+
+/* ------------------------------------------------------------------ *
+ * Lane 2, "Next up", when nothing is late and nothing is coming.
+ *
+ * Two different states reach it (#39):
+ *   · nothing was ever dated — NOT done. A student's first dates are school
+ *     deadlines (list_schools.round_date), set on the school's own page, so
+ *     the action goes to the list or to the first school with no date. When
+ *     there are no schools, lane 3 already asks for one; this lane talks about
+ *     dates and does not repeat that ask.
+ *   · every dated thing is finished — done, and says so truthfully.
+ * ------------------------------------------------------------------ */
+
+export const NEXT_UNDATED = {
+  bodyNoSchools: 'Nothing has a date yet. Each school’s deadline shows up here once it is set.',
+  bodySchools: 'Nothing has a date yet. Set a school’s deadline and the next one shows up here.',
+  listAction: 'Open the list',
+  /** The school list. There is no /app/list route; the list lives here. */
+  listTo: '/app/schools',
+  setAction: 'Set a deadline',
+} as const
+
+export const NEXT_ALL_DONE = {
+  body: 'Everything with a date is done, and nothing is late.',
 } as const

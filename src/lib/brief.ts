@@ -20,8 +20,9 @@
  * selected by arithmetic. See that file for the voice rules.
  */
 import {
-  andList, cap, conditions, decayed, FLOURISH, flourishAllowed, pick, plural,
-  ALL_CLEAR, LATE_ACTION, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO, spell, todayKey, TURNS,
+  andList, cap, conditions, COUNSELOR_DECK, decayed, FLOURISH, flourishAllowed, pick, plural,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO,
+  spell, todayKey, TURNS,
 } from './brief-copy'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
@@ -403,13 +404,28 @@ export function composeBrief(input: BriefInput): Brief {
       ],
       action: { label: 'Open the planner', to: '/app/planner' },
     })
+  } else if (input.dated.length === 0) {
+    // Never dated anything — judged on input.dated, BEFORE the done filter, so
+    // a student whose dates are all finished does not land here (#39). Not
+    // done: the first date is a school deadline, set on the school's page.
+    const undated = [...input.schools]
+      .sort((a, b) => a.position - b.position)
+      .find((s) => !s.round_date)
+    items.push({
+      lane: 'work',
+      eyebrow: 'Next up',
+      body: [input.schools.length === 0 ? NEXT_UNDATED.bodyNoSchools : NEXT_UNDATED.bodySchools],
+      action: undated
+        ? { label: NEXT_UNDATED.setAction, to: `/app/schools/${undated.id}` }
+        : { label: NEXT_UNDATED.listAction, to: NEXT_UNDATED.listTo },
+    })
   } else {
+    // Everything with a date is finished. That really is done.
     items.push({
       lane: 'work',
       eyebrow: 'Next up',
       done: true,
-      body: ['Nothing is dated and nothing is late.'],
-      action: { label: 'Open the planner', to: '/app/planner' },
+      body: [NEXT_ALL_DONE.body],
     })
   }
 
@@ -775,11 +791,11 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       ? `Start with ${name} — ${title.toLowerCase()} is ${when}.`
       : `Start with ${name}.`
     const others = Math.max(0, needy.length - 1)
-    deck = `${others ? `${cap(spell(others))} more ${others === 1 ? 'needs' : 'need'} a nudge today.` : 'Nobody else is behind.'} ${
-      input.queueLength
-        ? `${cap(plural(input.queueLength, 'essay'))} ${input.queueLength === 1 ? 'sits' : 'sit'} in your queue, and`
-        : 'Your queue is clear, and'
-    } the other ${plural(Math.max(0, calm), 'student')} ${calm === 1 ? 'is' : 'are'} moving without you.`
+    const queue = input.queueLength ? COUNSELOR_DECK.queueSits(input.queueLength) : COUNSELOR_DECK.queueClear
+    // #45: only name "the other N students" when there are some.
+    deck = `${others ? COUNSELOR_DECK.othersBehind(others) : COUNSELOR_DECK.nobodyElseBehind} ${
+      calm > 0 ? `${queue}, and ${COUNSELOR_DECK.othersMoving(calm)}.` : `${queue}.`
+    }`
   } else if (input.queueLength > 0) {
     // Was "Everyone who was behind has heard from you" — an assertion about an
     // action Quad never observed. Nobody being behind is a fact; the counselor
