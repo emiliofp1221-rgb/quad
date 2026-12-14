@@ -8,6 +8,8 @@ import AuthCallback from './auth/AuthCallback'
 import JoinPage from './auth/JoinPage'
 import CounselorJoinPage from './auth/CounselorJoinPage'
 import OnboardingPage from './auth/OnboardingPage'
+import AgeConfirmPage from './auth/AgeConfirmPage'
+import { RequireAgeConfirmed } from './auth/ageGate'
 import AppShell from './app/AppShell'
 import DashboardRouter from './app/dash'
 import StudentsPage from './app/students/StudentsPage'
@@ -113,11 +115,15 @@ export default function App() {
             <Route path="/join/:token" element={<JoinPage />} />
             <Route path="/counselor-invite/:token" element={<CounselorJoinPage />} />
             <Route path="/essay/:token" element={<GuestEssayPage />} />
+            {/* Not behind RequireAuth: after "No" it must still explain, signed out (#13). */}
+            <Route path="/confirm-age" element={<AgeConfirmPage />} />
             <Route
               path="/onboarding"
               element={
                 <RequireAuth>
-                  <OnboardingPage />
+                  <RequireAgeConfirmed>
+                    <OnboardingPage />
+                  </RequireAgeConfirmed>
                 </RequireAuth>
               }
             />
@@ -125,9 +131,11 @@ export default function App() {
               path="/app"
               element={
                 <RequireAuth>
-                  <WorkspaceGate>
-                    <AppShell />
-                  </WorkspaceGate>
+                  <RequireAgeConfirmed>
+                    <WorkspaceGate>
+                      <AppShell />
+                    </WorkspaceGate>
+                  </RequireAgeConfirmed>
                 </RequireAuth>
               }
             >

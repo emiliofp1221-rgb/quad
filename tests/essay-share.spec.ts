@@ -40,13 +40,13 @@ test.beforeAll(async () => {
     email: studentEmail,
     password: PASSWORD,
     email_confirm: true,
-    user_metadata: { name: 'Sana Share' },
+    user_metadata: { name: 'Sana Share', age_attested: true }, // confirmed 13+ like an email sign-up (#13)
   })
   const g = await admin.auth.admin.createUser({
     email: guestEmail,
     password: PASSWORD,
     email_confirm: true,
-    user_metadata: { name: 'Gia Guest' },
+    user_metadata: { name: 'Gia Guest', age_attested: true }, // confirmed 13+ like an email sign-up (#13)
   })
   userIds.push(a.data.user!.id, g.data.user!.id)
 
