@@ -20,7 +20,7 @@
  * selected by arithmetic. See that file for the voice rules.
  */
 import {
-  andList, cap, conditions, decayed, FLOURISH, flourishAllowed, pick, plural,
+  andList, cap, conditions, COUNSELOR_DECK, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO,
   spell, todayKey, TURNS,
 } from './brief-copy'
@@ -791,11 +791,11 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       ? `Start with ${name} — ${title.toLowerCase()} is ${when}.`
       : `Start with ${name}.`
     const others = Math.max(0, needy.length - 1)
-    deck = `${others ? `${cap(spell(others))} more ${others === 1 ? 'needs' : 'need'} a nudge today.` : 'Nobody else is behind.'} ${
-      input.queueLength
-        ? `${cap(plural(input.queueLength, 'essay'))} ${input.queueLength === 1 ? 'sits' : 'sit'} in your queue, and`
-        : 'Your queue is clear, and'
-    } the other ${plural(Math.max(0, calm), 'student')} ${calm === 1 ? 'is' : 'are'} moving without you.`
+    const queue = input.queueLength ? COUNSELOR_DECK.queueSits(input.queueLength) : COUNSELOR_DECK.queueClear
+    // #45: only name "the other N students" when there are some.
+    deck = `${others ? COUNSELOR_DECK.othersBehind(others) : COUNSELOR_DECK.nobodyElseBehind} ${
+      calm > 0 ? `${queue}, and ${COUNSELOR_DECK.othersMoving(calm)}.` : `${queue}.`
+    }`
   } else if (input.queueLength > 0) {
     // Was "Everyone who was behind has heard from you" — an assertion about an
     // action Quad never observed. Nobody being behind is a fact; the counselor

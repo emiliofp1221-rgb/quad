@@ -22,6 +22,7 @@ import type { CaseloadRow } from '../src/lib/caseload-signals'
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK,
+  COUNSELOR_DECK,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 
@@ -766,4 +767,47 @@ test('the counselor headline drops a long deadline title and a long name', async
   }))
   expect(s.headline).toContain('Jordan Reyes')
   expect(s.headline).toContain(shortTitle.toLowerCase())
+})
+
+/* #45: when every student on the caseload is behind (calm = 0), the deck said
+   "the other zero students are moving without you" and claimed students who
+   don't exist. The clause and its "and" go; the queue sentence ends the deck. */
+const urgent = (id: string, name: string) => row({
+  workspace_id: id, student_id: `u-${id}`, student_name: name,
+  reqs_overdue: 1, overdue_total: 1, overdue_oldest: '2026-10-09', overdue_title: 'Michigan deadline',
+})
+
+const badDeck = (deck: string) => {
+  expect(deck).not.toMatch(/\bzero\b/i)
+  expect(deck).not.toMatch(/\bother\b[^.]*\bstudents?\b[^.]*moving/i)
+  expect(deck).not.toMatch(/, and\s*(\.|$)|\band\s*\./i)
+}
+
+test('a one-student caseload where that student is behind names no other students', async () => {
+  const b = composeCounselorBrief(cbase({ rows: [urgent('a', 'A A')], queueLength: 0 }))
+  badDeck(b.deck)
+  expect(b.deck.endsWith(`${COUNSELOR_DECK.queueClear}.`)).toBe(true)
+})
+
+test('a fully-behind caseload with a queue keeps the nudge and queue sentences, no other students', async () => {
+  const b = composeCounselorBrief(cbase({
+    rows: [urgent('a', 'A A'), urgent('b', 'B B'), urgent('c', 'C C')],
+    queueLength: 2,
+  }))
+  badDeck(b.deck)
+  expect(b.deck.startsWith(COUNSELOR_DECK.othersBehind(2))).toBe(true)
+  expect(b.deck.endsWith(`${COUNSELOR_DECK.queueSits(2)}.`)).toBe(true)
+})
+
+test('calm students are still counted exactly when some are not behind', async () => {
+  const calmRow = (id: string) => row({ workspace_id: id, student_id: `u-${id}`, student_name: `${id} Z` })
+  for (const calm of [1, 3]) {
+    for (const queueLength of [0, 2]) {
+      const rows = [urgent('a', 'A A'), ...Array.from({ length: calm }, (_, i) => calmRow(`c${i}`))]
+      const b = composeCounselorBrief(cbase({ rows, queueLength }))
+      const queue = queueLength ? COUNSELOR_DECK.queueSits(queueLength) : COUNSELOR_DECK.queueClear
+      expect(b.deck.endsWith(`${queue}, and ${COUNSELOR_DECK.othersMoving(calm)}.`)).toBe(true)
+      expect(b.deck).not.toMatch(/\bzero\b/i)
+    }
+  }
 })
