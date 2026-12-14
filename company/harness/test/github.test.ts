@@ -249,6 +249,30 @@ describe('realGitHub git', () => {
     expect(g(r.origin, 'log', '-1', '--format=%s', 'refs/heads/main').trim()).toMatch(/^Revert .*release failed/);
   });
 
+  it('redeploy pushes an empty commit on top of main, and says whether main still holds only that change', async () => {
+    const r = await repos();
+    const seed = join(r.root, 'seed');
+    const merged = g(r.origin, 'rev-parse', 'refs/heads/main').trim();
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    const first = await gh.redeploy(merged);
+    expect(first.same).toBe(true);
+    expect(g(r.origin, 'rev-parse', 'refs/heads/main').trim()).toBe(first.sha);
+    expect(g(r.origin, 'rev-parse', `${first.sha}^`).trim()).toBe(merged);
+    expect(g(r.origin, 'diff', '--name-only', merged, first.sha).trim()).toBe('');
+    expect(g(r.origin, 'log', '-1', '--format=%an <%ae>', first.sha).trim()).toBe('Quad Company <quad-company@users.noreply.github.com>');
+    // Something else landed on main since.
+    g(seed, 'pull', '--quiet', '--ff-only', r.origin, 'main');
+    await writeFile(join(seed, 'company/harness/src/x.ts'), 'export const x = 2;\n');
+    g(seed, 'commit', '--quiet', '-am', 'other');
+    g(seed, 'push', '--quiet', r.origin, 'HEAD:refs/heads/main');
+    expect((await gh.redeploy(merged)).same).toBe(false);
+    expect(g(r.origin, 'show', 'refs/heads/main:company/harness/src/x.ts')).toBe('export const x = 2;\n');
+    // A commit main doesn't hold is refused, and main stays as it is.
+    const tip = g(r.origin, 'rev-parse', 'refs/heads/main').trim();
+    await expect(gh.redeploy('a'.repeat(40))).rejects.toThrow(/git failed/);
+    expect(g(r.origin, 'rev-parse', 'refs/heads/main').trim()).toBe(tip);
+  });
+
   it("reads main's migrations from the harness clone: top-level regular .sql files only, in name order", async () => {
     const r = await repos();
     const seed = join(r.root, 'seed');

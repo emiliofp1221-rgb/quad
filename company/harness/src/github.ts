@@ -36,6 +36,9 @@ export interface GitHubPort {
   revert(sha: string): Promise<void>;
   /** 'missing': no production deployment record for the commit at all (the integration is off, or not reporting). */
   productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout' | 'missing'>;
+  /** Pushes an empty commit to main, so Vercel tries the deploy again: it never retries one it refused (its daily
+   *  limit), and the harness has no Vercel login. Gives that commit, and whether main's content is still exactly `sha`'s. */
+  redeploy(sha: string): Promise<{ sha: string; same: boolean }>;
   /** The URL of the newest successful production deployment of another commit, or null. */
   previousProductionUrl(sha: string): Promise<string | null>;
   /** Re-runs the failed jobs of the ci workflow for a commit. False if there was no failed run to re-run. */
@@ -436,6 +439,18 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       }
       await hgit(['push', '--quiet', remote, 'HEAD:refs/heads/main'], true);
     },
+    async redeploy(sha) {
+      if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
+      await fetchMain();
+      await hgit(['merge-base', '--is-ancestor', sha, 'origin/main']); // throws if main no longer holds the change
+      const tree = async (c: string) => (await hgit(['rev-parse', '--verify', `${c}^{tree}`])).trim();
+      const [was, is] = [await tree(sha), await tree('origin/main')];
+      const who = ['-c', 'user.name=Quad Company', '-c', 'user.email=quad-company@users.noreply.github.com'];
+      const next = (await hgit([...who, 'commit-tree', is, '-p', 'origin/main', '-m',
+        `Deploy ${sha.slice(0, 7)} again: no production deployment was reported for it`])).trim();
+      await hgit(['push', '--quiet', remote, `${next}:refs/heads/main`], true);
+      return { sha: next, same: was === is };
+    },
     async productionStatus(sha, timeoutMs) {
       if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
       const until = now() + timeoutMs;
@@ -517,7 +532,7 @@ export function noGitHub(workDir: string): GitHubPort {
       await git(['checkout', '--quiet', ...(create ? ['-B', branch, 'origin/main'] : [branch]), '--']);
       return (await git(['rev-parse', 'HEAD'])).trim();
     },
-    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, productionStatus: off,
+    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, redeploy: off, productionStatus: off,
     previousProductionUrl: off, rerunFailedCi: off, saveBackup: off,
     async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
     async enableWorkflow(workflow) { console.log(`[local] would enable ${workflow}`); },

@@ -126,8 +126,8 @@ export function makeRelease(d: ReleaseDeps) {
   }
 
   /** Waits for the production deploy in slices, beating between them so a long wait doesn't look like a stalled shift. */
-  async function deployed(sha: string, beat?: () => void): Promise<'success' | 'failure' | 'timeout' | 'missing'> {
-    const until = Date.now() + (d.deployTimeoutMs ?? 10 * 60_000);
+  async function deployed(sha: string, beat?: () => void, atMost = Infinity): Promise<'success' | 'failure' | 'timeout' | 'missing'> {
+    const until = Date.now() + Math.min(atMost, d.deployTimeoutMs ?? 10 * 60_000);
     let seen = false; // a deployment record appeared in some slice
     for (;;) {
       const left = until - Date.now();
@@ -149,19 +149,26 @@ export function makeRelease(d: ReleaseDeps) {
     throw new Handled(`${why} The item is sent back to its builder with a fix job.`);
   }
 
+  const recheckTag = (mergeSha: string) => `Check the deploy of ${mergeSha.slice(0, 7)} again`;
+  /** How many checks of this merge's deploy were queued so far. */
+  async function rechecks(w: WorkItem, mergeSha: string): Promise<number> {
+    const [{ n }] = await d.sql.q<{ n: number }>(
+      "select count(*)::int as n from jobs where work_item = $1 and kind = 'release' and starts_with(note, $2)", [w.id, recheckTag(mergeSha)]);
+    return n;
+  }
+
   /** I9: the deploy can't be observed. Nothing is reverted (the change may be fine); releases pause, the owner is told
    *  once, and the release manager checks this merge again later. */
   async function unobservable(w: WorkItem, by: string, mergeSha: string, why: string): Promise<string> {
     await d.sql.q('update settings set releases_paused = true, releases_paused_reason = $1 where id = 1', [why]);
-    await engineAlert(d.sql, `Releases are paused: ${why} Nothing was reverted. Check Vercel's GitHub integration and the live site; `
-      + 'the release manager checks again every 30 minutes, and releases resume once a deploy is seen working.', w.id);
-    // Each check is a shift: back off (30 min, 1 h, 2 h… up to 6 h) through a long outage.
-    const tag = `Check the deploy of ${mergeSha.slice(0, 7)} again`;
-    const [{ n }] = await d.sql.q<{ n: number }>(
-      "select count(*)::int as n from jobs where work_item = $1 and kind = 'release' and starts_with(note, $2)", [w.id, tag]);
+    await engineAlert(d.sql, `Releases are paused: ${why} Nothing was reverted. Vercel may have refused the deploy (its daily limit) `
+      + 'or be down: see the commit\'s Vercel status on GitHub. The engine checks again by itself, asks for a new deploy if there '
+      + 'is still none, and releases resume once one is seen working.', w.id);
+    // Back off (30 min, 1 h, 2 h… up to 6 h) through a long outage.
+    const n = await rechecks(w, mergeSha);
     const wait = Math.min(VERIFY_RETRY_MS * 2 ** n, 6 * 3600_000);
     await enqueue(d.sql, { role: 'release-manager', kind: 'release', priority: PRIORITY.release, work_item: w.id,
-      not_before: new Date(Date.now() + wait), note: `${tag}: ${why}` });
+      not_before: new Date(Date.now() + wait), note: `${recheckTag(mergeSha)}: ${why}` });
     return `${why} Nothing was reverted. Releases are paused and a check is queued for ${Math.round(wait / 60_000)} minutes from now. End your shift.`;
   }
 
@@ -169,7 +176,16 @@ export function makeRelease(d: ReleaseDeps) {
   async function afterMerge(w: WorkItem, by: string, mergeSha: string, migrations: number, beat?: () => void): Promise<string> {
     let failure: string | null;
     try {
-      const deploy = await deployed(mergeSha, beat);
+      let live = mergeSha; // the commit whose deployment is judged
+      let same = true; // it holds this change and nothing after it
+      // A re-check has waited before, so one slice is enough to see a deploy that did appear. If there is still none,
+      // nothing else will start one (releases are paused, so nothing merges): ask for it, or the pause never ends.
+      const again = (await rechecks(w, mergeSha)) > 0;
+      let deploy = await deployed(mergeSha, beat, again ? DEPLOY_SLICE_MS : undefined);
+      if (deploy === 'missing' && again) {
+        ({ sha: live, same } = await d.gh.redeploy(mergeSha));
+        deploy = await deployed(live, beat);
+      }
       if (deploy === 'missing')
         return unobservable(w, by, mergeSha, `No production deployment was reported for ${mergeSha.slice(0, 7)}.`);
       if (deploy === 'timeout')
@@ -177,7 +193,9 @@ export function makeRelease(d: ReleaseDeps) {
       // A deploy was seen (it worked or it failed): deploys are observable again, so a pause for that reason ends.
       await d.sql.q('update settings set releases_paused = false, releases_paused_reason = null where id = 1 and releases_paused');
       failure = deploy !== 'success' ? `deploy ${deploy}` : (await liveOk()) ? null : 'the live site check failed';
-      if (failure && deploy === 'success' && (await previousUp(mergeSha)) === 'down')
+      if (failure && !same)
+        return unobservable(w, by, mergeSha, `The new deploy has a problem (${failure}), but main holds other commits since ${mergeSha.slice(0, 7)}, so it may not be this change.`);
+      if (failure && deploy === 'success' && (await previousUp(live)) === 'down')
         return unobservable(w, by, mergeSha, `The live site check failed, and the previous deployment is down too: an outage, not this change.`);
     } catch (e) {
       return unobservable(w, by, mergeSha, `The deploy of ${mergeSha.slice(0, 7)} could not be checked: ${String(e).slice(0, 200)}.`);

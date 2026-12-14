@@ -477,6 +477,53 @@ describe('release recovery (I2, I9, M7)', () => {
     expect((await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused).toBe(false);
   });
 
+  /** A merged PR whose own deploy Vercel refused (its daily limit) and never retried; `again` is how the new one ends. */
+  const refused = (again: 'success' | 'failure' | 'missing', same = true) => {
+    const gh = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'merged', files: [], mergeSha: 'merged1' }),
+      productionStatus: async s => s === 'again1' ? again : 'missing' });
+    gh.redeploy = async s => { gh.calls.push(`redeploy ${s}`); return { sha: 'again1', same }; };
+    return gh;
+  };
+  const paused = async () => (await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused;
+
+  it('I9: a re-check that still finds no deploy asks for a new one, and releases resume once it works', async () => {
+    await passAll();
+    const gh = refused('success');
+    // The first look only waits: the deploy may just be slow to appear.
+    expect(await rel(gh)).toMatch(/Nothing was reverted/);
+    expect(gh.calls).toEqual([]);
+    expect(await paused()).toBe(true);
+    await sql.q("update jobs set state = 'done'");
+    expect(await rel(gh)).toMatch(/Released #1/);
+    expect(gh.calls).toEqual(['redeploy merged1']);
+    expect(await item()).toMatchObject({ stage: 'released', merged_sha: 'merged1' });
+    expect(await paused()).toBe(false);
+  });
+
+  it('I9: a new deploy that is refused too leaves releases paused and queues the next try', async () => {
+    await passAll();
+    const gh = refused('missing');
+    await rel(gh);
+    await sql.q("update jobs set state = 'done'");
+    expect(await rel(gh)).toMatch(/Nothing was reverted/);
+    expect(gh.calls).toEqual(['redeploy merged1']);
+    expect(await paused()).toBe(true);
+    expect(await jobs()).toEqual(['release-manager:release/10']);
+  });
+
+  it('I9: a new deploy that fails reverts the change, unless main holds other work since', async () => {
+    await passAll();
+    const other = refused('failure', false);
+    await rel(other);
+    await sql.q("update jobs set state = 'done'");
+    expect(await rel(other)).toMatch(/other commits.*Nothing was reverted/s);
+    expect(other.calls).toEqual(['redeploy merged1']);
+    await sql.q("update jobs set state = 'done'");
+    const own = refused('failure');
+    expect(await rel(own)).toMatch(/reverted/);
+    expect(own.calls).toEqual(['redeploy merged1', 'revert merged1']);
+  });
+
   it('I9: a deploy still running at the deadline is not reverted either', async () => {
     await passAll();
     const gh = fakeGitHub({ productionStatus: async () => 'timeout' });
