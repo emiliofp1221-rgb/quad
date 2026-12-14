@@ -116,6 +116,8 @@ async function stubBackend(page: Page, role: Role, opts: { failInsert?: boolean 
     const one = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
     const path = url.pathname
 
+    // The seeded user is a confirmed 13+ account (#13), so /app skips the age gate.
+    if (path === '/rest/v1/rpc/age_confirmed') return json(route, true)
     if (path.endsWith('/profiles')) return json(route, one ? profile : [profile])
     if (path.endsWith('/workspace_members')) return json(route, one ? membership : [membership])
     if (path.endsWith('/schools_catalog')) return json(route, [CATALOG])

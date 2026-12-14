@@ -97,6 +97,9 @@ async function setup(page: Page, opts: { readOnly?: boolean; events?: Record<str
     if (path.startsWith('/auth/v1/user')) return json(route, 200, user)
     if (path.startsWith('/auth/v1/')) return json(route, 200, {})
 
+    // The seeded user is a confirmed 13+ account (#13), so /app skips the age gate.
+    if (path === '/rest/v1/rpc/age_confirmed') return json(route, 200, true)
+
     if (path.startsWith('/rest/v1/')) {
       const table = path.slice('/rest/v1/'.length)
       if (table === 'events' && method === 'POST') {
