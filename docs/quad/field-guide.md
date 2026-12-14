@@ -2,7 +2,7 @@
 
 A short map of Quad's code and how to test it, for an employee starting a shift cold. It describes `main` as it is.
 When you find it wrong, fix it in the same change that made it wrong, or file a bug. The build steward checks it
-every week. Last checked: 2026-12-12.
+every week. Last checked: 2026-12-14.
 
 ## What Quad is
 
@@ -82,7 +82,7 @@ that port refuses the connection (curl gives `000`, Playwright `ECONNREFUSED`). 
 
 Check the backend first with `with-local-db curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:54321/auth/v1/health`
 (`200` means it is up). When it is up, a backend spec failure is a real failure, not an environment gap. Open bugs
-on those specs: #40 (`essay-collab`), #46 (sign-in sometimes hangs on the local backend). The school catalog is
+on those specs: #46 (sign-in sometimes hangs on the local backend). The school catalog is
 seeded automatically (below). The `quad-testing` skill says what to do when the backend doesn't answer.
 
 The school catalog is seeded automatically for local runs. Playwright's `globalSetup` (`tests/global-setup.ts`, set in
