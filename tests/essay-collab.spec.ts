@@ -8,6 +8,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { login } from './support/login'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -33,6 +34,8 @@ let replyEssayId = ''
 const userIds: string[] = []
 
 test.beforeAll(async () => {
+  // Creating users can stall on the local auth server for 30-60s (bug #46).
+  test.setTimeout(120_000)
   admin = createClient(
     process.env.VITE_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -101,17 +104,11 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
+  // Deleting users can stall the same way; failures stay caught below.
+  test.setTimeout(120_000)
   if (!admin) return
   for (const id of userIds) await admin.auth.admin.deleteUser(id).catch(() => {})
 })
-
-async function login(page: Page, email: string) {
-  await page.goto('/login')
-  await page.getByPlaceholder('you@example.com').fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL(/\/app/, { timeout: 15_000 })
-}
 
 test('two people type at once: merge, carets, persistence', async ({ browser }) => {
   const ctxA = await browser.newContext()
@@ -119,11 +116,11 @@ test('two people type at once: merge, carets, persistence', async ({ browser }) 
   const pageA = await ctxA.newPage()
   const pageB = await ctxB.newPage()
 
-  await login(pageA, studentEmail)
+  await login(pageA, { email: studentEmail, password: PASSWORD, role: 'student' })
   await pageA.goto(`/app/essays/${essayId}`)
   await expect(pageA.locator('.ProseMirror')).toContainText('Seed line', { timeout: 15_000 })
 
-  await login(pageB, editorEmail)
+  await login(pageB, { email: editorEmail, password: PASSWORD, role: 'editor' })
   await pageB.goto(`/app/essays/${essayId}`)
   await expect(pageB.locator('.ProseMirror')).toContainText('Seed line', { timeout: 15_000 })
 
@@ -219,7 +216,7 @@ async function caretToStart(page: Page) {
 }
 
 test('anchored suggestion survives edits above it; tags, filters, replies', async ({ page }) => {
-  await login(page, studentEmail)
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
   await page.goto(`/app/essays/${anchorEssayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('charlie', { timeout: 15_000 })
 
@@ -269,7 +266,7 @@ test('anchored suggestion survives edits above it; tags, filters, replies', asyn
    disabled. Changing the filter is a deterministic re-render that keeps the
    comment on screen. */
 test('a half-typed reply survives the comment rail re-rendering', async ({ page }) => {
-  await login(page, studentEmail)
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
   await page.goto(`/app/essays/${replyEssayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('hotel', { timeout: 15_000 })
 
@@ -294,7 +291,7 @@ test('a half-typed reply survives the comment rail re-rendering', async ({ page 
 })
 
 test('parallel versions: fork, diverge, switch, Latest follows the edit, compare', async ({ page }) => {
-  await login(page, studentEmail)
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
   await page.goto(`/app/essays/${versionsEssayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('PREFIX', { timeout: 15_000 })
 
