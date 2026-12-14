@@ -45,8 +45,12 @@ export function AuthForm({
   const errorId = useId()
   const pwId = useId()
   const pwHintId = useId()
+  const ageErrorId = useId()
   const ageRef = useRef<HTMLInputElement>(null)
+  // The age message sits under its box, never in the top banner (#51): at 200%
+  // zoom, focusing the box scrolls the banner off screen.
   const ageError = error === AGE_ERROR
+  const bannerError = error && !ageError ? error : null
 
   function setError(msg: string | null) {
     setErrorText(msg)
@@ -90,6 +94,7 @@ export function AuthForm({
         if (!ageOk) {
           setError(AGE_ERROR)
           setBusy(false)
+          ageRef.current?.focus()
           return
         }
         const { error } = await supabase.auth.signUp({
@@ -116,8 +121,8 @@ export function AuthForm({
     <form className="auth-form" onSubmit={submit}>
       {/* Always present, so assistive tech is already watching it when an error lands.
           Visually hidden (and empty) while there is no error. */}
-      <div id={errorId} role="alert" className={error ? 'auth-error' : 'visually-hidden'}>
-        {error && <span key={errorSeq}>{error}</span>}
+      <div id={errorId} role="alert" className={bannerError ? 'auth-error' : 'visually-hidden'}>
+        {bannerError && <span key={errorSeq}>{bannerError}</span>}
       </div>
       {mode === 'signup' && (
         <label className="field">
@@ -142,7 +147,7 @@ export function AuthForm({
           placeholder="you@example.com"
           required
           autoComplete="email"
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={bannerError ? errorId : undefined}
         />
       </label>
       {mode === 'signup' ? (
@@ -160,7 +165,7 @@ export function AuthForm({
             required
             minLength={8}
             autoComplete="new-password"
-            aria-describedby={error ? `${errorId} ${pwHintId}` : pwHintId}
+            aria-describedby={bannerError ? `${errorId} ${pwHintId}` : pwHintId}
           />
           <span className="field-hint" id={pwHintId}>
             {PASSWORD_HINT}
@@ -176,27 +181,34 @@ export function AuthForm({
             onChange={(e) => setPassword(e.target.value)}
             required
             autoComplete="current-password"
-            aria-describedby={error ? errorId : undefined}
+            aria-describedby={bannerError ? errorId : undefined}
           />
         </label>
       )}
       {mode === 'signup' && (
-        <label className="field-check">
-          <input
-            ref={ageRef}
-            type="checkbox"
-            checked={ageOk}
-            onChange={(e) => {
-              setAgeOk(e.target.checked)
-              // Ticking answers the age error, and only that one.
-              if (e.target.checked && ageError) setError(null)
-            }}
-            required
-            aria-invalid={ageError || undefined}
-            aria-describedby={ageError ? errorId : undefined}
-          />
-          <span>I’m 13 years or older.</span>
-        </label>
+        <div className="field">
+          <label className="field-check">
+            <input
+              ref={ageRef}
+              type="checkbox"
+              checked={ageOk}
+              onChange={(e) => {
+                setAgeOk(e.target.checked)
+                // Ticking answers the age error, and only that one.
+                if (e.target.checked && ageError) setError(null)
+              }}
+              required
+              aria-invalid={ageError || undefined}
+              aria-describedby={ageError ? ageErrorId : undefined}
+            />
+            <span>I’m 13 years or older.</span>
+          </label>
+          {/* The only live region that holds the age message, always present so it is
+              announced; re-keyed by errorSeq so a repeat press is announced again. */}
+          <p id={ageErrorId} role="alert" className={ageError ? 'field-error' : 'visually-hidden'}>
+            {ageError && <span key={errorSeq}>{AGE_ERROR}</span>}
+          </p>
+        </div>
       )}
       {mode === 'signup' && (
         // A sibling of the 13+ label, never inside it, so following a link can't

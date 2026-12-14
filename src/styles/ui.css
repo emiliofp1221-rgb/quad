@@ -199,6 +199,10 @@
   accent-color: var(--brand);
   cursor: pointer;
 }
+/* A message under the box lines up with the label text (16px box + 8px gap). */
+.field-check + .field-error {
+  padding-left: 24px;
+}
 
 .input,
 .textarea,
