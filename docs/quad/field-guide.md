@@ -102,18 +102,22 @@ when the URL or service-role key is missing, or the backend doesn't answer, it s
   `tests/`. After that every Playwright run in the tree fails in `globalSetup`, because `tests/global-setup.ts`
   imports `scripts/catalog-records.mjs`. The permanent fix, mounting these paths read-write, is a sandbox change
   that only the owner can make. Until then, use this workaround (proven on #45, job #733, and #50). Run it from the
-  repository root on your branch, with a clean tree and no merge in progress:
+  repository root on your branch, with a clean tree and no merge in progress. Shell variables don't carry over
+  from one shell call to the next, so run each block as one call; each block sets the variables it uses:
   1. Merge in a clone in `$TMPDIR`. If it conflicts, resolve in the clone, then `git add` and `git commit` there.
      ```
      REPO=$(git rev-parse --show-toplevel); BR=$(git branch --show-current); OLD=$(git rev-parse HEAD)
      git clone -q "$REPO" "$TMPDIR/merge-main" && cd "$TMPDIR/merge-main" && git checkout -q "$BR"
      git fetch -q "$REPO" refs/remotes/origin/main && git merge --no-edit FETCH_HEAD
      ```
-  2. Bring the merge commit back, and check out every changed path except the read-only ones:
+  2. Back in the repository root, bring the merge commit back, check out every changed path except the read-only
+     ones, and remove files that `main` deleted:
      ```
+     REPO=$(git rev-parse --show-toplevel); BR=$(git branch --show-current); OLD=$(git rev-parse HEAD)
      cd "$REPO" && git fetch -q "$TMPDIR/merge-main" "$BR" && NEW=$(git rev-parse FETCH_HEAD)
      git reset -q --soft "$NEW" && git read-tree "$NEW"
      git diff --name-only --diff-filter=d "$OLD" "$NEW" -- . ':!scripts' ':!package.json' ':!package-lock.json' | xargs -r git checkout "$NEW" --
+     git diff --name-only --diff-filter=D "$OLD" "$NEW" -- . ':!scripts' ':!package.json' ':!package-lock.json' | xargs -r rm --
      git diff --name-only "$OLD" "$NEW" -- scripts package.json package-lock.json | xargs -r git update-index --skip-worktree
      git status --short
      ```
@@ -121,6 +125,7 @@ when the URL or service-role key is missing, or the backend doesn't answer, it s
      refuses with "commit first". Once #53 is fixed, undo it with `git update-index --no-skip-worktree <path>`.
   3. Run browser specs with a throwaway config that has no `globalSetup`. Build and logic specs work as usual:
      ```
+     REPO=$(git rev-parse --show-toplevel)
      printf '%s\n' "import base from '$REPO/playwright.config.ts'" "export default { ...base, testDir: '$REPO/tests', globalSetup: undefined, webServer: { ...base.webServer, cwd: '$REPO' } }" > "$TMPDIR/pw-no-setup.config.mjs"
      npx playwright test -c "$TMPDIR/pw-no-setup.config.mjs" tests/<name>.spec.ts --retries=0
      ```
