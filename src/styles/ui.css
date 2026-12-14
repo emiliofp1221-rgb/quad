@@ -1008,9 +1008,22 @@
     height: auto;
   }
 
+  /* Scrolling sideways clips both axes, which cut off the tabs' 2px focus
+     outline (offset 2px). Give the strip 4px of room inside its clip on every
+     side, cancelled by matching negative margins so nothing moves. The bottom
+     rule becomes a 1px background line 4px above the padding edge, so it stays
+     right under the tabs where the border was (#34). */
   .tabs {
     overflow-x: auto;
     scrollbar-width: none;
+    padding: 4px 4px 5px;
+    margin: -4px -4px -4px;
+    scroll-padding-inline: 4px;
+    border-bottom: 0;
+    background-image: linear-gradient(var(--line), var(--line));
+    background-repeat: no-repeat;
+    background-position: left 4px bottom 4px;
+    background-size: calc(100% - 8px) 1px;
   }
 
   .tabs::-webkit-scrollbar {

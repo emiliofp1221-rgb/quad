@@ -93,6 +93,7 @@ import {
 import ShareDialog from './ShareDialog'
 import RequestReviewDialog from './RequestReviewDialog'
 import { DueDateDialog } from './DueDateDialog'
+import { revealFocusedTab } from '../../../lib/tabs'
 
 type FeedbackFilter = 'all' | 'comments' | 'suggestions' | 'praise' | 'questions' | 'unread'
 
@@ -1904,7 +1905,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
 
       {/* -------- rail -------- */}
       <aside className="editor-rail">
-        <div className="tabs" role="tablist">
+        <div className="tabs" role="tablist" onFocus={revealFocusedTab}>
           <button className="tab" role="tab" aria-selected={tab === 'feedback'} onClick={() => setTab('feedback')}>
             <MessageCircle className="inline-icon" style={{ width: 13, height: 13, verticalAlign: '-2px' }} /> Feedback
             {openAnchored.length + openSuggestions.length > 0 && (
