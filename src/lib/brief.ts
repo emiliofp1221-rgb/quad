@@ -31,6 +31,16 @@ import { overdueCount, triageFor, type CaseloadRow } from './caseload-signals'
 import type { Essay, ListSchool, Requirement, Task } from './types'
 import type { DatedItem } from './deadlines'
 
+/** #29: the longest task or deadline title that may appear in a headline.
+    Longer titles stay in their item; the h1 must lead to the action, not bury it. */
+export const HEADLINE_TITLE_MAX = 40
+/** #29: the longest person name that may appear whole in a headline. Longer
+    names shorten to the first name (firstNameOf), as the items already do. */
+export const HEADLINE_NAME_MAX = 24
+
+const headlineName = (name: string): string =>
+  name.length <= HEADLINE_NAME_MAX ? name : firstNameOf(name)
+
 /* ------------------------------------------------------------------ *
  * Shapes
  * ------------------------------------------------------------------ */
@@ -452,13 +462,17 @@ export function composeBrief(input: BriefInput): Brief {
 
   if (comments.length > 0 && topPerson) {
     const total = comments.length
-    headline = `${topPerson[0]} read your writing. ${cap(plural(total, 'note'))} waiting.`
+    headline = `${headlineName(topPerson[0])} read your writing. ${cap(plural(total, 'note'))} waiting.`
     deck = liveItems > 1
       ? `Answer them tonight and the draft can move. ${cap(spell(liveItems - 1))} other ${liveItems - 1 === 1 ? 'thing is' : 'things are'} worth a look; the rest can wait.`
       : 'Nothing else needs you today.'
   } else if (overdue.length > 0) {
     const o = overdue[0]
-    headline = `${o.title} is the only thing standing between you and a finished file.`
+    headline = overdue.length > 1
+      ? `${cap(spell(overdue.length))} late things stand between you and a finished file.`
+      : o.title.length <= HEADLINE_TITLE_MAX
+        ? `${o.title} is the only thing standing between you and a finished file.`
+        : 'One late thing to finish.'
     deck = `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
   } else if (onDesk.length > 0 || openWriting.length > 0) {
     const n = onDesk.length || openWriting.length
@@ -741,9 +755,11 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
   let deck: string
   if (lead) {
     const when = lead.due === null ? null : lead.due <= 0 ? 'already past' : lead.due === 1 ? 'due tomorrow' : `due in ${plural(lead.due, 'day')}`
-    headline = lead.row.next_deadline_title && when
-      ? `Start with ${lead.row.student_name} — ${lead.row.next_deadline_title.toLowerCase()} is ${when}.`
-      : `Start with ${lead.row.student_name}.`
+    const name = headlineName(lead.row.student_name)
+    const title = lead.row.next_deadline_title
+    headline = title && title.length <= HEADLINE_TITLE_MAX && when
+      ? `Start with ${name} — ${title.toLowerCase()} is ${when}.`
+      : `Start with ${name}.`
     const others = Math.max(0, needy.length - 1)
     deck = `${others ? `${cap(spell(others))} more ${others === 1 ? 'needs' : 'need'} a nudge today.` : 'Nobody else is behind.'} ${
       input.queueLength
