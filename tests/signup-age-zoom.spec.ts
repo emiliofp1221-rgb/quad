@@ -121,6 +121,50 @@ test.describe('/signup at 680x384: one place for the message', () => {
     expect(pw?.split(' ')).toHaveLength(1)
   })
 
+  test('a second press with the box still unticked announces the message again', async ({ page }) => {
+    await pressGoogleUnticked(page, SIGNUP.path, SIGNUP.heading)
+    const age = page.getByRole('checkbox')
+    const slotId = await age.getAttribute('aria-describedby')
+    expect(slotId).toBeTruthy()
+    const slot = page.locator(`[id="${slotId}"]`)
+    await expect(slot.locator('span')).toHaveCount(1)
+    const first = await slot.locator('span').elementHandle()
+
+    await page.getByRole('button', { name: 'Continue with Google' }).click()
+    await expect(age).toBeFocused()
+    // A fresh node in the live region is what makes a screen reader speak again.
+    expect(await first!.evaluate((n) => !n.isConnected), 'old message node was replaced').toBe(true)
+    await expect(slot.locator('span')).toHaveCount(1)
+    await expect(slot.locator('span')).toHaveText(AGE_ERROR)
+    await expect(age).toHaveAttribute('aria-describedby', slotId!)
+    await expect(page.locator('form .auth-error')).toHaveCount(0)
+  })
+
+  test('a repeated banner error is announced again too', async ({ page }) => {
+    await page.route('**/auth/v1/signup**', (route) =>
+      route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 422, error_code: 'user_already_exists', msg: 'User already registered' }),
+      }),
+    )
+    await page.goto(SIGNUP.path)
+    await page.getByPlaceholder('Jordan Rivera').fill('Sam Student')
+    await page.getByPlaceholder('you@example.com').fill('sam@quadtest.dev')
+    await page.getByLabel('Password', { exact: true }).fill('quadtest123')
+    await page.getByRole('checkbox').check()
+    const create = page.getByRole('button', { name: 'Create account' })
+    const banner = page.locator('form .auth-error')
+    await create.click()
+    await expect(banner).toHaveText(AUTH_MESSAGES.alreadyRegistered)
+    const first = await banner.locator('span').elementHandle()
+    await expect(create).toBeEnabled()
+    await create.click()
+    await expect.poll(() => first!.evaluate((n) => !n.isConnected), { message: 'old banner node was replaced' }).toBe(true)
+    await expect(banner.locator('span')).toHaveCount(1)
+    await expect(banner).toHaveText(AUTH_MESSAGES.alreadyRegistered)
+  })
+
   test('the Create account guard also focuses the box with the message on screen', async ({ page }) => {
     await page.goto(SIGNUP.path)
     await page.locator('form').evaluate((f) => ((f as HTMLFormElement).noValidate = true))
