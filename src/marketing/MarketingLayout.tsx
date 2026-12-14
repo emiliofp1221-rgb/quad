@@ -17,11 +17,15 @@ const TABS = [
 ]
 
 export default function MarketingLayout() {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
 
   // Each tab is its own page; land at the top when switching between them.
+  // Not when the URL names a section (/privacy#deleting): the page jumps there
+  // itself, and this effect runs after the child's, so it would undo the jump.
   useEffect(() => {
+    if (hash) return
     window.scrollTo(0, 0)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new page resets the scroll
   }, [pathname])
 
   return (
@@ -64,6 +68,8 @@ export default function MarketingLayout() {
           <Link to="/for-counselors">For counselors</Link>
           <Link to="/pricing">Pricing</Link>
           <Link to="/login">Sign in</Link>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/terms">Terms</Link>
         </nav>
         <p className="u-xs u-faint">
           Built for the class of 2027 and beyond. School data from IPEDS, the College
