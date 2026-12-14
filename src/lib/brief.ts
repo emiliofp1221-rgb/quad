@@ -21,7 +21,8 @@
  */
 import {
   andList, cap, conditions, COUNSELOR_DECK, decayed, FLOURISH, flourishAllowed, pick, plural,
-  ALL_CLEAR, LATE_ACTION, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO, spell, todayKey, TURNS,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO,
+  spell, todayKey, TURNS,
 } from './brief-copy'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
@@ -403,13 +404,28 @@ export function composeBrief(input: BriefInput): Brief {
       ],
       action: { label: 'Open the planner', to: '/app/planner' },
     })
+  } else if (input.dated.length === 0) {
+    // Never dated anything — judged on input.dated, BEFORE the done filter, so
+    // a student whose dates are all finished does not land here (#39). Not
+    // done: the first date is a school deadline, set on the school's page.
+    const undated = [...input.schools]
+      .sort((a, b) => a.position - b.position)
+      .find((s) => !s.round_date)
+    items.push({
+      lane: 'work',
+      eyebrow: 'Next up',
+      body: [input.schools.length === 0 ? NEXT_UNDATED.bodyNoSchools : NEXT_UNDATED.bodySchools],
+      action: undated
+        ? { label: NEXT_UNDATED.setAction, to: `/app/schools/${undated.id}` }
+        : { label: NEXT_UNDATED.listAction, to: NEXT_UNDATED.listTo },
+    })
   } else {
+    // Everything with a date is finished. That really is done.
     items.push({
       lane: 'work',
       eyebrow: 'Next up',
       done: true,
-      body: ['Nothing is dated and nothing is late.'],
-      action: { label: 'Open the planner', to: '/app/planner' },
+      body: [NEXT_ALL_DONE.body],
     })
   }
 
