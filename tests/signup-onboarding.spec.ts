@@ -114,7 +114,9 @@ test('signup without the 13+ box ticked never calls sign-up', async ({ page }) =
   // no error shows and the page leaves /signup, so this fails.
   await page.locator('form').evaluate((f) => { (f as HTMLFormElement).noValidate = true })
   await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page.locator('.auth-error')).toBeVisible()
+  // #51: the reason shows under the age box, which gets focus.
+  await expect(page.locator('form .field-error')).toBeVisible()
+  await expect(ageBox).toBeFocused()
   await expect(page).toHaveURL(/\/signup/)
 
   // Give any sign-up request time to reach the stub before checking none came.

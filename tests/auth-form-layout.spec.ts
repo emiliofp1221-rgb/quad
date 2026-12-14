@@ -126,7 +126,8 @@ for (const width of [375, 1360]) {
         await page.goto(path)
         if (heading) await expect(page.getByRole('heading', { name: heading })).toBeVisible()
         await page.getByRole('button', { name: 'Continue with Google' }).click()
-        await expect(page.locator('form [role="alert"]')).toHaveText(AUTH_MESSAGES.ageRequired)
+        // #51: the message shows under the age box, inside its .field row.
+        await expect(page.locator('form .field-error')).toHaveText(AUTH_MESSAGES.ageRequired)
         const l = await measure(page)
         expectColumnLayout(l)
         seen[path] = l.gapAboveSubmit
