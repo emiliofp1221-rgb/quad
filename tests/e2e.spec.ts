@@ -116,8 +116,19 @@ test.describe('sign-up journeys (need the local test database)', () => {
     await page.getByRole('link', { name: 'Schools' }).first().click()
     await page.getByRole('button', { name: 'Add your first school' }).click()
     await page.getByPlaceholder(/Search 1,900/).fill('Harvard')
+    // Count the page's list reloads after the click: one is its own (#48), any
+    // more come from the realtime event. Both together must still list it once.
+    let listReloads = 0
+    page.on('request', (r) => {
+      if (r.method() === 'GET' && /\/rest\/v1\/list_schools\?select=\*&workspace_id=.*order=position/.test(r.url()))
+        listReloads++
+    })
     await page.getByRole('button', { name: /Harvard University/ }).click()
     await expect(page.locator('.ledger-row').first()).toContainText('Harvard University')
+    // Give realtime a moment to deliver its own reload too (it may not: #48),
+    // then the school must still be listed exactly once.
+    await expect.poll(() => listReloads, { timeout: 5_000 }).toBeGreaterThanOrEqual(2).catch(() => {})
+    await expect(page.locator('.ledger-row', { hasText: 'Harvard University' })).toHaveCount(1)
 
     // A school arrives with an EMPTY checklist — requirements went opt-in on
     // 2026-07-29, and this spec had asserted the auto-stamped six ever since

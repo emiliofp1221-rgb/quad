@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { Spinner } from '../components/ui'
 import { safeNextPath } from '../lib/utils'
+import { confirmAgePath } from './ageGate'
 
 /**
  * OAuth landing pad. Both auth clients have detectSessionInUrl off (the guest
@@ -32,7 +33,18 @@ export default function AuthCallback() {
       if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code)
         window.history.replaceState(null, '', window.location.pathname)
-        if (!cancelled) (error ? setFailed(error.message) : goNext())
+        if (cancelled) return
+        if (error) return setFailed(error.message)
+        // Google never sends the 13+ answer, so ask before anything else
+        // (#13). A failed read counts as unconfirmed: never let through on an
+        // error. The step itself sends confirmed accounts straight on.
+        const { data: confirmed, error: ageError } = await supabase.rpc('age_confirmed')
+        if (cancelled) return
+        if (ageError || confirmed !== true) {
+          navigate(confirmAgePath(safeNextPath(params.get('next'))), { replace: true })
+        } else {
+          goNext()
+        }
         return
       }
 

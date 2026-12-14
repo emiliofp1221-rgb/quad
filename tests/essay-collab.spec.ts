@@ -8,6 +8,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { login } from './support/login'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -28,9 +29,13 @@ const PASSWORD = 'quadtest123'
 
 let essayId = ''
 let anchorEssayId = ''
+let versionsEssayId = ''
+let replyEssayId = ''
 const userIds: string[] = []
 
 test.beforeAll(async () => {
+  // Creating users can stall on the local auth server for 30-60s (bug #46).
+  test.setTimeout(120_000)
   admin = createClient(
     process.env.VITE_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -40,13 +45,13 @@ test.beforeAll(async () => {
     email: studentEmail,
     password: PASSWORD,
     email_confirm: true,
-    user_metadata: { name: 'Sana Student' },
+    user_metadata: { name: 'Sana Student', age_attested: true }, // confirmed 13+ like an email sign-up (#13)
   })
   const b = await admin.auth.admin.createUser({
     email: editorEmail,
     password: PASSWORD,
     email_confirm: true,
-    user_metadata: { name: 'Eli Editor' },
+    user_metadata: { name: 'Eli Editor', age_attested: true }, // confirmed 13+ like an email sign-up (#13)
   })
   userIds.push(a.data.user!.id, b.data.user!.id)
 
@@ -76,20 +81,34 @@ test.beforeAll(async () => {
     .single()
   if (es2Err) throw new Error(es2Err.message)
   anchorEssayId = essay2.id
+
+  // The versions test seeds its own starting text instead of inheriting what
+  // the anchored-suggestion test typed: run alone, or after that test fails
+  // (a failure restarts the worker and beforeAll seeds afresh), it still has
+  // the "PREFIX …" state it checks for.
+  const { data: essay3, error: es3Err } = await admin
+    .from('essays')
+    .insert({ workspace_id: ws.id, title: 'Versions test', kind: 'other', content: 'PREFIX Alpha bravo CHARLIE9 delta echo.' })
+    .select()
+    .single()
+  if (es3Err) throw new Error(es3Err.message)
+  versionsEssayId = essay3.id
+
+  const { data: essay4, error: es4Err } = await admin
+    .from('essays')
+    .insert({ workspace_id: ws.id, title: 'Reply test', kind: 'other', content: 'Golf hotel india juliet.' })
+    .select()
+    .single()
+  if (es4Err) throw new Error(es4Err.message)
+  replyEssayId = essay4.id
 })
 
 test.afterAll(async () => {
+  // Deleting users can stall the same way; failures stay caught below.
+  test.setTimeout(120_000)
   if (!admin) return
   for (const id of userIds) await admin.auth.admin.deleteUser(id).catch(() => {})
 })
-
-async function login(page: Page, email: string) {
-  await page.goto('/login')
-  await page.getByPlaceholder('you@example.com').fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL(/\/app/, { timeout: 15_000 })
-}
 
 test('two people type at once: merge, carets, persistence', async ({ browser }) => {
   const ctxA = await browser.newContext()
@@ -97,11 +116,11 @@ test('two people type at once: merge, carets, persistence', async ({ browser }) 
   const pageA = await ctxA.newPage()
   const pageB = await ctxB.newPage()
 
-  await login(pageA, studentEmail)
+  await login(pageA, { email: studentEmail, password: PASSWORD, role: 'student' })
   await pageA.goto(`/app/essays/${essayId}`)
   await expect(pageA.locator('.ProseMirror')).toContainText('Seed line', { timeout: 15_000 })
 
-  await login(pageB, editorEmail)
+  await login(pageB, { email: editorEmail, password: PASSWORD, role: 'editor' })
   await pageB.goto(`/app/essays/${essayId}`)
   await expect(pageB.locator('.ProseMirror')).toContainText('Seed line', { timeout: 15_000 })
 
@@ -141,18 +160,32 @@ test('two people type at once: merge, carets, persistence', async ({ browser }) 
 
 /** Select a word inside the (single-paragraph) editor via a native DOM range. */
 async function selectWord(page: Page, word: string) {
+  /* #40: this used a native DOM range, which ProseMirror only adopts when an
+     async `selectionchange` reaches it, and not at all when the editor isn't
+     focused (e.g. right after clicking Accept). Then the Comment / Suggest
+     edit bar, driven by Tiptap's onSelectionUpdate, never appeared. Setting
+     the selection through Tiptap's editor (exposed as `dom.editor`) dispatches
+     the selection transaction the app listens for, synchronously. */
   await page.evaluate((w) => {
-    const p = document.querySelector('.ProseMirror p')
-    if (!p || !p.firstChild) throw new Error('no paragraph')
-    const textNode = p.firstChild as Text
-    const idx = (textNode.textContent ?? '').indexOf(w)
-    if (idx < 0) throw new Error(`word not found: ${w}`)
-    const range = document.createRange()
-    range.setStart(textNode, idx)
-    range.setEnd(textNode, idx + w.length)
-    const sel = window.getSelection()!
-    sel.removeAllRanges()
-    sel.addRange(range)
+    type Node = { isText: boolean; text?: string }
+    const el = document.querySelector('.ProseMirror') as
+      | (Element & {
+          editor?: {
+            state: { doc: { descendants: (f: (n: Node, pos: number) => void) => void } }
+            commands: { setTextSelection: (r: { from: number; to: number }) => boolean }
+          }
+        })
+      | null
+    if (!el?.editor) throw new Error('no tiptap editor on .ProseMirror')
+    let from = -1
+    el.editor.state.doc.descendants((n, pos) => {
+      if (from < 0 && n.isText && n.text) {
+        const i = n.text.indexOf(w)
+        if (i >= 0) from = pos + i
+      }
+    })
+    if (from < 0) throw new Error(`word not found: ${w}`)
+    el.editor.commands.setTextSelection({ from, to: from + w.length })
   }, word)
 }
 
@@ -164,23 +197,26 @@ async function selectWord(page: Page, word: string) {
  *  the test asserted against text it had not actually produced: it read
  *  `Alpha bravo CHARLIE9 delta echo.PREFIX` and failed on the ordering while
  *  the behaviour under test — an anchor surviving an edit ABOVE it — was never
- *  exercised at all. A native range is deterministic across platforms, and
- *  `selectWord` above already uses one. */
+ *  exercised at all. The editor's own focus('start') is the same on every
+ *  platform. */
 async function caretToStart(page: Page) {
+  /* #40: setting a native DOM range raced ProseMirror. It only adopts a DOM
+     selection when the async `selectionchange` event reaches it, so keystrokes
+     sent straight after could still land at the old caret (the end), giving
+     "Alpha bravo CHARLIE9 delta echo.PREFIX ". Tiptap exposes its editor on the
+     editor element (`dom.editor`); `focus('start')` sets ProseMirror's own
+     selection synchronously, so the next key lands at position 0. */
   await page.evaluate(() => {
-    const p = document.querySelector('.ProseMirror p')
-    if (!p || !p.firstChild) throw new Error('no paragraph')
-    const range = document.createRange()
-    range.setStart(p.firstChild, 0)
-    range.collapse(true)
-    const sel = window.getSelection()!
-    sel.removeAllRanges()
-    sel.addRange(range)
+    const el = document.querySelector('.ProseMirror') as
+      | (Element & { editor?: { commands: { focus: (pos: 'start') => boolean } } })
+      | null
+    if (!el?.editor) throw new Error('no tiptap editor on .ProseMirror')
+    el.editor.commands.focus('start')
   })
 }
 
 test('anchored suggestion survives edits above it; tags, filters, replies', async ({ page }) => {
-  await login(page, studentEmail)
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
   await page.goto(`/app/essays/${anchorEssayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('charlie', { timeout: 15_000 })
 
@@ -192,6 +228,8 @@ test('anchored suggestion survives edits above it; tags, filters, replies', asyn
   await expect(page.locator('.sug-card')).toBeVisible({ timeout: 10_000 })
 
   // Type above the anchored region, then accept — it must land exactly.
+  // Click first so the editor already has focus: focus('start') then only
+  // moves the selection and doesn't wait on a deferred focus.
   await page.locator('.ProseMirror').click()
   await caretToStart(page)
   await page.keyboard.type('PREFIX ')
@@ -221,9 +259,40 @@ test('anchored suggestion survives edits above it; tags, filters, replies', asyn
   await expect(page.locator('.reply-item')).toContainText('thanks — kept it', { timeout: 10_000 })
 })
 
+/* Regression for #40. The reply box lived inside a component declared in the
+   workbench's render body, so every re-render of the workbench (an autosave
+   finishing, a filter change, a peer's update) gave it a new component type:
+   React remounted the composer and threw the typed reply away, leaving Send
+   disabled. Changing the filter is a deterministic re-render that keeps the
+   comment on screen. */
+test('a half-typed reply survives the comment rail re-rendering', async ({ page }) => {
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
+  await page.goto(`/app/essays/${replyEssayId}`)
+  await expect(page.locator('.ProseMirror')).toContainText('hotel', { timeout: 15_000 })
+
+  await selectWord(page, 'hotel')
+  await page.getByRole('button', { name: 'Comment', exact: true }).click()
+  await page.getByPlaceholder('Your comment — @ to mention').fill('check this word')
+  await page.locator('.compose-card').getByRole('button', { name: 'Send' }).click()
+  const card = page.locator('.note-card:not(.settled)')
+  await expect(card).toContainText('check this word', { timeout: 10_000 })
+
+  await card.getByRole('button', { name: 'Reply' }).click()
+  const replyBox = page.getByPlaceholder('Reply…')
+  await replyBox.fill('half-typed reply')
+
+  // Re-render the workbench; the comment stays visible under "Comments".
+  await page.locator('.filter-row').getByRole('button', { name: /^Comments$/ }).click()
+  await expect(card).toHaveCount(1)
+  await expect(replyBox).toHaveValue('half-typed reply')
+
+  await card.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.reply-item')).toContainText('half-typed reply', { timeout: 10_000 })
+})
+
 test('parallel versions: fork, diverge, switch, Latest follows the edit, compare', async ({ page }) => {
-  await login(page, studentEmail)
-  await page.goto(`/app/essays/${anchorEssayId}`)
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
+  await page.goto(`/app/essays/${versionsEssayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('PREFIX', { timeout: 15_000 })
 
   // Starts with a single active version.

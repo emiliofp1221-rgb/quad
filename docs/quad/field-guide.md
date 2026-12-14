@@ -40,6 +40,12 @@ print or name them in a command; specs load `.env.local` themselves).
   `decisions`, `docs`, `notes`): none, view, comment or edit. The database decides through `can_view`, `can_comment`,
   `can_edit` and `is_owner` in row-level security policies; `defaultPerm()` in `permissions.ts` mirrors it for the UI.
   The client hides things; only the policies protect them.
+- **The 13+ record.** Email sign-up records it in `signup_attestations` (via `handle_new_user`); Google sign-up
+  can't, so those accounts answer once at `/confirm-age` (`AgeConfirmPage.tsx`) and the answer goes in the
+  insert-only `age_confirmations`. `age_confirmed()` reads both. `RequireAgeConfirmed` / `useAgeGate()`
+  (`src/auth/ageGate.tsx`) hold `/app`, `/onboarding` and both invite pages until it is true. A stub that signs a
+  user in must answer `rpc/age_confirmed` with `true`, and an `admin.createUser` user needs
+  `user_metadata.age_attested: true`, or the screen under test is the step.
 - **Joining.** Invite links (`/join/:token`, `invites` table, `src/lib/invites.ts`), short join codes
   (`create_invite_code`, `accept_invite_code`), counselor invites (`/counselor-invite/:token`). Essay share links
   (`/essay/:token`, `essay_shares`, `src/lib/shares.ts`) admit guests who are not members.
@@ -76,9 +82,15 @@ that port refuses the connection (curl gives `000`, Playwright `ECONNREFUSED`). 
 
 Check the backend first with `with-local-db curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:54321/auth/v1/health`
 (`200` means it is up). When it is up, a backend spec failure is a real failure, not an environment gap. Open bugs
-on those specs: #44 (`e2e`: the local school catalog starts empty until `with-local-db npm run seed`), #40
-(`essay-collab`), #46 (sign-in sometimes hangs on the local backend). The `quad-testing` skill says what to do when
-the backend doesn't answer.
+on those specs: #40 (`essay-collab`), #46 (sign-in sometimes hangs on the local backend). The school catalog is
+seeded automatically (below). The `quad-testing` skill says what to do when the backend doesn't answer.
+
+The school catalog is seeded automatically for local runs. Playwright's `globalSetup` (`tests/global-setup.ts`, set in
+`playwright.config.ts`) loads `supabase/data/schools_catalog_import.csv` into `schools_catalog` before any spec runs,
+but only when the table is empty. It never clears or rewrites existing rows. It prints one `[catalog setup]` line, and
+when the URL or service-role key is missing, or the backend doesn't answer, it says so and the run carries on.
+`npm run seed` (`scripts/seed-catalog.mjs`) still clears and reloads the catalog by hand. Both read the CSV through
+`scripts/catalog-records.mjs`.
 
 ## Known gaps (dated; remove each when it is fixed)
 

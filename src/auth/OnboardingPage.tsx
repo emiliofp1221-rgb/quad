@@ -43,6 +43,9 @@ export default function OnboardingPage() {
   const [links, setLinks] = useState<Array<{ role: string; url: string }>>([])
   const [pasted, setPasted] = useState('')
   const [pasteError, setPasteError] = useState<string | null>(null)
+  // Bumped on every failed paste so the alert's content remounts and a screen
+  // reader speaks the same message again (AuthForm's errorSeq pattern).
+  const [pasteErrorSeq, setPasteErrorSeq] = useState(0)
   const [cLinks, setCLinks] = useState<Array<{ id?: string; url: string }>>([])
   // Each step swaps the whole card, so the control that had focus disappears.
   // A step the person moved to gets focus on its heading, so a screen reader
@@ -180,6 +183,7 @@ export default function OnboardingPage() {
     const token = parseInviteToken(pasted)
     if (!token) {
       setPasteError('That doesn’t look like a Quad invite link.')
+      setPasteErrorSeq((n) => n + 1)
       return
     }
     navigate(`/join/${token}`)
@@ -342,7 +346,7 @@ export default function OnboardingPage() {
                 />
                 {pasteError && (
                   <span id="paste-error" role="alert" className="field-error">
-                    {pasteError}
+                    <span key={pasteErrorSeq}>{pasteError}</span>
                   </span>
                 )}
               </label>

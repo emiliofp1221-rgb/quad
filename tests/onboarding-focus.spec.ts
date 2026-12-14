@@ -75,6 +75,8 @@ async function stubSupabase(page: Page, startRole: RoleHint = null) {
         const wantsObject = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
         return json(route, wantsObject ? profile : [profile])
       }
+      // An email account confirmed 13+ at sign-up (#13).
+      if (pathname === '/rest/v1/rpc/age_confirmed') return json(route, true)
       if (pathname === '/rest/v1/rpc/create_workspace') {
         return json(route, '00000000-0000-4000-8000-0000000000aa')
       }
