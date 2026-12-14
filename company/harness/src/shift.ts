@@ -248,6 +248,8 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
     const ended = await d.sql.q(`update jobs set state = $3, note = coalesce($4, note) where ${OWNS} returning id`, [own.id, own.tok, failed ? 'failed' : 'done', failed]).catch(() => []);
     if (failed && ended.length) await alertOnce(d.sql, `Job ${job.id} (${job.kind} of #${job.work_item ?? '-'}) failed. ${failed} Check the change on GitHub and the live site before it is released again.`).catch(() => {});
     (d.log ?? console.log)(`shift summary: role=engine kind=${job.kind} item=#${job.work_item ?? '-'} outcome=${how} turns=0 tokens=0 cost=$0`);
+    // Releases go one at a time: without this call the next one waits for the waker, up to 25 minutes each.
+    await d.gh.dispatch('dispatch.yml', {}).catch(() => {});
     return failed ? 'error' : 'done';
   }
 

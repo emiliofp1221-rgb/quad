@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freshNotebook, fakeGitHub } from './helpers.js';
-import { makeRelease, queueOverdueLookBacks } from '../src/release.js';
+import { Handled, makeRelease, queueOverdueLookBacks } from '../src/release.js';
 import { loadChecks } from '../src/checks.js';
 import { Refusal } from '../src/actions.js';
 import type { Sql } from '../src/db.js';
@@ -55,6 +55,52 @@ describe('release', () => {
     expect((await item()).stage).toBe('released');
     const [w] = await sql.q<{ lookback_owed: string; recent: boolean }>("select lookback_owed, lookback_since > now() - interval '1 minute' as recent from work_items");
     expect(w).toEqual({ lookback_owed: 'engineer-1', recent: true });
+  });
+
+  describe('a conflict with main goes back to the builder as a fix job', () => {
+    const open = (conflicts?: boolean) => async () => ({ headSha: 'sha1', state: 'open' as const, conflicts,
+      files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] });
+    const sentBack = async () => {
+      expect((await item()).stage).toBe('build');
+      const js = await sql.q<{ kind: string; employee: string; note: string }>("select kind, employee, note from jobs where state = 'queued'");
+      expect(js).toEqual([{ kind: 'fix', employee: 'engineer-1', note: expect.stringMatching(/conflicts with main.*git merge origin\/main/s) }]);
+    };
+
+    it('when GitHub already says so, before CI is asked (it does not run on a conflicted pull request)', async () => {
+      await passAll();
+      const gh = fakeGitHub({ prInfo: open(true), ciState: async () => 'pending' });
+      await expect(makeRelease(await deps(gh))(await item(), 'engine')).rejects.toThrow(Handled);
+      expect(gh.calls).toEqual([]);
+      await sentBack();
+    });
+
+    it('when only the merge finds it', async () => {
+      await passAll();
+      const gh = fakeGitHub({ prInfo: open(), merge: async () => { throw new Error('GitHub PUT /repos/o/r/pulls/7/merge: 405 {"message":"Pull Request has merge conflicts"}'); } });
+      await expect(makeRelease(await deps(gh))(await item(), 'engine')).rejects.toThrow(Handled);
+      await sentBack();
+    });
+
+    it('but any other merge failure is not blamed on the builder', async () => {
+      await passAll();
+      const gh = fakeGitHub({ prInfo: open(), merge: async () => { throw new Error('GitHub said 502'); } });
+      await expect(makeRelease(await deps(gh))(await item(), 'engine')).rejects.toThrow(/502/);
+      expect((await item()).stage).toBe('checks');
+      expect(await sql.q('select 1 from jobs')).toEqual([]);
+    });
+
+    it('and before its migration is applied, even if GitHub only worked it out meanwhile', async () => {
+      await passMigrationChecks();
+      const files = [{ path: 'supabase/migrations/2027_notes.sql', additions: 1, deletions: 0 }];
+      const dir = await prHead('2027_notes.sql', NOTES_SQL);
+      let asked = 0;
+      const gh = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files, conflicts: ++asked > 1 }), checkoutPr: async () => dir });
+      const applied: number[] = [];
+      await expect(makeRelease(await deps(gh, { applyMigrations: async () => { applied.push(1); } }))(await item(), 'engine')).rejects.toThrow(Handled);
+      expect(applied).toEqual([]);
+      expect(await item()).toMatchObject({ applied_sha: null });
+      await sentBack();
+    });
   });
 
   it('waits for CI by queueing its own retry', async () => {
@@ -475,6 +521,53 @@ describe('release recovery (I2, I9, M7)', () => {
     expect(await rel(failed)).toMatch(/reverted/);
     expect(failed.calls).toEqual(['revert merged1']);
     expect((await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused).toBe(false);
+  });
+
+  /** A merged PR whose own deploy Vercel refused (its daily limit) and never retried; `again` is how the new one ends. */
+  const refused = (again: 'success' | 'failure' | 'missing', same = true) => {
+    const gh = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'merged', files: [], mergeSha: 'merged1' }),
+      productionStatus: async s => s === 'again1' ? again : 'missing' });
+    gh.redeploy = async s => { gh.calls.push(`redeploy ${s}`); return { sha: 'again1', same }; };
+    return gh;
+  };
+  const paused = async () => (await sql.q<{ releases_paused: boolean }>('select releases_paused from settings'))[0].releases_paused;
+
+  it('I9: a re-check that still finds no deploy asks for a new one, and releases resume once it works', async () => {
+    await passAll();
+    const gh = refused('success');
+    // The first look only waits: the deploy may just be slow to appear.
+    expect(await rel(gh)).toMatch(/Nothing was reverted/);
+    expect(gh.calls).toEqual([]);
+    expect(await paused()).toBe(true);
+    await sql.q("update jobs set state = 'done'");
+    expect(await rel(gh)).toMatch(/Released #1/);
+    expect(gh.calls).toEqual(['redeploy merged1']);
+    expect(await item()).toMatchObject({ stage: 'released', merged_sha: 'merged1' });
+    expect(await paused()).toBe(false);
+  });
+
+  it('I9: a new deploy that is refused too leaves releases paused and queues the next try', async () => {
+    await passAll();
+    const gh = refused('missing');
+    await rel(gh);
+    await sql.q("update jobs set state = 'done'");
+    expect(await rel(gh)).toMatch(/Nothing was reverted/);
+    expect(gh.calls).toEqual(['redeploy merged1']);
+    expect(await paused()).toBe(true);
+    expect(await jobs()).toEqual(['release-manager:release/10']);
+  });
+
+  it('I9: a new deploy that fails reverts the change, unless main holds other work since', async () => {
+    await passAll();
+    const other = refused('failure', false);
+    await rel(other);
+    await sql.q("update jobs set state = 'done'");
+    expect(await rel(other)).toMatch(/other commits.*Nothing was reverted/s);
+    expect(other.calls).toEqual(['redeploy merged1']);
+    await sql.q("update jobs set state = 'done'");
+    const own = refused('failure');
+    expect(await rel(own)).toMatch(/reverted/);
+    expect(own.calls).toEqual(['redeploy merged1', 'revert merged1']);
   });
 
   it('I9: a deploy still running at the deadline is not reverted either', async () => {

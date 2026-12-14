@@ -9,6 +9,10 @@ export default defineConfig({
   // The suite drives the live Supabase backend; one retry absorbs transient
   // network/latency flake without hiding real failures (retries are reported).
   retries: 1,
+  // Fills schools_catalog from the CSV when, and only when, it is empty (a
+  // fresh local Supabase). Never clears or rewrites existing rows. Skips with a
+  // printed reason when there is no URL / service-role key.
+  globalSetup: './tests/global-setup.ts',
   reporter: [['list']],
   use: {
     baseURL: 'http://localhost:5199',

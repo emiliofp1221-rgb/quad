@@ -34,9 +34,12 @@ describe('runShift', () => {
     await sql.q('update settings set daily_token_budget = 0 where id = 1');
     const by: string[] = [], lines: string[] = [];
     let ran = false;
+    const gh = fakeGitHub();
     const out = await runShift(await deps(async function* () { ran = true; yield msg.result(); },
-      { release: async (w, b) => { by.push(`${b} #${w.id}`); return 'Released #1.'; }, log: l => lines.push(l) }), 2);
+      { gh, release: async (w, b) => { by.push(`${b} #${w.id}`); return 'Released #1.'; }, log: l => lines.push(l) }), 2);
     expect(out).toBe('done');
+    // Like any shift, it calls the dispatcher when it ends: releases go one at a time, so the next one waits for this.
+    expect(gh.calls).toEqual(['dispatch dispatch.yml']);
     expect(ran).toBe(false);
     expect(by).toEqual(['engine #1']);
     expect(await sql.q('select 1 from shifts')).toEqual([]);

@@ -27,6 +27,7 @@ import { ConfirmDialog, Dialog, useToast } from '../components/ui'
 import BillingSection from './billing/BillingSection'
 import JoinWorkspaceDialog from './JoinWorkspaceDialog'
 import type { NotificationKind, Profile, WorkspaceMember } from '../lib/types'
+import { revealFocusedTab } from '../lib/tabs'
 
 const ROLE_HINTS: Array<{ value: NonNullable<Profile['role_hint']>; label: string }> = [
   { value: 'student', label: 'Student' },
@@ -952,7 +953,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      <div className="tabs" role="tablist">
+      <div className="tabs" role="tablist" onFocus={revealFocusedTab}>
         {tabs.map((t) => (
           <button
             key={t.id}

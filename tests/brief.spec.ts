@@ -21,6 +21,7 @@ import {
 import type { CaseloadRow } from '../src/lib/caseload-signals'
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
+  ALL_CLEAR, FLOURISH, OPEN_DESK,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 
@@ -93,6 +94,9 @@ test('a busy brief never carries a flourish', () => {
 test('the all-clear state may carry a flourish, and names the student', () => {
   const b = composeBrief(base({
     schools: [school({ category: 'safety' }), school({ id: 's2', category: 'safety' })],
+    // A dated item keeps this desk genuinely clear once lane 2 counts
+    // "nothing ever dated" as open (#39, #49).
+    dated: [{ id: 'd', rowId: 'd', date: '2026-11-01', title: 'Tufts ED', kind: 'round', link: '/app/schools/s1', done: false }],
   }))
   expect(b.headline).toContain('Emma')
 })
@@ -292,6 +296,91 @@ test('a brand-new workspace does not report a full desk', () => {
   const b = composeBrief(base({ schools: [], essays: [], dated: [] }))
   expect(['busy but fair', 'a full desk, no storms', 'plenty on, nothing urgent'])
     .not.toContain(b.conditions)
+})
+
+/* ---------------- 5c. the all-clear only over an empty desk (#49) ----------------
+   The headline's last branch said "everything is done" (and could add a
+   flourish) whenever no earlier branch matched, even above an open lane 1. */
+
+type Brief = ReturnType<typeof composeBrief>
+const saysAllClear = (b: Brief) =>
+  b.headline.startsWith(ALL_CLEAR.headline('Emma')) ||
+  b.deck === ALL_CLEAR.deck ||
+  FLOURISH.allClear.some((f) => b.headline.includes(f))
+
+const upcoming = { id: 'd', rowId: 'd', date: '2026-11-01', title: 'Tufts ED', kind: 'round' as const, link: '/app/schools/s1', done: false }
+
+/* Settled desks that each still leave one item open. The last one is the
+   reported case: sorted schools, nothing dated. Before #39 its lane 2 is
+   (wrongly) done, so the invariant only bites on it once #39 is merged. */
+const openDesks: Array<[string, Partial<BriefInput>]> = [
+  ['alone in the workspace', { othersInWorkspace: 0, dated: [upcoming] }],
+  ['incoming asks', { incomingAsks: 2, dated: [upcoming] }],
+  ['a read asked for and not back', { outgoingAsks: [{ essayId: 'e1', of: 'Ms. Rivera', days: 6 }], dated: [upcoming] }],
+  ['alone, with asks', { othersInWorkspace: 0, incomingAsks: 1, dated: [upcoming] }],
+  ['sorted schools, nothing dated', { schools: [school({ round_date: null })], dated: [] }],
+  ['sorted schools, nothing dated, alone', { schools: [school({ round_date: null })], dated: [], othersInWorkspace: 0 }],
+]
+
+test('no all-clear headline, deck or flourish while any item is open', () => {
+  for (const [name, over] of openDesks) {
+    for (const lastFlourishOn of [null, '2026-10-12']) {
+      const b = composeBrief(base({ ...over, lastFlourishOn }))
+      const open = b.items.filter((i) => i.done !== true)
+      if (open.length === 0) continue // only the undated cases, before #39
+      expect(saysAllClear(b), `${name}: "${b.headline}" / "${b.deck}"`).toBe(false)
+    }
+  }
+})
+
+test('the open cases this plan names really are open on this branch', () => {
+  // Guards the test above against passing because nothing was open.
+  for (const [name, over] of openDesks.slice(0, 4)) {
+    const b = composeBrief(base(over))
+    expect(b.items.some((i) => i.done !== true), name).toBe(true)
+  }
+})
+
+test('a student alone with a settled desk gets the solo headline, no flourish', () => {
+  const b = composeBrief(base({ othersInWorkspace: 0, dated: [upcoming], lastFlourishOn: null }))
+  expect(b.headline).toBe(OPEN_DESK.solo.headline)
+  expect(b.deck).toBe(OPEN_DESK.solo.deck)
+})
+
+test('a student with incoming asks and a settled desk gets the asks headline', () => {
+  for (const others of [0, 1]) {
+    const b = composeBrief(base({ incomingAsks: 2, othersInWorkspace: others, dated: [upcoming] }))
+    expect(b.headline).toBe(OPEN_DESK.asks.headline)
+    expect(b.deck).toBe(OPEN_DESK.asks.deck)
+  }
+})
+
+test('a stale ask with a settled desk gets the nudge headline', () => {
+  const b = composeBrief(base({ outgoingAsks: [{ essayId: 'e1', of: 'Ms. Rivera', days: 6 }], dated: [upcoming] }))
+  expect(b.headline).toBe(OPEN_DESK.nudge.headline)
+  expect(b.deck).toBe(OPEN_DESK.nudge.deck)
+})
+
+test('sorted schools with nothing dated: once lane 2 is open, the headline is about a first date', () => {
+  for (const others of [0, 1]) {
+    const b = composeBrief(base({ schools: [school({ round_date: null })], dated: [], othersInWorkspace: others }))
+    const work = b.items.find((i) => i.lane === 'work')!
+    if (work.done === true) continue // lane 2 is still done before #39 lands
+    expect(b.headline).toBe(OPEN_DESK.undated.headline)
+    expect(b.deck).toBe(OPEN_DESK.undated.deck)
+    expect(FLOURISH.allClear.some((f) => b.headline.includes(f))).toBe(false)
+  }
+})
+
+test('a genuinely clear desk keeps the all-clear and may carry a flourish', () => {
+  const b = composeBrief(base({ othersInWorkspace: 1, dated: [upcoming], lastFlourishOn: null }))
+  expect(b.items.every((i) => i.done === true)).toBe(true)
+  expect(b.headline.startsWith(ALL_CLEAR.headline('Emma'))).toBe(true)
+  expect(b.deck).toBe(ALL_CLEAR.deck)
+  expect(FLOURISH.allClear.some((f) => b.headline.includes(f))).toBe(true)
+  // ...and not twice on the same day.
+  const again = composeBrief(base({ othersInWorkspace: 1, dated: [upcoming], lastFlourishOn: todayKey(new Date('2026-10-13T18:00:00')) }))
+  expect(again.headline).toBe(ALL_CLEAR.headline('Emma'))
 })
 
 /* ---------------- 5b. a student alone is not "done" with people (#30) ----------------
@@ -596,4 +685,85 @@ test('setting a round_date moves lane 2 to Next up with that date; a past date m
   const w2 = workItem(composeBrief(base({ schools: past, dated: datedFrom(past) })))
   expect(w2.eyebrow).toBe('One late thing')
   expect(bodyText(w2)).toContain(roundItem(past[0]).title)
+})
+
+/* ---------------- 8. #29: the headline stays short whatever the text ----------------
+   A 110-character late title went whole into the h1 and pushed the only action
+   below the first screen on a phone. The copy rules keep the headline short; the
+   CSS line cap is only a safety net (tests/today-headline-fit.spec.ts measures it). */
+
+const lateTitle = (n: number) => 'Ask Ms. Okafor for the recommendation letter and send her the brag sheet and the deadlines list'.padEnd(n, 'x').slice(0, n)
+const lateItem = (title: string, id = 'd'): BriefInput['dated'][number] =>
+  ({ id, rowId: id, date: '2026-10-01', title, kind: 'task', link: '/app/planner', done: false, schoolId: null, schoolName: null })
+
+test('one late task with a title longer than the limit keeps the title out of the headline', async () => {
+  const { HEADLINE_TITLE_MAX } = await import('../src/lib/brief')
+  for (const len of [HEADLINE_TITLE_MAX + 1, 110]) {
+    const title = lateTitle(len)
+    const b = composeBrief(base({ dated: [lateItem(title)] }))
+    expect(b.headline).not.toContain(title)
+    // The full title is still on the screen, once, in the late item.
+    const work = b.items.find((i) => i.lane === 'work')!
+    expect(work.body.join('')).toContain(title)
+    expect(b.deck).not.toContain(title)
+  }
+})
+
+test('one late task with a title at the limit is still named in the headline', async () => {
+  const { HEADLINE_TITLE_MAX } = await import('../src/lib/brief')
+  const title = lateTitle(HEADLINE_TITLE_MAX)
+  const b = composeBrief(base({ dated: [lateItem(title)] }))
+  expect(b.headline).toContain(title)
+})
+
+test('two or more late tasks never read as the only thing, long title or short', () => {
+  for (const title of [lateTitle(12), lateTitle(110)]) {
+    for (const n of [2, 3]) {
+      const dated = Array.from({ length: n }, (_, k) => lateItem(`${title}${k}`, `d${k}`))
+      const b = composeBrief(base({ dated }))
+      expect(b.headline.match(/\bonly\b/i)?.[0]).toBeUndefined()
+      expect(b.headline.match(/\b(one|a single)\b/i)?.[0]).toBeUndefined()
+      expect(b.headline.toLowerCase()).toContain(spell(n))
+      for (const d of dated) expect(b.headline).not.toContain(d.title)
+    }
+  }
+})
+
+test('a long commenter name is shortened to the first name in the headline', async () => {
+  const { HEADLINE_NAME_MAX, firstNameOf } = await import('../src/lib/brief')
+  const long = 'Benjamin Alexander Whitfield-Montgomery'
+  expect(long.length).toBeGreaterThan(HEADLINE_NAME_MAX)
+  const b = composeBrief(base({
+    essays: [essay({ id: 'e1' })],
+    incomingComments: [{ essayId: 'e1', author: long, body: 'Good start', at: '2026-10-13T10:00:00Z' }],
+  }))
+  expect(b.headline).not.toContain(long)
+  expect(b.headline.startsWith(firstNameOf(long))).toBe(true)
+
+  const short = 'Ms. Rivera'
+  const s = composeBrief(base({
+    essays: [essay({ id: 'e1' })],
+    incomingComments: [{ essayId: 'e1', author: short, body: 'Good start', at: '2026-10-13T10:00:00Z' }],
+  }))
+  expect(s.headline.startsWith(short)).toBe(true)
+})
+
+test('the counselor headline drops a long deadline title and a long name', async () => {
+  const { HEADLINE_TITLE_MAX, HEADLINE_NAME_MAX, firstNameOf } = await import('../src/lib/brief')
+  const name = 'Benjamin Alexander Whitfield-Montgomery Jr.'
+  expect(name.length).toBeGreaterThan(HEADLINE_NAME_MAX)
+  const urgent = { reqs_overdue: 2, overdue_total: 2, overdue_oldest: '2026-10-09', next_deadline: '2026-10-11' }
+  const longTitle = lateTitle(HEADLINE_TITLE_MAX + 1)
+  const b = composeCounselorBrief(cbase({
+    rows: [row({ student_name: name, next_deadline_title: longTitle, ...urgent })],
+  }))
+  expect(b.headline).toBe(`Start with ${firstNameOf(name)}.`)
+
+  // A short name and a title at the limit keep today's full line.
+  const shortTitle = lateTitle(HEADLINE_TITLE_MAX)
+  const s = composeCounselorBrief(cbase({
+    rows: [row({ student_name: 'Jordan Reyes', next_deadline_title: shortTitle, ...urgent })],
+  }))
+  expect(s.headline).toContain('Jordan Reyes')
+  expect(s.headline).toContain(shortTitle.toLowerCase())
 })
