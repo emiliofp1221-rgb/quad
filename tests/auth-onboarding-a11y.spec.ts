@@ -207,6 +207,8 @@ async function stubSignedIn(page: Page) {
         const wantsObject = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
         return json(route, wantsObject ? profile : [profile])
       }
+      // An email sign-up with the box ticked is recorded as 13+ (#13).
+      if (pathname === '/rest/v1/rpc/age_confirmed') return json(route, true)
       if (pathname.startsWith('/rest/v1/')) return json(route, [], { 'content-range': '*/0' })
       return route.abort()
     },

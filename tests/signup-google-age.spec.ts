@@ -64,9 +64,14 @@ for (const { path, heading } of SIGNUP_PAGES) {
       await expect(google).toBeEnabled()
       await expect(google).not.toHaveAttribute('aria-disabled', /.*/)
 
-      // Tab from the age box: Create account, then Google.
+      // Tab from the age box: the two legal links (#14), Create account, then Google.
       await age.focus()
       await page.keyboard.press('Tab')
+      await expect(page.locator('a[href="/terms"]')).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(page.locator('a[href="/privacy"]')).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(page.getByRole('button', { name: 'Create account' })).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(google).toBeFocused()
     })

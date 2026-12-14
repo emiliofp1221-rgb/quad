@@ -59,6 +59,8 @@ async function stubBackend(page: Page) {
     const req = route.request()
     const url = req.url()
     const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
+    // An email sign-up with the box ticked is recorded as 13+ (#13).
+    if (url.includes('/rest/v1/rpc/age_confirmed')) return json(route, true)
     if (url.includes('/rest/v1/profiles')) {
       if (req.method() !== 'GET') return route.fulfill({ status: 204, body: '' })
       return json(route, single ? profile : [profile])

@@ -8,6 +8,8 @@ import AuthCallback from './auth/AuthCallback'
 import JoinPage from './auth/JoinPage'
 import CounselorJoinPage from './auth/CounselorJoinPage'
 import OnboardingPage from './auth/OnboardingPage'
+import AgeConfirmPage from './auth/AgeConfirmPage'
+import { RequireAgeConfirmed } from './auth/ageGate'
 import AppShell from './app/AppShell'
 import DashboardRouter from './app/dash'
 import StudentsPage from './app/students/StudentsPage'
@@ -30,6 +32,9 @@ const MarketingLayout = lazy(() => import('./marketing/MarketingLayout'))
 const StudentsMarketing = lazy(() => import('./marketing/StudentsMarketing'))
 const CounselorsMarketing = lazy(() => import('./marketing/CounselorsMarketing'))
 const PricingMarketing = lazy(() => import('./marketing/PricingMarketing'))
+// The privacy notice and terms of use (#14): public, in the marketing chrome.
+const PrivacyPage = lazy(() => import('./marketing/PrivacyPage'))
+const TermsPage = lazy(() => import('./marketing/TermsPage'))
 // The editor pulls in TipTap + Yjs (~170 KB gz) — keep it out of the initial bundle.
 const EssayEditorPage = lazy(() => import('./app/essays/EssayEditorPage'))
 // The activity/honor drafting hub (two boxes → the editor).
@@ -106,6 +111,8 @@ export default function App() {
               <Route path="/" element={<StudentsMarketing />} />
               <Route path="/for-counselors" element={<CounselorsMarketing />} />
               <Route path="/pricing" element={<PricingMarketing />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
+              <Route path="/terms" element={<TermsPage />} />
             </Route>
             <Route path="/login" element={<AuthPage mode="login" />} />
             <Route path="/signup" element={<AuthPage mode="signup" />} />
@@ -113,11 +120,15 @@ export default function App() {
             <Route path="/join/:token" element={<JoinPage />} />
             <Route path="/counselor-invite/:token" element={<CounselorJoinPage />} />
             <Route path="/essay/:token" element={<GuestEssayPage />} />
+            {/* Not behind RequireAuth: after "No" it must still explain, signed out (#13). */}
+            <Route path="/confirm-age" element={<AgeConfirmPage />} />
             <Route
               path="/onboarding"
               element={
                 <RequireAuth>
-                  <OnboardingPage />
+                  <RequireAgeConfirmed>
+                    <OnboardingPage />
+                  </RequireAgeConfirmed>
                 </RequireAuth>
               }
             />
@@ -125,9 +136,11 @@ export default function App() {
               path="/app"
               element={
                 <RequireAuth>
-                  <WorkspaceGate>
-                    <AppShell />
-                  </WorkspaceGate>
+                  <RequireAgeConfirmed>
+                    <WorkspaceGate>
+                      <AppShell />
+                    </WorkspaceGate>
+                  </RequireAgeConfirmed>
                 </RequireAuth>
               }
             >

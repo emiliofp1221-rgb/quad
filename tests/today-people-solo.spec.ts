@@ -84,6 +84,8 @@ async function setup(page: Page, opts: { withCounselor: boolean }) {
     if (path.startsWith('/auth/v1/user')) return json(route, 200, user)
     if (path.startsWith('/auth/v1/')) return json(route, 200, {})
 
+    // The seeded student is a confirmed 13+ account (#13).
+    if (path === '/rest/v1/rpc/age_confirmed') return json(route, 200, true)
     if (path.startsWith('/rest/v1/')) {
       if (method !== 'GET' && method !== 'HEAD') return json(route, 200, [])
       const table = path.slice('/rest/v1/'.length)

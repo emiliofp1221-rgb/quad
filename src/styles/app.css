@@ -389,6 +389,9 @@
   .role-grid {
     grid-template-columns: 1fr;
   }
+  .age-choices {
+    flex-direction: column;
+  }
 }
 
 /* ---------------- App shell ---------------- */
@@ -3163,10 +3166,21 @@ button.review-ask-version.is-link:hover {
 
 .editor-rail .tabs {
   padding: 8px 12px 0;
-  background: var(--surface-2);
+  background-color: var(--surface-2);
   position: sticky;
   top: var(--chrome-h);
   z-index: 5;
+}
+
+/* The rail's own padding already clears the focus outline on top and sides;
+   only the bottom needs ui.css's narrow-width room (#34). */
+@media (max-width: 900px) {
+  .editor-rail .tabs {
+    padding-bottom: 5px;
+    margin: 0 0 -4px;
+    background-position: left 0 bottom 4px;
+    background-size: 100% 1px;
+  }
 }
 
 .rail-body {
@@ -4334,6 +4348,26 @@ a.aw-box:hover {
   }
 }
 
+/* #13: the one-time 13+ question. Two equal choices, side by side; they
+   stack at ≤440px (above). */
+.age-choices {
+  display: flex;
+  gap: 12px;
+  margin-top: 20px;
+}
+.age-choices > .btn {
+  flex: 1 1 0;
+  white-space: normal;
+  height: auto;
+  min-height: 44px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.age-signed-in {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+
 /* Blast-radius callouts in the delete dialog. */
 .set-impact {
   border: 1px solid var(--border-subtle);
@@ -4370,6 +4404,10 @@ a.aw-box:hover {
 
 .set-impact-list li {
   margin: 2px 0;
+}
+
+.set-impact-danger .set-impact-list li {
+  overflow-wrap: break-word;
 }
 
 .danger-zone {
@@ -5229,6 +5267,13 @@ a.aw-box:hover {
 .ns-checkrow.done .ns-box { background: var(--brand); border-color: var(--brand); }
 .ns-check-text { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-family: var(--font-ui); font-size: var(--text-base); color: var(--text-primary); padding: 2px 0; }
 .ns-checkrow.done .ns-check-text { color: var(--text-muted); text-decoration: line-through; }
+/* These borderless fields reset outline:0 at rest, which also beat the global
+   :focus-visible ring and left keyboard users only a caret. Restore the same
+   2px --focus-color ring on focus (#34, WCAG 2.4.7 / 2.4.13). */
+.ns-title:focus-visible,
+.ns-body:focus-visible,
+.ns-check-text:focus-visible,
+.cluster-room-name:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
 .ns-check-x { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-sm); flex-shrink: 0; }
 .ns-check-x:hover { background: var(--surface-sunken); color: var(--accent-hover); }
 .ns-check-x svg { width: 15px; height: 15px; }
@@ -5376,6 +5421,15 @@ a.aw-box:hover {
   letter-spacing: -0.015em;
   margin-top: 40px;
   text-wrap: balance;
+  /* #29 safety net: the copy rules in brief.ts keep every headline short; this
+     cap only catches text that beats them (a 60-character one-word name). The
+     DOM keeps the whole text, so a screen reader still reads all of it. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: break-word; /* a long one-word name wraps, then clamps with an ellipsis */
 }
 
 .brief-deck {
@@ -5535,7 +5589,7 @@ a.aw-box:hover {
 
 @media (max-width: 900px) {
   .brief-sheet { padding: 30px 20px calc(var(--bottom-gutter) + 28px); }
-  .brief-headline { font-size: var(--text-2xl); margin-top: 26px; }
+  .brief-headline { font-size: var(--text-2xl); margin-top: 26px; -webkit-line-clamp: 4; line-clamp: 4; }
   .brief-deck { font-size: var(--text-md); }
   .brief-items { margin-top: 36px; gap: 34px; }
   .brief-item p { font-size: var(--text-md); }

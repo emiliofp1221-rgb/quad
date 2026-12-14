@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useWorkspace } from '../lib/workspace-context'
+import { useAgeGate } from './ageGate'
 import { acceptCounselorInvite } from '../lib/billing'
 import { AuthForm } from './AuthPage'
 import { QuadMark } from '../components/QuadMark'
@@ -58,6 +59,10 @@ export default function CounselorJoinPage() {
   // right here), so we only AUTO-accept the fresh-signup case.
   const arrivedSignedIn = useRef<boolean | null>(null)
   const autoTried = useRef(false)
+  // A signed-in account must have confirmed it is 13+ before it can accept,
+  // by click or automatically (#13).
+  const ageGate = useAgeGate()
+  const ageBlocked = ageGate !== null
 
   useEffect(() => {
     if (!token) return
@@ -86,17 +91,17 @@ export default function CounselorJoinPage() {
      grant a moment ago. `mode` is what actually distinguishes the two. */
   useEffect(() => {
     if (
-      authReady && session && info?.valid &&
+      authReady && session && info?.valid && !ageBlocked &&
       arrivedSignedIn.current === false && mode === 'signup' && !autoTried.current
     ) {
       autoTried.current = true
       accept()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, session, info, mode])
+  }, [authReady, session, info, mode, ageBlocked])
 
   async function accept() {
-    if (!token) return
+    if (!token || ageGate) return
     setAccepting(true)
     setError(null)
     try {
@@ -117,6 +122,8 @@ export default function CounselorJoinPage() {
       setAccepting(false)
     }
   }
+
+  if (ageGate) return ageGate
 
   return (
     <div className="flow-page">

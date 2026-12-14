@@ -42,6 +42,7 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     ciState: async () => 'success',
     merge: async (pr, sha) => { calls.push(`merge ${pr}@${sha}`); return 'merged1'; },
     revert: async (s) => { calls.push(`revert ${s}`); },
+    redeploy: async (s) => { calls.push(`redeploy ${s}`); return { sha: 'again1', same: true }; },
     productionStatus: async () => 'success',
     previousProductionUrl: async () => null,
     rerunFailedCi: async (s) => { calls.push(`rerun ${s}`); return true; },

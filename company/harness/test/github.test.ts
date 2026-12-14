@@ -74,7 +74,7 @@ describe('realGitHub API', () => {
   it('gets an installation token, then reads a PR, its files and CI', async () => {
     const api = fakeApi();
     const gh = realGitHub({ ...opts, fetchFn: api.fetchFn });
-    expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }], mergeSha: null });
+    expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }], mergeSha: null, conflicts: false });
     expect(await gh.ciGreen('abc')).toBe(true);
     expect([await gh.ciState('abc'), await gh.ciState('red'), await gh.ciState('busy'), await gh.ciState('none')])
       .toEqual(['success', 'failure', 'pending', 'pending']);
@@ -249,6 +249,30 @@ describe('realGitHub git', () => {
     expect(g(r.origin, 'log', '-1', '--format=%s', 'refs/heads/main').trim()).toMatch(/^Revert .*release failed/);
   });
 
+  it('redeploy pushes an empty commit on top of main, and says whether main still holds only that change', async () => {
+    const r = await repos();
+    const seed = join(r.root, 'seed');
+    const merged = g(r.origin, 'rev-parse', 'refs/heads/main').trim();
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    const first = await gh.redeploy(merged);
+    expect(first.same).toBe(true);
+    expect(g(r.origin, 'rev-parse', 'refs/heads/main').trim()).toBe(first.sha);
+    expect(g(r.origin, 'rev-parse', `${first.sha}^`).trim()).toBe(merged);
+    expect(g(r.origin, 'diff', '--name-only', merged, first.sha).trim()).toBe('');
+    expect(g(r.origin, 'log', '-1', '--format=%an <%ae>', first.sha).trim()).toBe('Quad Company <quad-company@users.noreply.github.com>');
+    // Something else landed on main since.
+    g(seed, 'pull', '--quiet', '--ff-only', r.origin, 'main');
+    await writeFile(join(seed, 'company/harness/src/x.ts'), 'export const x = 2;\n');
+    g(seed, 'commit', '--quiet', '-am', 'other');
+    g(seed, 'push', '--quiet', r.origin, 'HEAD:refs/heads/main');
+    expect((await gh.redeploy(merged)).same).toBe(false);
+    expect(g(r.origin, 'show', 'refs/heads/main:company/harness/src/x.ts')).toBe('export const x = 2;\n');
+    // A commit main doesn't hold is refused, and main stays as it is.
+    const tip = g(r.origin, 'rev-parse', 'refs/heads/main').trim();
+    await expect(gh.redeploy('a'.repeat(40))).rejects.toThrow(/git failed/);
+    expect(g(r.origin, 'rev-parse', 'refs/heads/main').trim()).toBe(tip);
+  });
+
   it("reads main's migrations from the harness clone: top-level regular .sql files only, in name order", async () => {
     const r = await repos();
     const seed = join(r.root, 'seed');
@@ -408,6 +432,13 @@ describe('release API (I2, I9, I12, M3, M7)', () => {
     expect(await gh.rerunFailedCi(A)).toBe(true);
     expect(calls.at(-1)).toMatchObject({ method: 'POST', path: '/repos/o/r/actions/runs/6/rerun-failed-jobs' });
     expect(await api({ '/repos/o/r/actions/runs?head_sha=': { workflow_runs: [] } }).gh.rerunFailedCi(A)).toBe(false);
+  });
+
+  it('says a PR conflicts only once GitHub knows it does', async () => {
+    const pr = (mergeable: boolean | null) => api({ '/repos/o/r/pulls/7/files': [], '/repos/o/r/pulls/7': { state: 'open', merged: false, mergeable, head: { sha: A }, changed_files: 0 } }).gh.prInfo(7);
+    expect((await pr(false)).conflicts).toBe(true);
+    expect((await pr(true)).conflicts).toBe(false);
+    expect((await pr(null)).conflicts).toBe(false); // still being worked out
   });
 
   it("M7: gives a merged PR's merge commit", async () => {

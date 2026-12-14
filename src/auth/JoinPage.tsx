@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useWorkspace } from '../lib/workspace-context'
+import { useAgeGate } from './ageGate'
 import { roleWithArticle } from '../lib/permissions'
 import { AuthForm } from './AuthPage'
 import { QuadMark } from '../components/QuadMark'
@@ -48,6 +49,8 @@ export default function JoinPage() {
   const [mode, setMode] = useState<'signup' | 'login'>('signup')
   const [error, setError] = useState<string | null>(null)
   const [accepting, setAccepting] = useState(false)
+  // A signed-in account must have confirmed it is 13+ before it can accept (#13).
+  const ageGate = useAgeGate()
 
   useEffect(() => {
     if (!token) return
@@ -60,7 +63,7 @@ export default function JoinPage() {
   }, [token])
 
   async function accept() {
-    if (!token) return
+    if (!token || ageGate) return
     setAccepting(true)
     setError(null)
     const { data, error } = await supabase.rpc('accept_invite', { invite_token: token })
@@ -79,6 +82,8 @@ export default function JoinPage() {
     setWsId(data as string)
     navigate('/app', { replace: true })
   }
+
+  if (ageGate) return ageGate
 
   return (
     <div className="flow-page">
