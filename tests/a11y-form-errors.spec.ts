@@ -11,6 +11,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { AUTH_MESSAGES } from '../src/auth/authErrors'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 const PASSWORD = 'quadtest123'
 
 /** Count text added inside the alert region, so a repeat announcement is visible to the test. */
@@ -167,4 +169,59 @@ test('onboarding: a bad invite link is announced and wired to its input', async 
   await expect(err).toHaveCount(0)
   await expect(input).not.toHaveAttribute('aria-invalid', /.*/)
   await expect(input).not.toHaveAttribute('aria-describedby', /.*/)
+})
+
+/** The paste error as written in the source, so the spec never retypes the copy. */
+function pasteErrorCopy(): string {
+  const src = readFileSync(fileURLToPath(new URL('../src/auth/OnboardingPage.tsx', import.meta.url)), 'utf8')
+  const m = src.match(/setPasteError\('([^']+)'\)/)
+  if (!m) throw new Error('paste error copy not found in OnboardingPage.tsx')
+  return m[1]
+}
+
+test('onboarding (#35): the same bad invite link is announced again on every press', async ({ page }) => {
+  const copy = pasteErrorCopy()
+  await stubParentSession(page)
+  await page.goto('/login')
+  await page.getByPlaceholder('you@example.com').fill('parent@quadtest.dev')
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'))
+  await page.goto('/onboarding')
+  await expect(page.getByRole('heading', { name: 'Join your student' })).toBeVisible()
+
+  const input = page.getByPlaceholder('https://…/join/abc123')
+  const use = page.getByRole('button', { name: 'Use invite link' })
+  const err = page.locator('#paste-error')
+  await input.fill('not a link')
+
+  // Hold the first press's inner content; each later press with the same link
+  // must replace it, so the alert's content changes and is spoken again.
+  await use.click()
+  await expect(err).toHaveText(copy)
+  const first = await err.evaluateHandle((el) => el.firstChild!)
+  const firstClass = await err.getAttribute('class')
+  const firstBox = await err.boundingBox()
+
+  for (let press = 2; press <= 3; press++) {
+    const prev = await err.evaluateHandle((el) => el.firstChild!)
+    await use.click()
+    await expect.poll(() => prev.evaluate((n) => n.isConnected), `press ${press} replaces the alert content`).toBe(false)
+    await expect(err).toHaveCount(1)
+    await expect(err).toHaveAttribute('role', 'alert')
+    await expect(err).toHaveText(copy)
+    expect(await err.getAttribute('class')).toBe(firstClass)
+    expect(await err.boundingBox()).toEqual(firstBox)
+    await expect(input).toHaveAttribute('aria-invalid', 'true')
+    await expect(input).toHaveAttribute('aria-describedby', 'paste-error')
+  }
+  expect(await first.evaluate((n) => n.isConnected)).toBe(false)
+
+  // Editing still clears it; a valid link goes to /join/<token> with no error.
+  const token = 'abcdef0123456789abcdef0123456789'
+  await input.fill(`https://quad.example/join/${token}`)
+  await expect(err).toHaveCount(0)
+  await use.click()
+  await page.waitForURL((u) => u.pathname === `/join/${token}`)
+  await expect(page.locator('#paste-error')).toHaveCount(0)
 })
