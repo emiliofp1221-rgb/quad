@@ -11,14 +11,15 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { AUTH_MESSAGES } from '../src/auth/authErrors'
+import { PASSWORD_HINT } from '../src/lib/auth-copy'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 const PASSWORD = 'quadtest123'
 
 /** Count text added inside the alert region, so a repeat announcement is visible to the test. */
-async function watchAlert(page: Page) {
-  await page.evaluate(() => {
-    const el = document.querySelector('form [role="alert"]')!
+async function watchAlert(page: Page, selector = 'form > [role="alert"]') {
+  await page.evaluate((selector) => {
+    const el = document.querySelector(selector)!
     const w = window as unknown as { __alertAdds: number }
     w.__alertAdds = 0
     new MutationObserver((records) => {
@@ -27,7 +28,7 @@ async function watchAlert(page: Page) {
         if (r.type === 'characterData' && r.target.textContent?.trim()) w.__alertAdds++
       }
     }).observe(el, { childList: true, subtree: true, characterData: true })
-  })
+  }, selector)
 }
 const alertAdds = (page: Page) =>
   page.evaluate(() => (window as unknown as { __alertAdds: number }).__alertAdds)
@@ -82,22 +83,29 @@ test('login: a wrong password is announced, again on repeat, and described on th
 
 test('signup: the 13+ age-gate error is announced each time', async ({ page }) => {
   await page.goto('/signup')
-  const alert = page.locator('form [role="alert"]')
+  // #51: the age message has its own live region under the box; the banner never holds it.
+  const AGE_SLOT = 'form .field-check + [role="alert"]'
+  const alert = page.locator(AGE_SLOT)
   await expect(alert).toHaveCount(1)
+  await expect(alert).toHaveText('')
   // The age box is `required`. Skip native validation so the app's own age gate
   // is what answers. (The Google path is covered by signup-google-age.spec.ts.)
   await page.locator('form').evaluate((f) => ((f as HTMLFormElement).noValidate = true))
-  await watchAlert(page)
+  await watchAlert(page, AGE_SLOT)
 
   const create = page.getByRole('button', { name: 'Create account' })
+  const age = page.getByRole('checkbox')
   await create.click()
-  await expect(alert).toHaveText('Please confirm you are 13 or older to continue.')
+  await expect(alert).toHaveText(AUTH_MESSAGES.ageRequired)
   await expect.poll(() => alertAdds(page)).toBe(1)
   const id = await alert.getAttribute('id')
-  await expect(page.getByPlaceholder('you@example.com')).toHaveAttribute('aria-describedby', id!)
-  // On sign-up the password is also described by its rule (#11), so the error id is one of two.
-  const pwDescribedBy = await page.getByLabel('Password', { exact: true }).getAttribute('aria-describedby')
-  expect(pwDescribedBy?.split(' ')).toContain(id!)
+  await expect(age).toBeFocused()
+  await expect(age).toHaveAttribute('aria-describedby', id!)
+  await expect(age).toHaveAccessibleDescription(AUTH_MESSAGES.ageRequired)
+  // Email and password aren't described by the (empty) banner; the password keeps its rule (#11).
+  await expect(page.locator('form > [role="alert"]')).toHaveText('')
+  await expect(page.getByPlaceholder('you@example.com')).not.toHaveAttribute('aria-describedby', /.+/)
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAccessibleDescription(PASSWORD_HINT)
 
   // The same message again is announced again.
   await create.click()

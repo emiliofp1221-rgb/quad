@@ -102,7 +102,10 @@ test('signup: the 13+ age message is unchanged when the box is unchecked', async
   await page.locator('form').evaluate((f: HTMLFormElement) =>
     f.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })),
   )
-  await expect(page.locator('.auth-error')).toHaveText('Please confirm you are 13 or older to continue.')
+  // #51: shown under the age box, which gets focus; the top banner stays empty.
+  await expect(page.locator('form .field-error')).toHaveText(AUTH_MESSAGES.ageRequired)
+  await expect(page.getByRole('checkbox')).toBeFocused()
+  await expect(page.locator('.auth-error')).toHaveCount(0)
 })
 
 test('the mapper never passes a raw message through (covers Google too)', () => {
