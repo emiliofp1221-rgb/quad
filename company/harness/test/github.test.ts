@@ -74,7 +74,7 @@ describe('realGitHub API', () => {
   it('gets an installation token, then reads a PR, its files and CI', async () => {
     const api = fakeApi();
     const gh = realGitHub({ ...opts, fetchFn: api.fetchFn });
-    expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }], mergeSha: null });
+    expect(await gh.prInfo(7)).toEqual({ headSha: 'abc', state: 'open', files: [{ path: 'src/a.tsx', additions: 3, deletions: 1 }], mergeSha: null, conflicts: false });
     expect(await gh.ciGreen('abc')).toBe(true);
     expect([await gh.ciState('abc'), await gh.ciState('red'), await gh.ciState('busy'), await gh.ciState('none')])
       .toEqual(['success', 'failure', 'pending', 'pending']);
@@ -432,6 +432,13 @@ describe('release API (I2, I9, I12, M3, M7)', () => {
     expect(await gh.rerunFailedCi(A)).toBe(true);
     expect(calls.at(-1)).toMatchObject({ method: 'POST', path: '/repos/o/r/actions/runs/6/rerun-failed-jobs' });
     expect(await api({ '/repos/o/r/actions/runs?head_sha=': { workflow_runs: [] } }).gh.rerunFailedCi(A)).toBe(false);
+  });
+
+  it('says a PR conflicts only once GitHub knows it does', async () => {
+    const pr = (mergeable: boolean | null) => api({ '/repos/o/r/pulls/7/files': [], '/repos/o/r/pulls/7': { state: 'open', merged: false, mergeable, head: { sha: A }, changed_files: 0 } }).gh.prInfo(7);
+    expect((await pr(false)).conflicts).toBe(true);
+    expect((await pr(true)).conflicts).toBe(false);
+    expect((await pr(null)).conflicts).toBe(false); // still being worked out
   });
 
   it("M7: gives a merged PR's merge commit", async () => {

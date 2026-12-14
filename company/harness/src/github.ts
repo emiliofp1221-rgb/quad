@@ -20,8 +20,9 @@ export interface GitHubPort {
   /** Pushes the commit the last localChanges() inspected. Never main; only to a `w/` branch or `recordedBranch` (the work item's branch). */
   pushBranch(branch: string, recordedBranch?: string): Promise<void>;
   openOrUpdatePr(branch: string, title: string, body: string): Promise<number>;
-  /** files lists both sides of a rename. */
-  prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[]; mergeSha?: string | null }>;
+  /** files lists both sides of a rename. conflicts: GitHub says it can't merge into main; false also while GitHub is
+   *  still working that out (asking starts it), so the merge itself can still find one. */
+  prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[]; mergeSha?: string | null; conflicts?: boolean }>;
   /** Checks out the PR head, which must be headSha, in a harness-owned clone and returns that directory. */
   checkoutPr(pr: number, headSha: string): Promise<string>;
   /** Paths whose content differs between origin/main and `sha`, from git in the harness-owned clone. */
@@ -359,7 +360,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       return pr.number;
     },
     async prInfo(pr) {
-      const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number; merge_commit_sha?: string | null }>(`${R}/pulls/${pr}`);
+      const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number; merge_commit_sha?: string | null; mergeable?: boolean | null }>(`${R}/pulls/${pr}`);
       const files: ChangedFile[] = [];
       let listed = 0;
       for (let page = 1; page <= 30; page++) {
@@ -374,7 +375,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       }
       if (p.changed_files != null && listed < p.changed_files)
         throw new Error(`PR #${pr} changes ${p.changed_files} files but only ${listed} could be listed.`);
-      return { headSha: p.head.sha, state: p.merged ? 'merged' : (p.state as 'open' | 'closed'), files, mergeSha: p.merged ? p.merge_commit_sha ?? null : null };
+      return { headSha: p.head.sha, state: p.merged ? 'merged' : (p.state as 'open' | 'closed'), files, mergeSha: p.merged ? p.merge_commit_sha ?? null : null, conflicts: p.mergeable === false && !p.merged };
     },
     async checkoutPr(pr, headSha) {
       if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error(`Bad commit id: ${headSha.slice(0, 50)}`);

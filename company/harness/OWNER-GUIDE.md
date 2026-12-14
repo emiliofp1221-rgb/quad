@@ -183,6 +183,7 @@ Saving secrets that worked on this Mac:
 - **Cause.** Vercel's free plan allows 100 deploys a day across all projects. It refused the deploy of #48's merge and never retries one. The engine paused releases until that deploy appeared, and with releases paused no new merge could start another, so the pause could not end.
 - **What used the limit (95 deploys in the 24 hours before).** 45 were work branches, cancelled by Quad's ignored build step but counted all the same. 50 were pushes to main: each one deploys both Quad and the dashboard.
 - **Fixes.** `vercel.json` and `dashboard/vercel.json` turn off deploys for `w/**` branches. When a re-check still finds no deploy, the engine pushes an empty commit to main ("Deploy … again"), which makes Vercel try again.
+- **Two more gaps found once releases ran again.** A finished release now calls the dispatcher, so the next one starts at once instead of waiting up to 25 minutes. And a change that conflicts with main goes back to its builder as a fix job: before, the release manager only left a note, and the item waited for ever (#5 did, from 2026-12-12).
 - **Left as is.** Every push to main still makes two deploys, so about 50 pushes a day is the most the free plan takes. An ignored build step for the dashboard would not help: Vercel counts cancelled builds.
 - **If releases ever look stuck**, open main's newest commit on GitHub and read its Vercel status.
 

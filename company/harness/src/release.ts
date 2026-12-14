@@ -149,6 +149,10 @@ export function makeRelease(d: ReleaseDeps) {
     throw new Handled(`${why} The item is sent back to its builder with a fix job.`);
   }
 
+  /** Two changes to the same lines, and main took the other one first: only the builder can settle that. */
+  const conflict = (w: WorkItem, by: string) => bounce(w, by, 'It conflicts with main, which changed the same files since. '
+    + 'Run git merge origin/main, resolve each conflict so both changes keep working, and rerun the build and your specs.');
+
   const recheckTag = (mergeSha: string) => `Check the deploy of ${mergeSha.slice(0, 7)} again`;
   /** How many checks of this merge's deploy were queued so far. */
   async function rechecks(w: WorkItem, mergeSha: string): Promise<number> {
@@ -280,6 +284,8 @@ export function makeRelease(d: ReleaseDeps) {
       throw new Refusal(`#${w.id}'s migrations were applied from ${w.applied_sha!.slice(0, 7)}, but PR #${w.pr} is now at ${info.headSha.slice(0, 7)}. `
         + 'The owner must reconcile the database and main by hand.');
 
+    // Before CI: GitHub doesn't run it on a pull request that conflicts.
+    if (!retryMerge && info.conflicts) return conflict(w, by);
     const ci = await d.gh.ciState(info.headSha);
     if (ci === 'pending') return ciPending(w, by, info.headSha);
     if (ci === 'failure') {
@@ -352,6 +358,8 @@ export function makeRelease(d: ReleaseDeps) {
         if (semantic) return bounce(w, by, `${key}: ${semantic} Migrations may only add. Nothing was applied or merged.`);
         migrations = pending.map(f => f.name);
         if (pending.length) {
+          // Last look before production changes: a conflict found after that would leave the database ahead of main.
+          if ((await d.gh.prInfo(w.pr)).conflicts) return conflict(w, by);
           beat?.();
           try {
             await d.applyMigrations(main, pending);
@@ -370,6 +378,7 @@ export function makeRelease(d: ReleaseDeps) {
       mergeSha = await d.gh.merge(w.pr, info.headSha);
     } catch (e) {
       const applied = migrations.length > 0 || retryMerge;
+      if (!applied && /merge conflict/i.test(String(e))) return conflict(w, by);
       if (!applied) throw e;
       // I2: production has the migration, main doesn't. Mark it broken and retry the merge first thing.
       await d.sql.q("update work_items set stage = 'broken', applied_sha = $2, updated_at = now() where id = $1", [w.id, info.headSha]);
