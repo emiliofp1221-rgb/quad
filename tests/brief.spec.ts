@@ -21,6 +21,7 @@ import {
 import type { CaseloadRow } from '../src/lib/caseload-signals'
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
+  ALL_CLEAR, FLOURISH, OPEN_DESK,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 
@@ -93,6 +94,9 @@ test('a busy brief never carries a flourish', () => {
 test('the all-clear state may carry a flourish, and names the student', () => {
   const b = composeBrief(base({
     schools: [school({ category: 'safety' }), school({ id: 's2', category: 'safety' })],
+    // A dated item keeps this desk genuinely clear once lane 2 counts
+    // "nothing ever dated" as open (#39, #49).
+    dated: [{ id: 'd', rowId: 'd', date: '2026-11-01', title: 'Tufts ED', kind: 'round', link: '/app/schools/s1', done: false }],
   }))
   expect(b.headline).toContain('Emma')
 })
@@ -292,6 +296,91 @@ test('a brand-new workspace does not report a full desk', () => {
   const b = composeBrief(base({ schools: [], essays: [], dated: [] }))
   expect(['busy but fair', 'a full desk, no storms', 'plenty on, nothing urgent'])
     .not.toContain(b.conditions)
+})
+
+/* ---------------- 5c. the all-clear only over an empty desk (#49) ----------------
+   The headline's last branch said "everything is done" (and could add a
+   flourish) whenever no earlier branch matched, even above an open lane 1. */
+
+type Brief = ReturnType<typeof composeBrief>
+const saysAllClear = (b: Brief) =>
+  b.headline.startsWith(ALL_CLEAR.headline('Emma')) ||
+  b.deck === ALL_CLEAR.deck ||
+  FLOURISH.allClear.some((f) => b.headline.includes(f))
+
+const upcoming = { id: 'd', rowId: 'd', date: '2026-11-01', title: 'Tufts ED', kind: 'round' as const, link: '/app/schools/s1', done: false }
+
+/* Settled desks that each still leave one item open. The last one is the
+   reported case: sorted schools, nothing dated. Before #39 its lane 2 is
+   (wrongly) done, so the invariant only bites on it once #39 is merged. */
+const openDesks: Array<[string, Partial<BriefInput>]> = [
+  ['alone in the workspace', { othersInWorkspace: 0, dated: [upcoming] }],
+  ['incoming asks', { incomingAsks: 2, dated: [upcoming] }],
+  ['a read asked for and not back', { outgoingAsks: [{ essayId: 'e1', of: 'Ms. Rivera', days: 6 }], dated: [upcoming] }],
+  ['alone, with asks', { othersInWorkspace: 0, incomingAsks: 1, dated: [upcoming] }],
+  ['sorted schools, nothing dated', { schools: [school({ round_date: null })], dated: [] }],
+  ['sorted schools, nothing dated, alone', { schools: [school({ round_date: null })], dated: [], othersInWorkspace: 0 }],
+]
+
+test('no all-clear headline, deck or flourish while any item is open', () => {
+  for (const [name, over] of openDesks) {
+    for (const lastFlourishOn of [null, '2026-10-12']) {
+      const b = composeBrief(base({ ...over, lastFlourishOn }))
+      const open = b.items.filter((i) => i.done !== true)
+      if (open.length === 0) continue // only the undated cases, before #39
+      expect(saysAllClear(b), `${name}: "${b.headline}" / "${b.deck}"`).toBe(false)
+    }
+  }
+})
+
+test('the open cases this plan names really are open on this branch', () => {
+  // Guards the test above against passing because nothing was open.
+  for (const [name, over] of openDesks.slice(0, 4)) {
+    const b = composeBrief(base(over))
+    expect(b.items.some((i) => i.done !== true), name).toBe(true)
+  }
+})
+
+test('a student alone with a settled desk gets the solo headline, no flourish', () => {
+  const b = composeBrief(base({ othersInWorkspace: 0, dated: [upcoming], lastFlourishOn: null }))
+  expect(b.headline).toBe(OPEN_DESK.solo.headline)
+  expect(b.deck).toBe(OPEN_DESK.solo.deck)
+})
+
+test('a student with incoming asks and a settled desk gets the asks headline', () => {
+  for (const others of [0, 1]) {
+    const b = composeBrief(base({ incomingAsks: 2, othersInWorkspace: others, dated: [upcoming] }))
+    expect(b.headline).toBe(OPEN_DESK.asks.headline)
+    expect(b.deck).toBe(OPEN_DESK.asks.deck)
+  }
+})
+
+test('a stale ask with a settled desk gets the nudge headline', () => {
+  const b = composeBrief(base({ outgoingAsks: [{ essayId: 'e1', of: 'Ms. Rivera', days: 6 }], dated: [upcoming] }))
+  expect(b.headline).toBe(OPEN_DESK.nudge.headline)
+  expect(b.deck).toBe(OPEN_DESK.nudge.deck)
+})
+
+test('sorted schools with nothing dated: once lane 2 is open, the headline is about a first date', () => {
+  for (const others of [0, 1]) {
+    const b = composeBrief(base({ schools: [school({ round_date: null })], dated: [], othersInWorkspace: others }))
+    const work = b.items.find((i) => i.lane === 'work')!
+    if (work.done === true) continue // lane 2 is still done before #39 lands
+    expect(b.headline).toBe(OPEN_DESK.undated.headline)
+    expect(b.deck).toBe(OPEN_DESK.undated.deck)
+    expect(FLOURISH.allClear.some((f) => b.headline.includes(f))).toBe(false)
+  }
+})
+
+test('a genuinely clear desk keeps the all-clear and may carry a flourish', () => {
+  const b = composeBrief(base({ othersInWorkspace: 1, dated: [upcoming], lastFlourishOn: null }))
+  expect(b.items.every((i) => i.done === true)).toBe(true)
+  expect(b.headline.startsWith(ALL_CLEAR.headline('Emma'))).toBe(true)
+  expect(b.deck).toBe(ALL_CLEAR.deck)
+  expect(FLOURISH.allClear.some((f) => b.headline.includes(f))).toBe(true)
+  // ...and not twice on the same day.
+  const again = composeBrief(base({ othersInWorkspace: 1, dated: [upcoming], lastFlourishOn: todayKey(new Date('2026-10-13T18:00:00')) }))
+  expect(again.headline).toBe(ALL_CLEAR.headline('Emma'))
 })
 
 /* ---------------- 5b. a student alone is not "done" with people (#30) ----------------
