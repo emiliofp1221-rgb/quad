@@ -36,7 +36,7 @@ test.beforeAll(async ({ browser }) => {
     email,
     password: PASSWORD,
     email_confirm: true,
-    user_metadata: { name: 'Pia Paste' },
+    user_metadata: { name: 'Pia Paste', age_attested: true }, // confirmed 13+ like an email sign-up (#13)
   })
   if (u.error) throw new Error(u.error.message)
   userId = u.data.user!.id
