@@ -46,7 +46,7 @@ const JOBS: Record<string, string> = {
   debate: 'Joining a debate', rebuttal: 'Answering the debate', plan: 'Writing the plan', 'tech-plan': 'Planning how to build it',
   design: 'Designing', redesign: 'Revising the design', build: 'Building', fix: 'Fixing what reviewers found', release: 'Putting it live',
   revert: 'Undoing a failed release', 'look-back': 'Looking back', triage: 'Sorting a bug', arbitrate: 'Settling a disagreement',
-  contest: 'Testing a disputed finding',
+  contest: 'Testing a disputed finding', 'hand-off': 'Picking up a hand-off', unstick: 'Unsticking stalled work',
 };
 const ROUTINES: Record<string, string> = { 'daily-summary': 'Daily summary', 'weekly-retro': 'Weekly retro', 'decide-pitches': 'Deciding pitches' };
 const CHECKS: Record<string, string> = { 'ceo-approval': 'CEO approval', 'code-review': 'Code review' };

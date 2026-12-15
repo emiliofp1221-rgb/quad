@@ -34,6 +34,7 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
       calls.push(`push ${b}`);
     },
     openOrUpdatePr: async (b) => { calls.push(`pr ${b}`); return 7; },
+    closePr: async (pr) => { calls.push(`close ${pr}`); },
     prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] }),
     checkoutPr: async (pr, sha) => { calls.push(`checkoutPr ${pr}@${sha}`); return '/tmp'; },
     changedSinceMain: async () => [],

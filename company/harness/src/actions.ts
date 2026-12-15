@@ -2,7 +2,7 @@ import type { Sql } from './db.js';
 import type { GitHubPort } from './github.js';
 import type { ChecksConfig } from './checks.js';
 import type { Role } from './roles.js';
-import { roleIdOf } from './roles.js';
+import { roleIdOf, employeeIds } from './roles.js';
 import { enqueue, PRIORITY } from './jobs.js';
 import type { WorkItem } from './types.js';
 import { owedChecks, checkStatus, allPassed, checkOwner, touchesLocked, type CheckState } from './checks.js';
@@ -439,6 +439,58 @@ export async function ruleOnFinding(ctx: Ctx, reviewId: number, finding: number,
     await evaluate(ctx, w);
   }
   return 'Ruling recorded.';
+}
+
+/** How many hand-offs one item may get in a day: enough to route work, too few for two employees to bounce it forever. */
+export const HANDOFFS_PER_DAY = 3;
+export const HANDOFF_PREFIX = 'Handed off by ';
+
+/** A post doesn't start anyone's shift: this does. It queues a job for a role (or one employee) on an open work item,
+ *  with what they must do. The item's own builder gets a fix job, so its branch is checked out and its work is saved;
+ *  anyone else gets a hand-off job. */
+export async function handOff(ctx: Ctx, workItem: number, to: string, what: string) {
+  const w = await getItem(ctx, workItem);
+  if (['released', 'rejected'].includes(w.stage)) refuse(`#${w.id} is ${w.stage}: there is nothing to hand off.`);
+  if (!what.trim()) refuse('Say what they must do.');
+  const role = ctx.roles.get(roleIdOf(to)) ?? ctx.roles.get(to) ?? refuse(`There is no role or employee called ${to}.`);
+  const employee = to !== role.id ? to : role.headcount === 1 ? role.id : null;
+  if (employee && !employeeIds(role).includes(employee)) refuse(`There is no employee called ${to}.`);
+  if (employee === ctx.employee || (!employee && role.id === ctx.role.id)) refuse("That's you: do it in this shift, or post why you can't.");
+  const [open] = await ctx.sql.q<{ kind: string }>(
+    "select kind from jobs where work_item = $1 and role = $2 and state in ('queued','running') and ($3::text is null or employee is null or employee = $3) limit 1",
+    [w.id, role.id, employee]);
+  if (open) refuse(`${to} already has a ${open.kind} job on #${w.id}. Post on the item instead: that job reads the thread.`);
+  const [{ n }] = await ctx.sql.q<{ n: number }>(
+    "select count(*)::int as n from jobs where work_item = $1 and note like $2 and created_at > now() - interval '1 day'", [w.id, `${HANDOFF_PREFIX}%`]);
+  if (n >= HANDOFFS_PER_DAY) refuse(`#${w.id} was handed off ${n} times today. Post what is stuck on it; the sweep sends it to the chief of staff.`);
+  const note = `${HANDOFF_PREFIX}${ctx.employee}: ${what.trim().slice(0, 1500)}`;
+  const builder = w.owner != null && ['build', 'checks'].includes(w.stage)
+    && (employee === w.owner || (!employee && role.id === roleIdOf(w.owner)));
+  await enqueueFor(ctx, role.id, builder
+    ? { kind: 'fix', priority: PRIORITY.fix, work_item: w.id, employee: w.owner, note }
+    : { kind: 'hand-off', priority: PRIORITY.fix, work_item: w.id, employee, note });
+  await post(ctx, w.id, `Handed to ${employee ?? role.id}: ${what.trim()}`);
+  await ctx.sql.q('update work_items set updated_at = now() where id = $1', [w.id]);
+  return `Queued a ${builder ? 'fix' : 'hand-off'} job for ${employee ?? role.id} on #${w.id}.`;
+}
+
+/** The product manager or the CEO takes work off the board that is no longer needed: already done by other work, or
+ *  not worth finishing. Its queued jobs are dropped and its pull request closed. */
+export async function withdraw(ctx: Ctx, workItem: number, reason: string) {
+  if (!is(ctx, 'product-manager', 'ceo')) refuse('Only the product manager or the CEO withdraws work.');
+  const w = await getItem(ctx, workItem);
+  if (!['decided', 'plan', 'design', 'build', 'checks'].includes(w.stage)) refuse(`#${w.id} is ${w.stage}: only work not yet released can be withdrawn.`);
+  if (!reason.trim()) refuse('Give a reason.');
+  await setStage(ctx, w.id, 'rejected');
+  await ctx.sql.q("update jobs set state = 'done', note = $2 where work_item = $1 and state = 'queued'", [w.id, `Withdrawn by ${ctx.employee}.`]);
+  await ctx.sql.q('insert into decisions (work_item, decided_by, what, why) values ($1,$2,$3,$4)', [w.id, ctx.employee, `withdraw #${w.id}`, reason]);
+  let closed = '';
+  if (w.pr) {
+    closed = await ctx.gh.closePr(w.pr, `Withdrawn by ${ctx.employee}: ${reason.trim()}\n\nQuad Company.`)
+      .then(() => ` PR #${w.pr} is closed.`, e => ` PR #${w.pr} could not be closed (${String(e).slice(0, 120)}): close it by hand.`);
+  }
+  await post(ctx, w.id, `Withdrawn: ${reason.trim()}${closed}`, 'summary');
+  return `#${w.id} is withdrawn.${closed}`;
 }
 
 /** I4: the chief of staff restarts stranded work. A broken item goes back to its builder; a parked item that already

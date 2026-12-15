@@ -188,3 +188,54 @@ describe('plans and design', () => {
     await expect(A.appendNotebook(await as('ceo'), 'one two three four five six seven')).rejects.toThrow(/write_notebook/);
   });
 });
+
+describe('handing work to someone (a post starts nobody)', () => {
+  const item = (stage: string, owner: string | null = null, pr: number | null = null) =>
+    sql.q("insert into work_items (kind, title, stage, author, owner, pr) values ('bug','t',$1,'qa-tester',$2,$3)", [stage, owner, pr]);
+  const notes = () => sql.q<{ role: string; kind: string; employee: string | null; note: string }>("select role, kind, employee, note from jobs where state = 'queued' order by id");
+
+  it('queues a job for a role or one employee, posts it on the thread, and refuses what would loop or go nowhere', async () => {
+    await item('checks', 'engineer-1', 8);
+    const cos = await as('chief-of-staff');
+    expect(await A.handOff(cos, 1, 'qa-tester', 'Run the tests check again: the local DB is back.')).toMatch(/hand-off job for qa-tester on #1/);
+    expect(await notes()).toEqual([{ role: 'qa-tester', kind: 'hand-off', employee: 'qa-tester', note: 'Handed off by chief-of-staff: Run the tests check again: the local DB is back.' }]);
+    const [m] = await sql.q<{ author: string; body: string }>('select author, body from messages where work_item = 1');
+    expect(m).toEqual({ author: 'chief-of-staff', body: 'Handed to qa-tester: Run the tests check again: the local DB is back.' });
+    await expect(A.handOff(cos, 1, 'qa-tester', 'again')).rejects.toThrow(/already has a hand-off job on #1/);
+    await expect(A.handOff(cos, 1, 'chief-of-staff', 'x')).rejects.toThrow(/That's you/);
+    await expect(A.handOff(cos, 1, 'nobody', 'x')).rejects.toThrow(/no role or employee called nobody/);
+    await expect(A.handOff(cos, 1, 'engineer-9', 'x')).rejects.toThrow(/no employee called engineer-9/);
+    await expect(A.handOff(cos, 1, 'architect', ' ')).rejects.toThrow(/Say what/);
+    await sql.q("update work_items set stage = 'released' where id = 1");
+    await expect(A.handOff(cos, 1, 'architect', 'x')).rejects.toThrow(/#1 is released/);
+  });
+
+  it("the item's own builder gets a fix job, named or by role, so its branch is checked out and its work saved", async () => {
+    await item('build', 'engineer-1');
+    await A.handOff(await as('chief-of-staff'), 1, 'engineer', 'Merge main and open the change again.');
+    expect(await notes()).toEqual([{ role: 'engineer', kind: 'fix', employee: 'engineer-1', note: 'Handed off by chief-of-staff: Merge main and open the change again.' }]);
+    await sql.q('delete from jobs');
+    await A.handOff(await as('qa-tester'), 1, 'engineer-2', 'Pair on it.');
+    expect((await notes())[0]).toMatchObject({ kind: 'hand-off', employee: 'engineer-2' });
+  });
+
+  it('at most three hand-offs on one item a day', async () => {
+    await item('plan');
+    for (const to of ['architect', 'product-manager', 'counsel']) await A.handOff(await as('chief-of-staff'), 1, to, 'x');
+    await expect(A.handOff(await as('chief-of-staff'), 1, 'ceo', 'x')).rejects.toThrow(/handed off 3 times today/);
+  });
+
+  it('the product manager or the CEO withdraws work not needed: queued jobs dropped, PR closed, decision logged', async () => {
+    await item('build', 'engineer-1', 7);
+    await sql.q("insert into jobs (role, kind, priority, work_item, employee) values ('engineer','fix',30,1,'engineer-1')");
+    await expect(A.withdraw(await as('engineer-1'), 1, 'done')).rejects.toThrow(/Only the product manager or the CEO/);
+    const pm = await as('product-manager');
+    const gh = fakeGitHub(); pm.gh = gh;
+    expect(await A.withdraw(pm, 1, 'Main already meets the done list (#24).')).toBe('#1 is withdrawn. PR #7 is closed.');
+    expect(gh.calls).toContain('close 7');
+    expect((await sql.q<{ stage: string }>('select stage from work_items'))[0].stage).toBe('rejected');
+    expect(await notes()).toEqual([]);
+    expect((await sql.q<{ what: string }>('select what from decisions'))[0].what).toBe('withdraw #1');
+    await expect(A.withdraw(pm, 1, 'again')).rejects.toThrow(/#1 is rejected/);
+  });
+});

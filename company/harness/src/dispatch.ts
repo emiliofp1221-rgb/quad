@@ -234,12 +234,41 @@ async function held(sql: Sql, gh: GitHubPort, cfg: ChecksConfig, w: WorkItem,
   return null;
 }
 
+const NUDGE = ' for a day with nothing queued.';
+const stale = (w: WorkItem, now: Date) => new Date(w.updated_at).getTime() < now.getTime() - DAY;
+const openJob = async (sql: Sql, item: number) =>
+  (await sql.q("select 1 from jobs where work_item = $1 and state in ('queued','running') limit 1", [item])).length > 0;
+/** Work this item depends on is still being done (not released, rejected or parked): waiting for it is not a stall. */
+async function waitsForOthers(sql: Sql, w: WorkItem) {
+  const deps = (w.depends_on ?? []).map(Number).filter(Number.isInteger);
+  return deps.length > 0 && (await sql.q(
+    "select 1 from work_items where id = any($1::int[]) and stage not in ('released','rejected','parked') limit 1", [`{${deps.join(',')}}`])).length > 0;
+}
+/** How many unstick jobs one item gets in three days before the engine tells the owner instead. */
+export const UNSTICKS = 2;
+
+/** The chief of staff gets a stalled item: it works out who must act and hands it to them. When its hand-offs have not
+ *  moved the item in three days, the owner gets one alert instead of more of the same. */
+async function unstick(d: Deps, w: WorkItem, now: Date, why: string) {
+  const [{ n }] = await d.sql.q<{ n: number }>(
+    "select count(*)::int as n from jobs where work_item = $1 and kind = 'unstick' and created_at > now() - interval '3 days'", [w.id]);
+  if (n >= UNSTICKS || !d.roles.has('chief-of-staff'))
+    await alertOnce(d.sql, `#${w.id} "${w.title}" has been stuck in ${w.stage} for days and the chief of staff's hand-offs have not moved it. ${why} Look at it on the dashboard.`, w.id);
+  else await enqueue(d.sql, { role: 'chief-of-staff', kind: 'unstick', priority: PRIORITY.fix, work_item: w.id,
+    note: `#${w.id} sat in ${w.stage}${NUDGE} ${why}` });
+  await d.sql.q('update work_items set updated_at = $2 where id = $1', [w.id, now]);
+}
+
 /**
  * I4: hourly, nothing stays stranded.
  * - checks with no open job: evaluate again (owed checks get jobs; all passed gets a release job), unless that would
  *   only repeat a failure or a refusal whose reason still holds (held): then one alert instead.
- * - build, plan or design untouched for 24 hours with no open job: the stage's job again.
+ * - build, plan or design untouched for 24 hours with no open job: the stage's job again, once. If that job ended
+ *   without moving it, the item goes to the chief of staff instead (unstick), who hands it to whoever must act.
+ * - checks untouched for 24 hours with nothing queued because a review blocks, a review job failed or the PR was closed:
+ *   the chief of staff too. Waits for CI, releases or other work are not stalls.
  * - broken: an alert to the owner, once a week.
+ * A post starts nobody's shift, so without this an item whose next step is someone else's waits for ever.
  */
 async function sweep(d: Deps, now: Date) {
   if (!(await due(d.sql, 'sweep', 3_600_000, now))) return;
@@ -254,19 +283,34 @@ async function sweep(d: Deps, now: Date) {
       if (w.stage === 'checks') {
         if (!d.cfg || !w.pr) continue;
         const info = await d.gh.prInfo(w.pr);
-        if (info.state === 'closed') await alert(d.sql, `#${w.id} waits in checks, but PR #${w.pr} was closed. Reopen it or move the item on.`);
-        else {
+        let stall: string | null = null;
+        if (info.state === 'closed') {
+          await alertOnce(d.sql, `#${w.id} waits in checks, but PR #${w.pr} was closed. Reopen it or move the item on.`, w.id);
+          stall = `Its PR #${w.pr} was closed.`;
+        } else {
           const why = await held(d.sql, d.gh, d.cfg, w, info);
           if (why) await alertOnce(d.sql, `#${w.id} "${w.title}" ${why}`, w.id);
           else await evaluate(ctx, w);
+          const reviews = await d.sql.q<Review>('select * from reviews where work_item = $1', [w.id]);
+          const blocked = Object.entries(checkStatus(owedChecks(info.files, d.cfg), reviews, info.headSha)).filter(([, v]) => v === 'blocked').map(([k]) => k);
+          if (blocked.length) stall = `The ${blocked.join(' and ')} review${blocked.length > 1 ? 's block' : ' blocks'} its current commit, and no fix is queued.`;
+          else if (why?.startsWith('is stuck in checks')) stall = `A review job failed for good: ${why}`;
         }
+        if (stall && stale(w, now) && !(await openJob(d.sql, w.id))) await unstick(d, w, now, stall);
       } else if (w.stage === 'broken') {
         await alert(d.sql, `#${w.id} "${w.title}" is broken${w.applied_sha ? ': its migrations are applied to production but its PR is not merged'
           : w.merged_sha ? `: its release failed and ${w.merged_sha.slice(0, 7)} may still be on main` : ''}. Fix it by hand, or have the chief of staff reopen it.`);
-      } else if (new Date(w.updated_at).getTime() < now.getTime() - DAY || await unplanned(d.sql, w)) {
+      } else if (stale(w, now) || await unplanned(d.sql, w)) {
+        if (await waitsForOthers(d.sql, w)) continue;
+        const [last] = await d.sql.q<{ kind: string; role: string; employee: string | null; note: string }>(
+          'select kind, role, employee, note from jobs where work_item = $1 order by id desc limit 1', [w.id]);
+        if (last && (last.kind === 'unstick' || (last.note ?? '').includes(NUDGE))) {
+          await unstick(d, w, now, `The last job (${last.kind} for ${last.employee ?? last.role}) ended without moving it.`);
+          continue;
+        }
         const j = stageJob(w);
         if (!j || !d.roles.has(j.role)) continue;
-        await enqueue(d.sql, { ...j, work_item: w.id, note: `#${w.id} sat in ${w.stage} for a day with nothing queued. Pick it up where it stopped.` });
+        await enqueue(d.sql, { ...j, work_item: w.id, note: `#${w.id} sat in ${w.stage}${NUDGE} Pick it up where it stopped.` });
         await d.sql.q('update work_items set updated_at = $2 where id = $1', [w.id, now]);
       }
     } catch (e) {

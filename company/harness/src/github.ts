@@ -20,6 +20,8 @@ export interface GitHubPort {
   /** Pushes the commit the last localChanges() inspected. Never main; only to a `w/` branch or `recordedBranch` (the work item's branch). */
   pushBranch(branch: string, recordedBranch?: string): Promise<void>;
   openOrUpdatePr(branch: string, title: string, body: string): Promise<number>;
+  /** Closes a pull request with a comment saying why (withdrawn work). Never merges. */
+  closePr(pr: number, comment: string): Promise<void>;
   /** files lists both sides of a rename. conflicts: GitHub says it can't merge into main; false also while GitHub is
    *  still working that out (asking starts it), so the merge itself can still find one. */
   prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[]; mergeSha?: string | null; conflicts?: boolean }>;
@@ -359,6 +361,10 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       const pr = await api<{ number: number }>(`${R}/pulls`, { method: 'POST', body: JSON.stringify({ title, body, head: branch, base: 'main' }) });
       return pr.number;
     },
+    async closePr(pr, comment) {
+      await api(`${R}/issues/${pr}/comments`, { method: 'POST', body: JSON.stringify({ body: comment }) });
+      await api(`${R}/pulls/${pr}`, { method: 'PATCH', body: JSON.stringify({ state: 'closed' }) });
+    },
     async prInfo(pr) {
       const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number; merge_commit_sha?: string | null; mergeable?: boolean | null }>(`${R}/pulls/${pr}`);
       const files: ChangedFile[] = [];
@@ -533,7 +539,7 @@ export function noGitHub(workDir: string): GitHubPort {
       await git(['checkout', '--quiet', ...(create ? ['-B', branch, 'origin/main'] : [branch]), '--']);
       return (await git(['rev-parse', 'HEAD'])).trim();
     },
-    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, redeploy: off, productionStatus: off,
+    pushBranch: off, openOrUpdatePr: off, closePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, redeploy: off, productionStatus: off,
     previousProductionUrl: off, rerunFailedCi: off, saveBackup: off,
     async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
     async enableWorkflow(workflow) { console.log(`[local] would enable ${workflow}`); },

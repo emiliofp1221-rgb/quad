@@ -415,12 +415,88 @@ describe('dispatch', () => {
         expect(await queued()).toEqual(['release-manager:release#1']);
       });
 
-      it('a check job that failed for good: one alert, and no hourly re-queue', async () => {
+      it('a check job that failed for good: one alert, no hourly re-queue, and the chief of staff once the item has sat a day', async () => {
         await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,'tests','x','pass','sha1')");
         await sql.q("insert into jobs (role, kind, priority, work_item, state) values ('code-reviewer','check:code-review',20,1,'failed')");
         await sweepRun(); await sweepRun(hours(2));
-        expect(await queued()).toEqual([]);
+        expect(await queued()).toEqual(['chief-of-staff:unstick#1']);
         expect(await alerts()).toEqual([expect.stringMatching(/^#1 "t" is stuck in checks: its code-review review job failed/)]);
+      });
+    });
+
+    describe('a stalled item goes to the chief of staff (a post starts nobody)', () => {
+      const hours = (h: number) => new Date(now.getTime() + h * 3_600_000);
+      const alerts = async () => (await sql.q<{ body: string }>("select body from messages where kind = 'alert' order by id")).map(m => m.body);
+      const finish = () => sql.q("update jobs set state = 'done' where state = 'queued'");
+      beforeEach(() => sql.q('update settings set max_concurrent = 0'));
+
+      it('checks: a blocking review with no fix queued, after a day', async () => {
+        await item('checks', ', owner, branch, pr', ", 'engineer-1', 'w/1-t', 7");
+        await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha, findings) values (1,'tests','x','block','sha1','[{\"where\":\"a\",\"why\":\"b\",\"fix\":\"c\"}]')");
+        await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,'code-review','x','pass','sha1')");
+        await sweepRun();
+        expect(await queued()).toEqual(['chief-of-staff:unstick#1']);
+        const [j] = await sql.q<{ note: string }>("select note from jobs where kind = 'unstick'");
+        expect(j.note).toMatch(/^#1 sat in checks for a day with nothing queued\. The tests review blocks its current commit, and no fix is queued\./);
+        await finish(); await sweepRun(hours(2)); // touched: not again within the day
+        expect(await queued()).toEqual([]);
+      });
+
+      it('checks: a fresh block, a fix in progress, or a wait for CI is not a stall', async () => {
+        await item('checks', ', owner, branch, pr', ", 'engineer-1', 'w/1-t', 7");
+        await sql.q("update work_items set updated_at = $1", [now]);
+        await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha, findings) values (1,'tests','x','block','sha1','[{\"where\":\"a\",\"why\":\"b\",\"fix\":\"c\"}]')");
+        await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,'code-review','x','pass','sha1')");
+        await sweepRun();
+        expect(await queued()).toEqual([]);
+        await sql.q("update work_items set updated_at = '2027-01-04'");
+        await sql.q("insert into jobs (role, kind, priority, work_item, employee) values ('engineer','fix',30,1,'engineer-1')");
+        await sweepRun(hours(2));
+        expect(await queued()).toEqual(['engineer:fix@engineer-1#1']);
+        await sql.q('delete from jobs'); await sql.q('delete from reviews');
+        for (const c of ['code-review', 'tests']) await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,$1,'x','pass','sha1')", [c]);
+        await sql.q("insert into jobs (role, kind, priority, work_item, state, created_at) values ('release-manager','release',10,1,'done','2027-01-06T13:00:00Z')");
+        await sweepRun(hours(4), fakeGitHub({ ciState: async () => 'pending' }));
+        expect(await queued()).toEqual([]);
+      });
+
+      it('checks: a closed PR, with one alert rather than one an hour', async () => {
+        await item('checks', ', owner, branch, pr', ", 'engineer-1', 'w/1-t', 9");
+        const closed = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'closed', files: [] }) });
+        await sweepRun(now, closed); await sweepRun(hours(2), closed);
+        expect(await queued()).toEqual(['chief-of-staff:unstick#1']);
+        expect(await alerts()).toEqual([expect.stringMatching(/^#1 waits in checks, but PR #9 was closed/)]);
+      });
+
+      it('build: the stage job once; if it ends without moving the item, the chief of staff; after two, the owner', async () => {
+        await item('build', ', owner', ", 'engineer-1'");
+        await sweepRun();
+        expect(await queued()).toEqual(['engineer:fix@engineer-1#1']);
+        await finish(); await sweepRun(hours(25));
+        expect(await queued()).toEqual(['chief-of-staff:unstick#1']);
+        expect((await sql.q<{ note: string }>("select note from jobs where kind = 'unstick'"))[0].note).toMatch(/The last job \(fix for engineer-1\) ended without moving it/);
+        await finish(); await sweepRun(hours(50));
+        expect(await queued()).toEqual(['chief-of-staff:unstick#1']);
+        await finish(); await sweepRun(hours(75));
+        expect(await queued()).toEqual([]);
+        expect(await alerts()).toEqual([expect.stringMatching(/^#1 "t" has been stuck in build for days and the chief of staff's hand-offs have not moved it/)]);
+      });
+
+      it('build: waiting for work it depends on is not a stall, until that work is done or dropped', async () => {
+        await item('checks'); // #1, still being checked
+        await item('build', ', owner, depends_on', ", 'engineer-2', '[1]'");
+        await sweepRun();
+        expect((await queued()).filter(q => q.endsWith('#2'))).toEqual([]);
+        await sql.q("update work_items set stage = 'parked' where id = 1");
+        await sweepRun(hours(2));
+        expect((await queued()).filter(q => q.endsWith('#2'))).toEqual(['engineer:fix@engineer-2#2']);
+      });
+
+      it('build: a hand-off counts as new work, so the stage job comes again before the chief of staff', async () => {
+        await item('build', ', owner', ", 'engineer-1'");
+        await sql.q("insert into jobs (role, kind, priority, work_item, employee, state, note) values ('engineer','fix',30,1,'engineer-1','done','Handed off by qa-tester: x')");
+        await sweepRun();
+        expect(await queued()).toEqual(['engineer:fix@engineer-1#1']);
       });
     });
 

@@ -1,7 +1,7 @@
 # Quad Company: owner's guide
 
 This guide is for the owner and for any Claude chat he opens later to change the company. Employees can't edit it:
-`company/harness/**` is owner-only (see `LOCKED_GLOBS` in `src/checks.ts`). Last updated 2026-12-14.
+`company/harness/**` is owner-only (see `LOCKED_GLOBS` in `src/checks.ts`). Last updated 2026-12-15.
 
 ## What it is
 
@@ -186,6 +186,17 @@ Saving secrets that worked on this Mac:
 - **Two more gaps found once releases ran again.** A finished release now calls the dispatcher, so the next one starts at once instead of waiting up to 25 minutes. And a change that conflicts with main goes back to its builder as a fix job: before, the release manager only left a note, and the item waited for ever (#5 did, from 2026-12-12).
 - **Left as is.** Every push to main still makes two deploys, so about 50 pushes a day is the most the free plan takes. An ignored build step for the dashboard would not help: Vercel counts cancelled builds.
 - **If releases ever look stuck**, open main's newest commit on GitHub and read its Vercel status.
+
+**2026-12-15.** The company went quiet: the waker and dispatcher ran every hour, the gate was open, but no job was queued, so no shift started.
+
+- **Cause.** Six items (#5, #12, #15, #21, #23, #37) waited on someone else's move. Employees and the chief of staff posted notes asking for it, but a post starts nobody's shift. The hourly sweep only nudged items in build, plan or design, and it repeated the same job each day (#21 got an engineer every day who found nothing to do). Items in checks with a blocking review and no fix queued, or a closed PR, got nothing at all.
+- **Fixes.**
+  - New office tool `hand_off` (everyone): queues a job for a role or one employee on an item, with what they must do. The item's own builder gets a fix job; anyone else a `hand-off` job. At most three hand-offs per item a day.
+  - New office tool `withdraw` (product manager, CEO): takes work that is already done, or not worth finishing, off the board. It drops its queued jobs, closes its PR and logs the decision.
+  - The sweep sends an item idle for a day to the chief of staff (`unstick` job) when the day's nudge already failed to move it, or when it sits in checks with a blocking review and no fix, a failed review job, or a closed PR. Waits for CI, releases or other work it depends on are not stalls. After two unsticks in three days, the owner gets one alert instead.
+  - The closed-PR alert is sent once, not every hour.
+- **Unstuck by hand the same day.** One job queued per item: PM to verify and withdraw #5, QA to re-run tests on #12 and counsel to answer the CEO on #12, engineer-1 on #15 and #37, the architect to decide #23. #21 waits for #12.
+- **If the company looks idle again**, check the dashboard's queue first. An empty queue with open items in build or checks means they are waiting on someone; the chief of staff's next unstick job should move them within a day.
 
 ## Open items (2026-12-12)
 
