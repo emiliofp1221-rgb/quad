@@ -59,6 +59,8 @@ async function stubBackend(page: Page) {
     const req = route.request()
     const url = req.url()
     const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
+    // An email sign-up with the box ticked is recorded as 13+ (#13).
+    if (url.includes('/rest/v1/rpc/age_confirmed')) return json(route, true)
     if (url.includes('/rest/v1/profiles')) {
       if (req.method() !== 'GET') return route.fulfill({ status: 204, body: '' })
       return json(route, single ? profile : [profile])
@@ -112,7 +114,9 @@ test('signup without the 13+ box ticked never calls sign-up', async ({ page }) =
   // no error shows and the page leaves /signup, so this fails.
   await page.locator('form').evaluate((f) => { (f as HTMLFormElement).noValidate = true })
   await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page.locator('.auth-error')).toBeVisible()
+  // #51: the reason shows under the age box, which gets focus.
+  await expect(page.locator('form .field-error')).toBeVisible()
+  await expect(ageBox).toBeFocused()
   await expect(page).toHaveURL(/\/signup/)
 
   // Give any sign-up request time to reach the stub before checking none came.

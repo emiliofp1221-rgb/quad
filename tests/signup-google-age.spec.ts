@@ -2,8 +2,8 @@
  * #24: on sign-up, "Continue with Google" is never dimmed by the 13+ age gate.
  *
  * Pressed with the age box unticked, it stays on the page, shows the age error
- * in the announced banner, and moves focus to the checkbox, which is marked
- * invalid and described by the banner. Ticking clears that error. Ticked, it
+ * in its own announced slot under the box (#51; the top banner stays empty),
+ * and moves focus to the checkbox, which is marked invalid and described by it. Ticking clears that error. Ticked, it
  * starts Google sign-in. /login is unchanged. The same form is shared by the
  * student and counselor invite pages, so they are checked too.
  *
@@ -25,6 +25,11 @@ async function countGoogleRedirects(page: Page) {
   })
   return hits
 }
+
+/** #51: the age message's own live region, directly under the 13+ box. */
+const ageSlot = (page: Page) => page.locator('form .field-check + [role="alert"]')
+/** The top banner, which holds every other error. */
+const banner = (page: Page) => page.locator('form > [role="alert"]')
 
 const activeIsAgeBox = (page: Page) =>
   page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.type === 'checkbox')
@@ -64,9 +69,14 @@ for (const { path, heading } of SIGNUP_PAGES) {
       await expect(google).toBeEnabled()
       await expect(google).not.toHaveAttribute('aria-disabled', /.*/)
 
-      // Tab from the age box: Create account, then Google.
+      // Tab from the age box: the two legal links (#14), Create account, then Google.
       await age.focus()
       await page.keyboard.press('Tab')
+      await expect(page.locator('a[href="/terms"]')).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(page.locator('a[href="/privacy"]')).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(page.getByRole('button', { name: 'Create account' })).toBeFocused()
       await page.keyboard.press('Tab')
       await expect(google).toBeFocused()
     })
@@ -80,7 +90,7 @@ for (const { path, heading } of SIGNUP_PAGES) {
         const url = page.url()
         const google = page.getByRole('button', GOOGLE)
         const age = page.getByRole('checkbox')
-        const alert = page.locator('form [role="alert"]')
+        const alert = ageSlot(page)
 
         if (how === 'mouse') await google.click()
         else {
@@ -95,6 +105,10 @@ for (const { path, heading } of SIGNUP_PAGES) {
         const id = await alert.getAttribute('id')
         await expect(age).toHaveAttribute('aria-invalid', 'true')
         await expect(age).toHaveAttribute('aria-describedby', id!)
+        await expect(age).toHaveAccessibleDescription(AGE_ERROR)
+        // Said once: the banner does not repeat it.
+        await expect(banner(page)).toHaveText('')
+        await expect(page.locator('form .auth-error')).toHaveCount(0)
         expect(page.url()).toBe(url)
         expect(hits).toHaveLength(0)
       })
@@ -107,7 +121,7 @@ for (const { path, heading } of SIGNUP_PAGES) {
       await expect(page.getByRole('heading', { name: heading })).toBeVisible()
       const google = page.getByRole('button', GOOGLE)
       const age = page.getByRole('checkbox')
-      const alert = page.locator('form [role="alert"]')
+      const alert = ageSlot(page)
 
       await google.click()
       await expect(alert).toHaveText(AGE_ERROR)
@@ -116,6 +130,7 @@ for (const { path, heading } of SIGNUP_PAGES) {
       await page.keyboard.press('Space')
       await expect(age).toBeChecked()
       await expect(alert).toHaveText('')
+      await expect(page.locator('form .field-error')).toHaveCount(0)
       await expect(page.locator('form .auth-error')).toHaveCount(0)
       await expect(age).not.toHaveAttribute('aria-invalid', /.*/)
       await expect(age).not.toHaveAttribute('aria-describedby', /.*/)
@@ -143,7 +158,7 @@ test('/signup: a non-age error stays when the box is ticked', async ({ page }) =
   // a different error, and toggling the box must leave it in place.
   await page.goto('/signup')
   const age = page.getByRole('checkbox')
-  const alert = page.locator('form [role="alert"]')
+  const alert = banner(page)
   await page.route('**/auth/v1/signup**', (route) =>
     route.fulfill({
       status: 422,

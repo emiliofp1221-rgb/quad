@@ -9,6 +9,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { login } from './support/login'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -31,6 +32,8 @@ let essayId = ''
 const userIds: string[] = []
 
 test.beforeAll(async () => {
+  // Creating users can stall on the local auth server for 30-60s (bug #46).
+  test.setTimeout(120_000)
   admin = createClient(
     process.env.VITE_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -40,13 +43,13 @@ test.beforeAll(async () => {
     email: studentEmail,
     password: PASSWORD,
     email_confirm: true,
-    user_metadata: { name: 'Sana Share' },
+    user_metadata: { name: 'Sana Share', age_attested: true }, // confirmed 13+ like an email sign-up (#13)
   })
   const g = await admin.auth.admin.createUser({
     email: guestEmail,
     password: PASSWORD,
     email_confirm: true,
-    user_metadata: { name: 'Gia Guest' },
+    user_metadata: { name: 'Gia Guest', age_attested: true }, // confirmed 13+ like an email sign-up (#13)
   })
   userIds.push(a.data.user!.id, g.data.user!.id)
 
@@ -75,6 +78,8 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
+  // Deleting users can stall the same way; failures stay caught below.
+  test.setTimeout(120_000)
   if (!admin) return
   for (const id of userIds) await admin.auth.admin.deleteUser(id).catch(() => {})
 })
@@ -84,11 +89,7 @@ test('share link: guest joins, comments, student sees it, revoke ends access', a
   browser,
 }) => {
   // Student creates a share link from the editor.
-  await page.goto('/login')
-  await page.getByPlaceholder('you@example.com').fill(studentEmail)
-  await page.getByLabel('Password', { exact: true }).fill(PASSWORD)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL(/\/app/, { timeout: 15_000 })
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
   await page.goto(`/app/essays/${essayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('groupchat', { timeout: 15_000 })
 

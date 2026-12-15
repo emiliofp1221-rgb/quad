@@ -11,7 +11,7 @@ type Hooks = { progress(): void; end(summary: string, next: string): void };
 const EVERYONE = '*';
 const WHO: Record<string, string[] | typeof EVERYONE> = {
   set_status: EVERYONE, post: EVERYONE, read_thread: EVERYONE, board: EVERYONE, get_item: EVERYONE,
-  file_idea: EVERYONE, file_bug: EVERYONE, argue: EVERYONE, write_notebook: EVERYONE, append_notebook: EVERYONE, end_shift: EVERYONE,
+  file_idea: EVERYONE, file_bug: EVERYONE, argue: EVERYONE, hand_off: EVERYONE, write_notebook: EVERYONE, append_notebook: EVERYONE, end_shift: EVERYONE,
   decide: ['ceo', 'product-manager'],
   write_plan: ['product-manager', 'architect'],
   write_design: ['product-designer'],
@@ -21,6 +21,7 @@ const WHO: Record<string, string[] | typeof EVERYONE> = {
   release: ['release-manager'],
   revert: ['release-manager'],
   reopen: ['chief-of-staff'],
+  withdraw: ['product-manager', 'ceo'],
   set_roadmap: ['ceo'],
 };
 const NOT_PROGRESS = new Set(['set_status', 'read_thread', 'board', 'get_item', 'end_shift']);
@@ -63,6 +64,11 @@ export function officeTools(ctx: A.Ctx, h: Hooks): OfficeTool[] {
     t('file_bug', 'Report a bug. The product manager triages it. Search the board first: a bug with the same title as an open item is refused.',
       { title: z.string().min(3).max(120), details: z.string() },
       a => run('file_bug', () => A.fileBug(ctx, a))),
+    t('hand_off', 'Ask someone to act on a work item: it queues a job for them with what you write. A post never starts anyone\'s shift; this does. Name a role (qa-tester, architect, product-manager) or one employee (engineer-1). The item\'s own builder gets a fix job.',
+      { work_item: item, to: z.string().min(2).max(40).describe('A role id or an employee id'), what: z.string().min(1).max(1500).describe('Exactly what they must do, and why') },
+      a => run('hand_off', () => A.handOff(ctx, a.work_item, a.to, a.what))),
+    t('withdraw', 'Take work off the board that is not needed: already done by other work, or not worth finishing. Its queued jobs are dropped and its pull request closed. Give the reason.',
+      { work_item: item, reason: z.string().min(1) }, a => run('withdraw', () => A.withdraw(ctx, a.work_item, a.reason))),
     t('argue', 'Add your position to a pitch being debated. At most twice per pitch.', { work_item: item, position: z.string().min(1) },
       a => run('argue', () => A.argue(ctx, a.work_item, a.position))),
     t('decide', 'Approve, reject or park a pitch (CEO) or a bug (product manager), with a reason. An approval may set conditions the plan must meet.',

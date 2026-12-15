@@ -147,9 +147,14 @@ export interface DeleteAccountResult {
  * the listing up (paging by offset while deleting skipped every other page).
  * Folder entries (`id === null`) are swept recursively: `vault_write` only pins
  * the first path segment, so objects can sit in subfolders.
+ *
+ * No depth cap (#25): any docs editor can write a key of any depth under the
+ * owner's prefix, so a cap let a member block the owner's erasure for good.
+ * Depth is already bounded by storage's maximum key length, every recursive
+ * call awaits a network list before going deeper (so the JS stack stays
+ * shallow), and the no-progress check below stops any loop.
  */
-async function sweepPrefix(prefix: string, depth = 0): Promise<void> {
-  if (depth > 32) throw new Error(`vault sweep: folders nested too deep under ${prefix}`)
+async function sweepPrefix(prefix: string): Promise<void> {
   let previous = ''
   for (;;) {
     const { data, error } = await supabase.storage.from('vault').list(prefix, { limit: 100, offset: 0 })
@@ -161,7 +166,7 @@ async function sweepPrefix(prefix: string, depth = 0): Promise<void> {
     previous = seen
 
     for (const f of data) {
-      if (f.id === null) await sweepPrefix(`${prefix}/${f.name}`, depth + 1)
+      if (f.id === null) await sweepPrefix(`${prefix}/${f.name}`)
     }
     const paths = data.filter((f) => f.id !== null).map((f) => `${prefix}/${f.name}`)
     if (paths.length === 0) continue

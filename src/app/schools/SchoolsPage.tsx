@@ -64,11 +64,16 @@ export function SchoolPickerDialog({
   mode,
   onClose,
   onPicked,
+  onSaved,
   existingNames,
 }: {
   mode: 'add' | 'suggest'
   onClose: () => void
   onPicked?: (s: ListSchool) => void
+  /** Called after a successful add or suggestion, so the page can re-read its
+      list itself instead of waiting for a realtime event that may never come
+      (#48). Never called on a failed insert. */
+  onSaved?: () => void
   existingNames: Set<string>
 }) {
   const { wsId, session, members, workspace, isSupportingAdult } = useWorkspace()
@@ -157,6 +162,7 @@ export function SchoolPickerDialog({
         })
         toast(`Suggested ${name}`)
       }
+      onSaved?.()
       onClose()
     } catch {
       toast('That didn’t go through — try again')
@@ -1010,6 +1016,7 @@ export default function SchoolsPage() {
         <SchoolPickerDialog
           mode={dialog}
           onClose={() => setDialog(null)}
+          onSaved={load}
           existingNames={existingNames}
         />
       )}

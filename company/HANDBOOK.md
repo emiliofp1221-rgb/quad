@@ -116,6 +116,8 @@ If the live site is broken, it undoes the change straight away and sends the wor
 
 **4.10 Look back.** After every release, the builder writes three lines on the work item: what went well, what didn't, and what to change. There is no separate shift for it: the look-back shows at the top of the builder's next briefing until it is posted. One still owed after a week gets a shift of its own. The site watcher also checks the live site after every release. The chief of staff turns repeated lessons into proposed handbook changes.
 
+**4.11 Handing work on.** A post starts nobody's shift. To get someone to act, call `hand_off`: it queues a job for them. Work already done, or not worth finishing, goes to the product manager to `withdraw`. An item idle for a day goes to the chief of staff.
+
 ## 5. Disagreements
 
 - A reviewer and a builder get **three rounds** to settle a finding.

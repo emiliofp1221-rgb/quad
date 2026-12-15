@@ -84,6 +84,8 @@ async function stubBackend(page: Page) {
   await page.route('**/rest/v1/**', (route) => {
     const url = route.request().url()
     const one = (route.request().headers()['accept'] ?? '').includes('vnd.pgrst.object')
+    // An email account confirmed 13+ at sign-up (#13).
+    if (url.includes('/rest/v1/rpc/age_confirmed')) return json(route, true)
     if (url.includes('/rest/v1/rpc/delete_account'))
       // Slow enough that the busy state is observable, then a failure.
       return new Promise<void>((r) => setTimeout(r, 400)).then(() =>

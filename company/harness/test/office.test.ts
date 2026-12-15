@@ -24,6 +24,10 @@ describe('office tools', () => {
     expect(eng).not.toContain('revert');
     expect(eng).not.toContain('reopen');
     expect(eng).toContain('append_notebook');
+    expect(eng).toContain('hand_off');
+    expect(eng).not.toContain('withdraw');
+    expect(names(await ctxFor('product-manager'))).toEqual(expect.arrayContaining(['hand_off', 'withdraw']));
+    expect(names(await ctxFor('ceo'))).toContain('withdraw');
   }, 60_000);
 
   it('no office tool takes an author from its caller', async () => {

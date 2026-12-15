@@ -224,8 +224,90 @@ export const PEOPLE_SOLO = {
   to: '/app/people',
 } as const
 
+/* ------------------------------------------------------------------ *
+ * The student headline when the desk below has nothing open (#49).
+ *
+ * The all-clear headline, its deck and a FLOURISH.allClear line are for
+ * that state only: every lane item done. A desk that is settled but still
+ * has one open item gets one of the OPEN_DESK pairs instead.
+ * ------------------------------------------------------------------ */
+
+export const ALL_CLEAR = {
+  headline: (firstName: string): string => `Everything that needed you today is done, ${firstName}.`,
+  deck: 'The notes are answered, nothing is late, and the list is sorted.',
+} as const
+
+export const OPEN_DESK = {
+  /** Someone asked the student to read something. */
+  asks: {
+    headline: 'Nothing is late. Someone is waiting on your read.',
+    deck: 'The list is sorted and no writing is open, so start with what you were asked to read.',
+  },
+  /** Schools are on the list, but nothing has a date yet. */
+  undated: {
+    headline: 'The list is sorted. No school has a deadline yet.',
+    deck: 'Once the first deadline is in, Today can tell you what is close and what can wait.',
+  },
+  /** A read the student asked for hasn't come back. */
+  nudge: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'The one loose end is a read you asked for that hasn’t come back yet.',
+  },
+  /** The student is the only member of the workspace. */
+  solo: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'One thing is still open: who else should see all this.',
+  },
+  /** Any other open item. Kept so the all-clear is never the fallback. */
+  other: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'One thing below is still open.',
+  },
+} as const
+
+/* ------------------------------------------------------------------ *
+ * The counselor Today deck, when a student leads the headline.
+ *
+ * "The other N students are moving without you" is only said when N >= 1.
+ * When every student is behind there are no others, so the deck ends on the
+ * queue sentence (#45: it used to say "the other zero students").
+ * ------------------------------------------------------------------ */
+
+export const COUNSELOR_DECK = {
+  othersBehind: (n: number) => `${cap(spell(n))} more ${n === 1 ? 'needs' : 'need'} a nudge today.`,
+  nobodyElseBehind: 'Nobody else is behind.',
+  queueSits: (n: number) => `${cap(plural(n, 'essay'))} ${n === 1 ? 'sits' : 'sit'} in your queue`,
+  queueClear: 'Your queue is clear',
+  othersMoving: (calm: number) => `the other ${plural(calm, 'student')} ${calm === 1 ? 'is' : 'are'} moving without you`,
+} as const
+
 export const PEOPLE_CLEAR = {
   body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
   action: 'Open messages',
   to: '/app/chat',
+} as const
+
+/* ------------------------------------------------------------------ *
+ * Lane 2, "Next up", when nothing is late and nothing is coming.
+ *
+ * Two different states reach it (#39):
+ *   · nothing was ever dated — NOT done. A student's first dates are school
+ *     deadlines (list_schools.round_date), set on the school's own page, so
+ *     the action goes to the list or to the first school with no date. When
+ *     there are no schools, lane 3 already asks for one; this lane talks about
+ *     dates and does not repeat that ask.
+ *   · every dated thing is finished — done, and says so truthfully.
+ * ------------------------------------------------------------------ */
+
+export const NEXT_UNDATED = {
+  bodyNoSchools: 'Nothing has a date yet. Each school’s deadline shows up here once it is set.',
+  bodySchools: 'Nothing has a date yet. Set a school’s deadline and the next one shows up here.',
+  listAction: 'Open the list',
+  /** The school list. There is no /app/list route; the list lives here. */
+  listTo: '/app/schools',
+  setAction: 'Set a deadline',
+} as const
+
+export const NEXT_ALL_DONE = {
+  body: 'Everything with a date is done, and nothing is late.',
 } as const

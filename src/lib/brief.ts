@@ -20,8 +20,9 @@
  * selected by arithmetic. See that file for the voice rules.
  */
 import {
-  andList, cap, conditions, decayed, FLOURISH, flourishAllowed, pick, plural,
-  LATE_ACTION, PEOPLE_CLEAR, PEOPLE_SOLO, spell, todayKey, TURNS,
+  andList, cap, conditions, COUNSELOR_DECK, decayed, FLOURISH, flourishAllowed, pick, plural,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO,
+  spell, todayKey, TURNS,
 } from './brief-copy'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
@@ -30,6 +31,16 @@ import {
 import { overdueCount, triageFor, type CaseloadRow } from './caseload-signals'
 import type { Essay, ListSchool, Requirement, Task } from './types'
 import type { DatedItem } from './deadlines'
+
+/** #29: the longest task or deadline title that may appear in a headline.
+    Longer titles stay in their item; the h1 must lead to the action, not bury it. */
+export const HEADLINE_TITLE_MAX = 40
+/** #29: the longest person name that may appear whole in a headline. Longer
+    names shorten to the first name (firstNameOf), as the items already do. */
+export const HEADLINE_NAME_MAX = 24
+
+const headlineName = (name: string): string =>
+  name.length <= HEADLINE_NAME_MAX ? name : firstNameOf(name)
 
 /* ------------------------------------------------------------------ *
  * Shapes
@@ -393,13 +404,28 @@ export function composeBrief(input: BriefInput): Brief {
       ],
       action: { label: 'Open the planner', to: '/app/planner' },
     })
+  } else if (input.dated.length === 0) {
+    // Never dated anything — judged on input.dated, BEFORE the done filter, so
+    // a student whose dates are all finished does not land here (#39). Not
+    // done: the first date is a school deadline, set on the school's page.
+    const undated = [...input.schools]
+      .sort((a, b) => a.position - b.position)
+      .find((s) => !s.round_date)
+    items.push({
+      lane: 'work',
+      eyebrow: 'Next up',
+      body: [input.schools.length === 0 ? NEXT_UNDATED.bodyNoSchools : NEXT_UNDATED.bodySchools],
+      action: undated
+        ? { label: NEXT_UNDATED.setAction, to: `/app/schools/${undated.id}` }
+        : { label: NEXT_UNDATED.listAction, to: NEXT_UNDATED.listTo },
+    })
   } else {
+    // Everything with a date is finished. That really is done.
     items.push({
       lane: 'work',
       eyebrow: 'Next up',
       done: true,
-      body: ['Nothing is dated and nothing is late.'],
-      action: { label: 'Open the planner', to: '/app/planner' },
+      body: [NEXT_ALL_DONE.body],
     })
   }
 
@@ -452,13 +478,17 @@ export function composeBrief(input: BriefInput): Brief {
 
   if (comments.length > 0 && topPerson) {
     const total = comments.length
-    headline = `${topPerson[0]} read your writing. ${cap(plural(total, 'note'))} waiting.`
+    headline = `${headlineName(topPerson[0])} read your writing. ${cap(plural(total, 'note'))} waiting.`
     deck = liveItems > 1
       ? `Answer them tonight and the draft can move. ${cap(spell(liveItems - 1))} other ${liveItems - 1 === 1 ? 'thing is' : 'things are'} worth a look; the rest can wait.`
       : 'Nothing else needs you today.'
   } else if (overdue.length > 0) {
     const o = overdue[0]
-    headline = `${o.title} is the only thing standing between you and a finished file.`
+    headline = overdue.length > 1
+      ? `${cap(spell(overdue.length))} late things stand between you and a finished file.`
+      : o.title.length <= HEADLINE_TITLE_MAX
+        ? `${o.title} is the only thing standing between you and a finished file.`
+        : 'One late thing to finish.'
     deck = `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
   } else if (onDesk.length > 0 || openWriting.length > 0) {
     const n = onDesk.length || openWriting.length
@@ -480,13 +510,27 @@ export function composeBrief(input: BriefInput): Brief {
   } else if (unsorted.length > 0) {
     headline = 'Nothing is late, and nobody is waiting on you.'
     deck = `A good evening to argue with your own list — ${plural(unsorted.length, 'school')} still ${unsorted.length === 1 ? 'needs' : 'need'} sorting.`
-  } else {
-    headline = `Everything that needed you today is done, ${input.firstName}.`
-    deck = 'The notes are answered, nothing is late, and the list is sorted.'
+  } else if (liveItems === 0) {
+    /* THE ALL-CLEAR ONLY OVER AN EMPTY DESK (#49). Reaching this point means
+       nothing is late, no writing is open and the list is sorted — but a lane
+       can still be open (an ask, a solo workspace, nothing dated yet). */
+    headline = ALL_CLEAR.headline(input.firstName)
+    deck = ALL_CLEAR.deck
     // The one place a flourish may fire — a rare state, behind the tone gate.
     if (flourishAllowed({ overdue: overdue.length, peopleWaiting, lastFlourishOn: input.lastFlourishOn, today })) {
       headline = `${headline} ${pick(FLOURISH.allClear, `${seedBase}:flourish`)}`
     }
+  } else {
+    // Someone waiting outranks a first date; a first date outranks a nudge
+    // or an invite, which are the student's own call.
+    const workOpen = items.some((i) => i.lane === 'work' && !i.done)
+    const open = input.incomingAsks > 0 ? OPEN_DESK.asks
+      : workOpen && input.dated.length === 0 ? OPEN_DESK.undated
+      : staleAsk ? OPEN_DESK.nudge
+      : input.othersInWorkspace === 0 ? OPEN_DESK.solo
+      : OPEN_DESK.other
+    headline = open.headline
+    deck = open.deck
   }
 
   const fresh = input.schools.length === 0 && input.essays.length === 0 && dated.length === 0
@@ -741,15 +785,17 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
   let deck: string
   if (lead) {
     const when = lead.due === null ? null : lead.due <= 0 ? 'already past' : lead.due === 1 ? 'due tomorrow' : `due in ${plural(lead.due, 'day')}`
-    headline = lead.row.next_deadline_title && when
-      ? `Start with ${lead.row.student_name} — ${lead.row.next_deadline_title.toLowerCase()} is ${when}.`
-      : `Start with ${lead.row.student_name}.`
+    const name = headlineName(lead.row.student_name)
+    const title = lead.row.next_deadline_title
+    headline = title && title.length <= HEADLINE_TITLE_MAX && when
+      ? `Start with ${name} — ${title.toLowerCase()} is ${when}.`
+      : `Start with ${name}.`
     const others = Math.max(0, needy.length - 1)
-    deck = `${others ? `${cap(spell(others))} more ${others === 1 ? 'needs' : 'need'} a nudge today.` : 'Nobody else is behind.'} ${
-      input.queueLength
-        ? `${cap(plural(input.queueLength, 'essay'))} ${input.queueLength === 1 ? 'sits' : 'sit'} in your queue, and`
-        : 'Your queue is clear, and'
-    } the other ${plural(Math.max(0, calm), 'student')} ${calm === 1 ? 'is' : 'are'} moving without you.`
+    const queue = input.queueLength ? COUNSELOR_DECK.queueSits(input.queueLength) : COUNSELOR_DECK.queueClear
+    // #45: only name "the other N students" when there are some.
+    deck = `${others ? COUNSELOR_DECK.othersBehind(others) : COUNSELOR_DECK.nobodyElseBehind} ${
+      calm > 0 ? `${queue}, and ${COUNSELOR_DECK.othersMoving(calm)}.` : `${queue}.`
+    }`
   } else if (input.queueLength > 0) {
     // Was "Everyone who was behind has heard from you" — an assertion about an
     // action Quad never observed. Nobody being behind is a fact; the counselor

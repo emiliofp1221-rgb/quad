@@ -20,8 +20,11 @@ export interface GitHubPort {
   /** Pushes the commit the last localChanges() inspected. Never main; only to a `w/` branch or `recordedBranch` (the work item's branch). */
   pushBranch(branch: string, recordedBranch?: string): Promise<void>;
   openOrUpdatePr(branch: string, title: string, body: string): Promise<number>;
-  /** files lists both sides of a rename. */
-  prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[]; mergeSha?: string | null }>;
+  /** Closes a pull request with a comment saying why (withdrawn work). Never merges. */
+  closePr(pr: number, comment: string): Promise<void>;
+  /** files lists both sides of a rename. conflicts: GitHub says it can't merge into main; false also while GitHub is
+   *  still working that out (asking starts it), so the merge itself can still find one. */
+  prInfo(pr: number): Promise<{ headSha: string; state: 'open' | 'closed' | 'merged'; files: ChangedFile[]; mergeSha?: string | null; conflicts?: boolean }>;
   /** Checks out the PR head, which must be headSha, in a harness-owned clone and returns that directory. */
   checkoutPr(pr: number, headSha: string): Promise<string>;
   /** Paths whose content differs between origin/main and `sha`, from git in the harness-owned clone. */
@@ -36,6 +39,9 @@ export interface GitHubPort {
   revert(sha: string): Promise<void>;
   /** 'missing': no production deployment record for the commit at all (the integration is off, or not reporting). */
   productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout' | 'missing'>;
+  /** Pushes an empty commit to main, so Vercel tries the deploy again: it never retries one it refused (its daily
+   *  limit), and the harness has no Vercel login. Gives that commit, and whether main's content is still exactly `sha`'s. */
+  redeploy(sha: string): Promise<{ sha: string; same: boolean }>;
   /** The URL of the newest successful production deployment of another commit, or null. */
   previousProductionUrl(sha: string): Promise<string | null>;
   /** Re-runs the failed jobs of the ci workflow for a commit. False if there was no failed run to re-run. */
@@ -355,8 +361,12 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       const pr = await api<{ number: number }>(`${R}/pulls`, { method: 'POST', body: JSON.stringify({ title, body, head: branch, base: 'main' }) });
       return pr.number;
     },
+    async closePr(pr, comment) {
+      await api(`${R}/issues/${pr}/comments`, { method: 'POST', body: JSON.stringify({ body: comment }) });
+      await api(`${R}/pulls/${pr}`, { method: 'PATCH', body: JSON.stringify({ state: 'closed' }) });
+    },
     async prInfo(pr) {
-      const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number; merge_commit_sha?: string | null }>(`${R}/pulls/${pr}`);
+      const p = await api<{ state: string; merged: boolean; head: { sha: string }; changed_files?: number; merge_commit_sha?: string | null; mergeable?: boolean | null }>(`${R}/pulls/${pr}`);
       const files: ChangedFile[] = [];
       let listed = 0;
       for (let page = 1; page <= 30; page++) {
@@ -371,7 +381,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       }
       if (p.changed_files != null && listed < p.changed_files)
         throw new Error(`PR #${pr} changes ${p.changed_files} files but only ${listed} could be listed.`);
-      return { headSha: p.head.sha, state: p.merged ? 'merged' : (p.state as 'open' | 'closed'), files, mergeSha: p.merged ? p.merge_commit_sha ?? null : null };
+      return { headSha: p.head.sha, state: p.merged ? 'merged' : (p.state as 'open' | 'closed'), files, mergeSha: p.merged ? p.merge_commit_sha ?? null : null, conflicts: p.mergeable === false && !p.merged };
     },
     async checkoutPr(pr, headSha) {
       if (!/^[0-9a-f]{40}$/.test(headSha)) throw new Error(`Bad commit id: ${headSha.slice(0, 50)}`);
@@ -435,6 +445,18 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
         throw e;
       }
       await hgit(['push', '--quiet', remote, 'HEAD:refs/heads/main'], true);
+    },
+    async redeploy(sha) {
+      if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
+      await fetchMain();
+      await hgit(['merge-base', '--is-ancestor', sha, 'origin/main']); // throws if main no longer holds the change
+      const tree = async (c: string) => (await hgit(['rev-parse', '--verify', `${c}^{tree}`])).trim();
+      const [was, is] = [await tree(sha), await tree('origin/main')];
+      const who = ['-c', 'user.name=Quad Company', '-c', 'user.email=quad-company@users.noreply.github.com'];
+      const next = (await hgit([...who, 'commit-tree', is, '-p', 'origin/main', '-m',
+        `Deploy ${sha.slice(0, 7)} again: no production deployment was reported for it`])).trim();
+      await hgit(['push', '--quiet', remote, `${next}:refs/heads/main`], true);
+      return { sha: next, same: was === is };
     },
     async productionStatus(sha, timeoutMs) {
       if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
@@ -517,7 +539,7 @@ export function noGitHub(workDir: string): GitHubPort {
       await git(['checkout', '--quiet', ...(create ? ['-B', branch, 'origin/main'] : [branch]), '--']);
       return (await git(['rev-parse', 'HEAD'])).trim();
     },
-    pushBranch: off, openOrUpdatePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, productionStatus: off,
+    pushBranch: off, openOrUpdatePr: off, closePr: off, prInfo: off, checkoutPr: off, changedSinceMain: off, mainMigrations: off, ciGreen: off, ciState: off, merge: off, revert: off, redeploy: off, productionStatus: off,
     previousProductionUrl: off, rerunFailedCi: off, saveBackup: off,
     async dispatch(workflow, inputs) { console.log(`[local] would start ${workflow}`, inputs); },
     async enableWorkflow(workflow) { console.log(`[local] would enable ${workflow}`); },

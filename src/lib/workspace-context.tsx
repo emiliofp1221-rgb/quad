@@ -39,7 +39,15 @@ interface Ctx {
   refreshProfile: () => Promise<void>
   memberships: Membership[]
   membershipsReady: boolean
+  /** The last memberships fetch failed after every retry (memberships may be
+      stale or empty). Screens that state what deletion removes must not guess. */
+  membershipsFailed: boolean
   refreshMemberships: () => Promise<void>
+  /** Has this account confirmed it is 13 or older (#13)? 'loading' until the
+      signed-in user's answer is known; a failed read counts as 'unconfirmed',
+      so nobody is let through on an error. */
+  ageStatus: AgeStatus
+  refreshAgeStatus: () => Promise<void>
   wsId: string | null
   workspace: Workspace | null
   setWsId: (id: string) => void
@@ -88,6 +96,8 @@ interface Ctx {
   trackPath: (path: string) => void
 }
 
+export type AgeStatus = 'loading' | 'confirmed' | 'unconfirmed'
+
 const WorkspaceContext = createContext<Ctx | null>(null)
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
@@ -96,6 +106,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [memberships, setMemberships] = useState<Membership[]>([])
   const [membershipsReady, setMembershipsReady] = useState(false)
+  const [membershipsFailed, setMembershipsFailed] = useState(false)
+  // Keyed by user, so a status read for one account never answers for the next.
+  const [age, setAge] = useState<{ uid: string; status: AgeStatus } | null>(null)
   const [wsId, setWsIdState] = useState<string | null>(
     () => localStorage.getItem('quad:ws') || null,
   )
@@ -157,18 +170,36 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         .order('created_at', { ascending: true })
       if (!error) {
         setMemberships((data as Membership[]) ?? [])
+        setMembershipsFailed(false)
         setMembershipsReady(true)
         return
       }
       if (attempt < 3) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
     }
+    setMembershipsFailed(true)
     setMembershipsReady(true)
   }, [userId])
+
+  const refreshAgeStatus = useCallback(async () => {
+    if (!userId) return
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const { data, error } = await supabase.rpc('age_confirmed')
+      if (!error) {
+        setAge({ uid: userId, status: data === true ? 'confirmed' : 'unconfirmed' })
+        return
+      }
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
+    }
+    setAge({ uid: userId, status: 'unconfirmed' })
+  }, [userId])
+
+  const ageStatus: AgeStatus = userId && age?.uid === userId ? age.status : 'loading'
 
   useEffect(() => {
     refreshProfile()
     refreshMemberships()
-  }, [refreshProfile, refreshMemberships])
+    refreshAgeStatus()
+  }, [refreshProfile, refreshMemberships, refreshAgeStatus])
 
   useEffect(() => {
     wsIdsRef.current = new Set(memberships.map((m) => m.workspace_id))
@@ -379,7 +410,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       refreshProfile,
       memberships,
       membershipsReady,
+      membershipsFailed,
       refreshMemberships,
+      ageStatus,
+      refreshAgeStatus,
       wsId: validWsId,
       workspace,
       setWsId,
@@ -406,7 +440,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }),
     [
       authReady, session, profile, refreshProfile, memberships, membershipsReady,
-      refreshMemberships, validWsId, workspace, setWsId, members, refreshMembers,
+      membershipsFailed, refreshMemberships, ageStatus, refreshAgeStatus, validWsId, workspace, setWsId, members, refreshMembers,
       me, perm, versions, peers, trackPath, ownerName, hasCaseload, entitlement,
       refreshEntitlement,
     ],

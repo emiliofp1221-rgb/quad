@@ -34,6 +34,7 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
       calls.push(`push ${b}`);
     },
     openOrUpdatePr: async (b) => { calls.push(`pr ${b}`); return 7; },
+    closePr: async (pr) => { calls.push(`close ${pr}`); },
     prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'src/app/PlannerPage.tsx', additions: 10, deletions: 2 }] }),
     checkoutPr: async (pr, sha) => { calls.push(`checkoutPr ${pr}@${sha}`); return '/tmp'; },
     changedSinceMain: async () => [],
@@ -42,6 +43,7 @@ export function fakeGitHub(o: Partial<GitHubPort> = {}): GitHubPort & { calls: s
     ciState: async () => 'success',
     merge: async (pr, sha) => { calls.push(`merge ${pr}@${sha}`); return 'merged1'; },
     revert: async (s) => { calls.push(`revert ${s}`); },
+    redeploy: async (s) => { calls.push(`redeploy ${s}`); return { sha: 'again1', same: true }; },
     productionStatus: async () => 'success',
     previousProductionUrl: async () => null,
     rerunFailedCi: async (s) => { calls.push(`rerun ${s}`); return true; },
