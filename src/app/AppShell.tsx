@@ -281,8 +281,8 @@ export default function AppShell() {
 
             <Menu
               align="left"
-              trigger={(_open, toggle) => (
-                <button className="mast-ws" onClick={toggle} aria-label="Switch workspace">
+              trigger={(open, toggle) => (
+                <button className="mast-ws" onClick={toggle} aria-label="Switch workspace" aria-expanded={open}>
                   <span className="name">{workspace?.name ?? 'Workspace'}</span>
                   <ChevronsUpDown />
                 </button>
@@ -367,10 +367,11 @@ export default function AppShell() {
               <NotificationsBell />
               <Menu
                 align="right"
-                trigger={(_open, toggle) => (
+                trigger={(open, toggle) => (
                   <button
                     onClick={toggle}
                     aria-label="Account"
+                    aria-expanded={open}
                     style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
                   >
                     <Avatar name={profile?.name ?? '?'} />

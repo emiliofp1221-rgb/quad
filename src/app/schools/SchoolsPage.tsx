@@ -259,9 +259,10 @@ export function CategoryChip({
   }
   return (
     <Menu
-      trigger={(_o, toggle) => (
+      trigger={(open, toggle) => (
         <button
           className={`chip ${klass}`}
+          aria-expanded={open}
           onClick={(e) => {
             e.stopPropagation()
             toggle()

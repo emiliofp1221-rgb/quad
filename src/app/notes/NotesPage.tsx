@@ -1294,8 +1294,8 @@ function NoteSpace({
             {editable ? (
               <Menu
                 align="left"
-                trigger={(_o, toggle) => (
-                  <button className="ns-topic" onClick={toggle}>
+                trigger={(open, toggle) => (
+                  <button className="ns-topic" onClick={toggle} aria-expanded={open}>
                     <span className="topic-dot" />
                     {TOPICS[note.topic].label}
                   </button>
@@ -1331,8 +1331,8 @@ function NoteSpace({
               {editable && (
                 <Menu
                   align="right"
-                  trigger={(_o, toggle) => (
-                    <button className="ns-tool" onClick={toggle} title="Note color">
+                  trigger={(open, toggle) => (
+                    <button className="ns-tool" onClick={toggle} title="Note color" aria-expanded={open}>
                       <Palette />
                     </button>
                   )}
