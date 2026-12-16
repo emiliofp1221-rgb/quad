@@ -208,8 +208,9 @@
    for four bare words, wrong for a sentence. A menu that has to TEACH gets room
    and the UI face. */
 .menu:has(.menu-item-def) {
-  min-width: 300px;
-  max-width: 340px;
+  /* Never wider than the viewport allows (#61); 300px wherever there is room. */
+  min-width: min(300px, calc(100vw - 24px));
+  max-width: min(340px, calc(100vw - 24px));
 }
 
 .menu-item-def {
