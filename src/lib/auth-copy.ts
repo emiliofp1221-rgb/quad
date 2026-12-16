@@ -6,6 +6,9 @@ export const PASSWORD_HINT = 'At least 8 characters.'
 /** The browser tab title when no screen sets its own. Same as index.html. */
 export const DEFAULT_TITLE = 'Quad — Apply together'
 
+/** Toast on onboarding when "Create workspace" fails (the owned-workspace check or the create itself). */
+export const WORKSPACE_CREATE_FAILED = 'We couldn’t create your workspace. Check your connection and try again.'
+
 /** Browser tab titles for the auth and onboarding screens. */
 export const PAGE_TITLES = {
   login: 'Sign in · Quad',
