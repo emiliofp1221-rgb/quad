@@ -268,14 +268,70 @@ export function Menu({
   children,
   align = 'right',
 }: {
+  /** Render the trigger button; it must set aria-expanded={open}. */
   trigger: (open: boolean, toggle: () => void) => ReactNode
   children: (close: () => void) => ReactNode
   align?: 'left' | 'right'
 }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
-  const ref = useClickOutside(close)
+  /* A click outside is a mouse user moving on: close, but never pull focus
+     back to the trigger (#64). */
+  const skipRestore = useRef(false)
+  const closeOutside = useCallback(() => {
+    skipRestore.current = true
+    setOpen(false)
+  }, [])
+  const ref = useClickOutside(closeOutside)
   const menuRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const openedAt = useRef('')
+  const wasOpen = useRef(false)
+
+  const toggle = useCallback(() => {
+    const wrap = ref.current
+    const active = document.activeElement
+    // The trigger is whatever the user pressed (it is in the wrapper, not the
+    // menu); fall back to the wrapper's first focusable for browsers that
+    // don't focus a clicked button.
+    triggerRef.current =
+      wrap && active instanceof HTMLElement && wrap.contains(active) && !menuRef.current?.contains(active)
+        ? active
+        : wrap
+          ? (focusables(wrap)[0] ?? null)
+          : null
+    setOpen((o) => !o)
+  }, [ref])
+
+  /* Keyboard: Escape closes, and closing gives focus back to the trigger
+     (#64). Same rule as Dialog's cleanup: only when focus was lost (it was
+     on an item that just unmounted, so it is on <body>), only if the trigger
+     is still on the page, and not when the chosen item navigated away. An
+     item that opened a Dialog or focused a field has moved focus on purpose,
+     so it is left there. */
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true
+      skipRestore.current = false
+      openedAt.current = window.location.href
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape') return
+        // Capture on window, so an underlying Dialog's Escape doesn't also fire.
+        e.preventDefault()
+        e.stopPropagation()
+        setOpen(false)
+      }
+      window.addEventListener('keydown', onKey, true)
+      return () => window.removeEventListener('keydown', onKey, true)
+    }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    if (skipRestore.current) return
+    const t = triggerRef.current
+    const active = document.activeElement
+    const lost = !active || active === document.body
+    if (lost && t && t.isConnected && window.location.href === openedAt.current) t.focus()
+  }, [open])
 
   /* Keep the popover on screen. It anchors to the trigger (right edge by
      default), so a trigger near the left of a phone pushed a wide menu off
@@ -302,7 +358,7 @@ export function Menu({
 
   return (
     <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
-      {trigger(open, () => setOpen((o) => !o))}
+      {trigger(open, toggle)}
       {open && (
         <div
           ref={menuRef}

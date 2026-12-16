@@ -393,10 +393,11 @@ export default function ChatPage() {
               {isOwner && thread.length > 0 && (
                 <Menu
                   align="right"
-                  trigger={(_o, toggle) => (
+                  trigger={(open, toggle) => (
                     <button
                       className="btn-icon chat-thread-menu"
                       onClick={toggle}
+                      aria-expanded={open}
                       aria-label="Conversation options"
                       data-tip="Conversation options"
                     >
