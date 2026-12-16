@@ -248,7 +248,8 @@
   letter-spacing: normal;
   text-transform: none;
   line-height: 1.45;
-  color: var(--ink-3);
+  /* --ink-2, not --ink-3: 12px text needs 4.5:1 on white and on the hovered item (#65). */
+  color: var(--ink-2);
 }
 
 .cat-col-def {
