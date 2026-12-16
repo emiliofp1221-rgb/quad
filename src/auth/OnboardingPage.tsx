@@ -15,7 +15,7 @@ import { useWorkspace } from '../lib/workspace-context'
 import { createInvite, inviteLink, parseInviteToken } from '../lib/invites'
 import { counselorInviteLink, createCounselorInvite, listCounselorInvites } from '../lib/billing'
 import { QuadMark } from '../components/QuadMark'
-import { PAGE_TITLES } from '../lib/auth-copy'
+import { PAGE_TITLES, WORKSPACE_CREATE_FAILED } from '../lib/auth-copy'
 import { usePageTitle } from '../lib/usePageTitle'
 import { Spinner, useToast } from '../components/ui'
 import type { Profile } from '../lib/types'
@@ -159,7 +159,7 @@ export default function OnboardingPage() {
       .eq('role', 'owner')
       .limit(1)
     if (ownedError) {
-      toast('Could not create the workspace — try again')
+      toast(WORKSPACE_CREATE_FAILED)
       setBusy(false)
       return
     }
@@ -177,7 +177,7 @@ export default function OnboardingPage() {
       ws_grad_year: gradYear,
     })
     if (error || !wsId) {
-      toast('Could not create the workspace — try again')
+      toast(WORKSPACE_CREATE_FAILED)
       setBusy(false)
       return
     }

@@ -12,6 +12,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { WORKSPACE_CREATE_FAILED } from '../src/lib/auth-copy'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -39,6 +40,10 @@ interface Opts {
   ownedInDb?: string[]
   /** Hold the memberships list until this promise resolves. */
   holdList?: Promise<void>
+  /** Make the "do I own a workspace?" query answer with an error. */
+  ownedQueryFails?: boolean
+  /** Make the create_workspace RPC answer with an error. */
+  createFails?: boolean
 }
 
 /** Sign a fake user in and answer every Supabase call. Records what was asked. */
@@ -77,6 +82,12 @@ async function stub(page: Page, opts: Opts = {}) {
 
   const json = (route: Route, body: unknown, headers: Record<string, string> = {}) =>
     route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify(body) })
+  const fail = (route: Route) =>
+    route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 'XX000', message: 'stub failure', details: null, hint: null }),
+    })
 
   await page.route(
     (u) => u.href.startsWith(SUPABASE_URL),
@@ -98,10 +109,12 @@ async function stub(page: Page, opts: Opts = {}) {
       if (pathname === '/rest/v1/rpc/age_confirmed') return json(route, true)
       if (pathname === '/rest/v1/rpc/create_workspace') {
         calls.createWorkspace += 1
+        if (opts.createFails) return fail(route)
         return json(route, NEW_WS)
       }
       if (pathname === '/rest/v1/workspace_members' && method === 'GET') {
         if (searchParams.get('role') === 'eq.owner') {
+          if (opts.ownedQueryFails) return fail(route)
           return json(route, ownedInDb.map((ws) => ({ workspace_id: ws })))
         }
         if (searchParams.get('user_id') === `eq.${USER_ID}`) {
@@ -193,6 +206,24 @@ test('a stale empty list cannot make a second workspace: Create reuses the owned
   await expect.poll(() => calls.invites.length).toBe(1)
   expect(calls.invites[0].workspace_id).toBe(OWNED_WS)
 })
+
+// Both ways "Create workspace" can fail show the same copy constant (#59, review #418).
+for (const [what, opts] of [
+  ['the owned-workspace check', { ownedQueryFails: true }],
+  ['create_workspace', { createFails: true }],
+] as const) {
+  test(`if ${what} fails, the student stays on "Name your workspace" and sees WORKSPACE_CREATE_FAILED`, async ({ page }) => {
+    await stub(page, { roleHint: null, listed: [], ...opts })
+    await page.goto('/onboarding')
+    await page.getByRole('button', { name: /Student/ }).first().click()
+    await expect(heading(page, 'Name your workspace')).toBeVisible()
+    await page.getByRole('button', { name: 'Create workspace' }).click()
+    // An error toast (role=alert), so it interrupts and stays long enough to read.
+    await expect(page.locator('.toast-region [role="alert"]')).toContainText(WORKSPACE_CREATE_FAILED)
+    await expect(heading(page, 'Name your workspace')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Create workspace' })).toBeEnabled()
+  })
+}
 
 test('a brand-new user still starts at the role picker and creates one workspace', async ({ page }) => {
   const calls = await stub(page, { roleHint: null, listed: [] })
