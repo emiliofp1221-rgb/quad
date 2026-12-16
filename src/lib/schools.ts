@@ -93,6 +93,9 @@ export const REQUIREMENT_TYPE_LABELS: Record<RequirementType, string> = {
 /* Catalog search lives in ./catalog-search (no Supabase import, so specs can
    load it). Re-exported here for existing imports. */
 export { rankCatalog, scoreCatalogMatch, searchTokens } from './catalog-search'
+/* The short-name list (#62) lives beside the search for the same reason, so the
+   catalog spec can load it; this is its exported home for app code. */
+export { SCHOOL_ALIASES, aliasUnitids, type SchoolAlias } from './catalog-search'
 
 export async function addSchool(opts: {
   workspaceId: string
