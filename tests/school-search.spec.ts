@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url'
 import { loadCatalogRecords } from '../scripts/catalog-records.mjs'
 import {
   RESULT_LIMIT,
+  SCHOOL_ALIASES,
   fetchCatalogCandidates,
   searchCatalog,
 } from '../src/lib/catalog-search'
@@ -56,6 +57,10 @@ function answerCatalog(url: URL): Row[] {
         return likeRegex(m[1])
       })
       rows = rows.filter((r) => res.some((re) => re.test(r.name)))
+    } else if (key === 'unitid' && value.startsWith('in.')) {
+      // The short-name request (#62): unitid=in.(a,b)
+      const ids = new Set(value.replace(/^in\.\(|\)$/g, '').split(',').map((s) => s.replace(/^"|"$/g, '')))
+      rows = rows.filter((r) => typeof r.unitid === 'string' && ids.has(r.unitid))
     } else if (!['select', 'order', 'limit', 'offset'].includes(key)) {
       throw new Error(`fake PostgREST: unsupported param ${key}=${value}`)
     }
@@ -208,6 +213,28 @@ test.describe('Add a school, full catalog behind a fake PostgREST', () => {
     expect(await resultNames(page).count()).toBeLessThanOrEqual(RESULT_LIMIT)
     expect(sent).toBeLessThanOrEqual(2)
   })
+
+  test('short names (#62): UCLA, USC, SJSU put the school first; the custom row stays last; nothing new on screen', async ({ page }) => {
+    const requests = await openAddSchool(page)
+    const expected: Record<string, string[]> = {
+      UCLA: ['University of California Los Angeles'],
+      USC: ['University of Southern California', 'University of South Carolina'],
+      SJSU: [SJSU],
+    }
+    const results = page.locator('.school-results')
+    for (const [term, first] of Object.entries(expected)) {
+      await search(page, requests, term)
+      await expect(resultNames(page).first()).toHaveText(first[0])
+      const shown = await resultNames(page).allTextContents()
+      expect(shown.slice(0, first.length), term).toEqual(first)
+      // Only result rows and, last, the custom-school row: no hint, chip or note added.
+      const kids = results.locator(':scope > *')
+      const n = await kids.count()
+      expect(n, term).toBe(shown.length + 1)
+      await expect(kids.last()).toHaveClass(/\bcustom\b/)
+      expect(await results.locator(':scope > button.school-result:not(.custom)').count(), term).toBe(shown.length)
+    }
+  })
 })
 
 /* ---------- the invariant, for every catalog name, on the local database ---------- */
@@ -266,5 +293,21 @@ test.describe('every catalog name, local database', () => {
       )
     }
     expect(failures.slice(0, 20), `${failures.length} names fail`).toEqual([])
+  })
+
+  test('every short name in SCHOOL_ALIASES puts its schools first, in order (#62)', async () => {
+    const admin = createClient(URL_!, SERVICE!, { auth: { persistSession: false } })
+    const { count } = await admin.from('schools_catalog').select('id', { count: 'exact', head: true })
+    test.skip((count ?? 0) < CATALOG.length, `catalog not seeded (${count} rows); globalSetup fills it`)
+    const failures: string[] = []
+    for (const a of SCHOOL_ALIASES) {
+      for (const term of [a.alias, ` ${a.alias.toLowerCase()} `]) {
+        const shown = (await searchCatalog(admin, term)).map((r) => r.name)
+        const want = a.schools.map((s) => s.name)
+        if (JSON.stringify(shown.slice(0, want.length)) !== JSON.stringify(want))
+          failures.push(`${JSON.stringify(term)}: first ${shown.slice(0, want.length).join(' | ') || 'nothing'}`)
+      }
+    }
+    expect(failures).toEqual([])
   })
 })

@@ -1,0 +1,187 @@
+/**
+ * School search finds a school by the short name students use (work item #62).
+ *
+ * "UCLA" can never match "University of California Los Angeles" by substring,
+ * so the dialog keeps a hand-kept list of short names → catalog unitids
+ * (SCHOOL_ALIASES). These specs check, without a browser or a database:
+ *
+ *  1. every alias points at a row in the seeded catalog CSV, under the exact
+ *     name written beside it (a wrong or stale unitid fails CI);
+ *  2. UCLA, USC and SJSU put the intended school(s) first, ignoring case and
+ *     surrounding spaces, and an ambiguous alias returns every school it means;
+ *  3. no path where an alias row is lost to the 120-row cut: the other requests
+ *     can return 120 unrelated rows and the alias rows still come first;
+ *  4. a query that is not an alias gives the same rows in the same order as
+ *     before #62 (snapshots taken on main b368d4a).
+ *
+ * The app's real supabase-js client runs against a fake PostgREST (a custom
+ * fetch) that applies the filters, order and limit the app sends to the real
+ * catalog CSV.
+ */
+import { test, expect } from '@playwright/test'
+import { createClient } from '@supabase/supabase-js'
+import { loadCatalogRecords } from '../scripts/catalog-records.mjs'
+import { CANDIDATE_LIMIT, RESULT_LIMIT, SCHOOL_ALIASES, searchCatalog } from '../src/lib/catalog-search'
+
+type Row = { id: string; name: string; unitid: string | null; data_tier: string | null } & Record<string, unknown>
+const CATALOG: Row[] = (loadCatalogRecords() as Record<string, unknown>[]).map((r, i) => ({ ...r, id: `cat-${i}` }) as Row)
+
+function likeRegex(pattern: string): RegExp {
+  const body = [...pattern]
+    .map((c) => (c === '%' || c === '*' ? '.*' : c === '_' ? '.' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('')
+  return new RegExp(`^${body}$`, 'is')
+}
+
+/** `in.(a,b)` or `in.("a","b")` → ['a', 'b'] */
+const inList = (v: string) =>
+  v
+    .replace(/^in\.\(|\)$/g, '')
+    .split(',')
+    .map((s) => s.replace(/^"|"$/g, ''))
+
+/** Answers a schools_catalog GET like PostgREST, over `rows`. Requests are logged. */
+function fakePostgrest(rows: Row[], log: URL[] = [], nameRows?: Row[]) {
+  return async (input: RequestInfo | URL): Promise<Response> => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    log.push(url)
+    if (!url.pathname.endsWith('/schools_catalog')) throw new Error(`fake: unexpected ${url.pathname}`)
+    let out = rows
+    let byName = false
+    for (const [key, value] of url.searchParams) {
+      if (key === 'name' && value.startsWith('ilike.')) {
+        byName = true
+        const re = likeRegex(value.slice('ilike.'.length))
+        out = out.filter((r) => re.test(r.name))
+      } else if (key === 'unitid' && value.startsWith('in.')) {
+        const ids = new Set(inList(value))
+        out = out.filter((r) => r.unitid != null && ids.has(r.unitid))
+      } else if (key === 'or') {
+        byName = true
+        const res = value
+          .replace(/^\(|\)$/g, '')
+          .split(',')
+          .map((p) => {
+            const m = p.match(/^name\.ilike\.(.*)$/)
+            if (!m) throw new Error(`fake: unsupported or-part ${p}`)
+            return likeRegex(m[1])
+          })
+        out = out.filter((r) => res.some((re) => re.test(r.name)))
+      } else if (!['select', 'order', 'limit', 'offset'].includes(key)) {
+        throw new Error(`fake: unsupported param ${key}=${value}`)
+      }
+    }
+    // The "full cut" case: every name request comes back with its whole limit
+    // of rows that are not the alias school.
+    if (byName && nameRows) out = nameRows
+    const order = (url.searchParams.get('order') ?? '').split(',').filter(Boolean)
+    out = [...out].sort((a, b) => {
+      for (const o of order) {
+        const [col, dir] = o.split('.')
+        const c = String(a[col] ?? '').localeCompare(String(b[col] ?? ''))
+        if (c !== 0) return dir === 'desc' ? -c : c
+      }
+      return 0
+    })
+    const limit = url.searchParams.get('limit')
+    if (limit) out = out.slice(0, Number(limit))
+    return new Response(JSON.stringify(out), { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+}
+
+const clientFor = (fetch: ReturnType<typeof fakePostgrest>) =>
+  createClient('http://fake.local', 'anon', { auth: { persistSession: false }, global: { fetch } })
+
+const names = async (term: string, log: URL[] = []) =>
+  (await searchCatalog(clientFor(fakePostgrest(CATALOG, log)), term)).map((r) => r.name)
+
+const UCLA = 'University of California Los Angeles'
+const USC_SOUTHERN = 'University of Southern California'
+const USC_CAROLINA = 'University of South Carolina'
+const SJSU = 'San Jose State University'
+
+test.describe('SCHOOL_ALIASES against the seeded catalog', () => {
+  test('every alias unitid is in the catalog CSV under the name written beside it', () => {
+    const byUnitid = new Map(CATALOG.filter((r) => r.unitid).map((r) => [r.unitid!, r.name]))
+    const problems: string[] = []
+    for (const a of SCHOOL_ALIASES) {
+      for (const s of a.schools) {
+        const actual = byUnitid.get(s.unitid)
+        if (actual === undefined) problems.push(`${a.alias}: unitid ${s.unitid} is not in the catalog`)
+        else if (actual !== s.name) problems.push(`${a.alias}: unitid ${s.unitid} is "${actual}", not "${s.name}"`)
+      }
+    }
+    expect(problems).toEqual([])
+  })
+
+  test('the list stays small, unique, and every entry has a source note', () => {
+    expect(SCHOOL_ALIASES.length).toBeGreaterThan(0)
+    expect(SCHOOL_ALIASES.length).toBeLessThanOrEqual(25)
+    const keys = SCHOOL_ALIASES.map((a) => a.alias.trim().toLowerCase())
+    expect(new Set(keys).size).toBe(keys.length)
+    for (const a of SCHOOL_ALIASES) {
+      expect(a.source.trim().length, a.alias).toBeGreaterThan(0)
+      expect(a.schools.length, a.alias).toBeGreaterThan(0)
+    }
+  })
+})
+
+test.describe('short names, real catalog behind a fake PostgREST', () => {
+  test('"UCLA", "ucla" and " UCLA " put UCLA first', async () => {
+    for (const term of ['UCLA', 'ucla', ' UCLA ']) {
+      expect((await names(term))[0], JSON.stringify(term)).toBe(UCLA)
+    }
+  })
+
+  test('"USC" shows Southern California and South Carolina (main campus) above Tusculum and every substring hit', async () => {
+    const got = await names('USC')
+    expect(got.slice(0, 2)).toEqual([USC_SOUTHERN, USC_CAROLINA])
+    expect(got).toContain('Tusculum University')
+    expect(got.length).toBeLessThanOrEqual(RESULT_LIMIT)
+  })
+
+  test('"SJSU" puts San Jose State University first', async () => {
+    expect((await names('SJSU'))[0]).toBe(SJSU)
+  })
+
+  test('only the whole query is an alias: "UCL" and "UCLA Extension" do not jump UCLA to the top', async () => {
+    expect((await names('UCL'))[0]).not.toBe(UCLA)
+    const log: URL[] = []
+    await names('UCLA Extension', log)
+    expect(log.some((u) => u.searchParams.has('unitid'))).toBe(false)
+  })
+
+  test('no path where an alias row is lost to the 120-row cut', async () => {
+    // Every name request returns CANDIDATE_LIMIT rows that are none of the USC schools.
+    const filler = CATALOG.filter((r) => !['123961', '218663'].includes(r.unitid ?? '')).slice(0, CANDIDATE_LIMIT + 30)
+    const got = (await searchCatalog(clientFor(fakePostgrest(CATALOG, [], filler)), 'USC')).map((r) => r.name)
+    expect(got.slice(0, 2)).toEqual([USC_SOUTHERN, USC_CAROLINA])
+  })
+
+  test('a query that is not an alias sends the same two requests and gives the same rows as before #62', async () => {
+    // Snapshots from main b368d4a, before #62.
+    const before: Record<string, string[]> = {
+      Tusculum: ['Tusculum University'],
+      'Los Angeles': LOS_ANGELES_BEFORE,
+    }
+    for (const [term, expected] of Object.entries(before)) {
+      const log: URL[] = []
+      expect(await names(term, log), term).toEqual(expected)
+      expect(log.length, term).toBe(2)
+      expect(log.some((u) => u.searchParams.has('unitid')), term).toBe(false)
+    }
+  })
+})
+
+const LOS_ANGELES_BEFORE: string[] = [
+  'Los Angeles Film School',
+  'Los Angeles College of Music',
+  'Los Angeles Pacific University',
+  'University of California Los Angeles',
+  'Antioch University-Los Angeles',
+  'University of West Los Angeles',
+  'The Chicago School at Los Angeles',
+  'West Coast University-Los Angeles',
+  'California State University-Los Angeles',
+  'Professional University Dr. Carlos J. Borrero Rios',
+]
