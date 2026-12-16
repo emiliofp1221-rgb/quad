@@ -1,8 +1,10 @@
 // #15: a workspace owner could write any user id into invites.created_by, so
-// the join page named someone else as the inviter. The same open grant let an
-// owner rewrite an invite's code, expiry and use count directly. These tests
-// talk to the database with each person's own session, the way the browser does.
-import { test, expect } from '@playwright/test'
+// the join page named someone else as the inviter. The same open policy let an
+// owner rewrite an invite's code, expiry and use count directly. Migration
+// 20261215000071 adds two restrictive policies: an insert must be honest, and a
+// direct update must leave the invite revoked. These tests talk to the
+// database with each person's own session, the way the browser does.
+import { test, expect, type Page } from '@playwright/test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
@@ -30,6 +32,18 @@ const ids = {} as Record<Who, string>
 const clients = {} as Record<Who, SupabaseClient>
 let wsId = ''
 let otherWsId = ''
+/** Refusals now come from the restrictive policies, not from column grants. */
+const RLS = /row-level security/
+
+/** Sign in through the real login form; the local auth server can be slow (bug #46). */
+async function browserLogin(page: Page, who: Who) {
+  await page.goto('/login')
+  const form = page.locator('form.auth-form')
+  await form.getByPlaceholder('you@example.com').fill(people[who].email)
+  await form.getByLabel('Password', { exact: true }).fill(PASSWORD)
+  await form.getByRole('button', { name: 'Sign in' }).click()
+  await page.waitForURL(/\/app/, { timeout: 45_000 })
+}
 
 async function signedIn(who: Who): Promise<SupabaseClient> {
   const c = createClient(URL, ANON, { auth: { persistSession: false } })
@@ -69,7 +83,7 @@ test.beforeAll(async () => {
       email: people[who].email,
       password: PASSWORD,
       email_confirm: true,
-      user_metadata: { name: people[who].name },
+      user_metadata: { name: people[who].name, age_attested: 'true' },
     })
     if (error) throw new Error(error.message)
     ids[who] = data.user!.id
@@ -88,7 +102,7 @@ test('an owner cannot create an invite that names someone else as the inviter', 
     .from('invites')
     .insert({ workspace_id: wsId, created_by: ids.victim, role: 'supporter', max_uses: 1 })
     .select()
-  expect(error, 'forged created_by must be refused').not.toBeNull()
+  expect(error?.message, 'forged created_by must be refused').toMatch(RLS)
   expect(data).toBeNull()
 
   const { count } = await admin
@@ -98,17 +112,19 @@ test('an owner cannot create an invite that names someone else as the inviter', 
   expect(count).toBe(0)
 })
 
-test('an owner cannot set code, expiry or use count when creating an invite', async () => {
-  const forged = [
-    { code: 'ABCDEF', code_expires_at: '2099-01-01T00:00:00Z' },
-    { use_count: 0, expires_at: '2099-01-01T00:00:00Z' },
-    { token: 'a'.repeat(32) },
+test('an owner cannot set code, expiry, use count or revoked when creating an invite', async () => {
+  const forged: Record<string, unknown>[] = [
+    { code: 'ABCDEF' },
+    { code_expires_at: '2099-01-01T00:00:00Z' },
+    { use_count: 5 },
+    { revoked: true },
+    { expires_at: new Date(Date.now() + 365 * 86_400_000).toISOString() },
   ]
   for (const extra of forged) {
     const { error } = await clients.owner
       .from('invites')
       .insert({ workspace_id: wsId, created_by: ids.owner, role: 'supporter', ...extra })
-    expect(error, `insert with ${Object.keys(extra).join(', ')} must be refused`).not.toBeNull()
+    expect(error?.message, `insert with ${Object.keys(extra).join(', ')} must be refused`).toMatch(RLS)
   }
 })
 
@@ -124,7 +140,7 @@ test('the join page names the person who really created the invite', async () =>
   })
 })
 
-test('an owner cannot rewrite an existing invite, but can still revoke it', async () => {
+test('an owner cannot rewrite a live invite, but can still revoke it, once', async () => {
   const inv = await ownInvite()
   const { data: before } = await admin.from('invites').select('*').eq('id', inv.id).single()
 
@@ -140,7 +156,7 @@ test('an owner cannot rewrite an existing invite, but can still revoke it', asyn
   ]
   for (const edit of edits) {
     const { error } = await clients.owner.from('invites').update(edit).eq('id', inv.id)
-    expect(error, `update of ${Object.keys(edit)[0]} must be refused`).not.toBeNull()
+    expect(error?.message, `update of ${Object.keys(edit)[0]} must be refused`).toMatch(RLS)
   }
   const { data: after } = await admin.from('invites').select('*').eq('id', inv.id).single()
   expect(after).toEqual(before)
@@ -153,6 +169,49 @@ test('an owner cannot rewrite an existing invite, but can still revoke it', asyn
   expect(revokeErr).toBeNull()
   const { data: revoked } = await admin.from('invites').select('revoked').eq('id', inv.id).single()
   expect(revoked!.revoked).toBe(true)
+
+  // Revoking is one-way.
+  const { error: unrevokeErr } = await clients.owner
+    .from('invites')
+    .update({ revoked: false })
+    .eq('id', inv.id)
+  expect(unrevokeErr?.message).toMatch(RLS)
+  const { data: still } = await admin.from('invites').select('revoked').eq('id', inv.id).single()
+  expect(still!.revoked).toBe(true)
+})
+
+test('an edit sent together with revoked = true leaves a dead invite that names nobody', async () => {
+  const anon = createClient(URL, ANON, { auth: { persistSession: false } })
+  const edits: Record<string, unknown>[] = [
+    { created_by: ids.victim },
+    { workspace_id: otherWsId },
+    { code_expires_at: '2099-01-01T00:00:00Z' },
+    { use_count: -100 },
+    { max_uses: 100_000 },
+  ]
+  for (const edit of edits) {
+    const inv = await ownInvite()
+    const what = Object.keys(edit)[0]
+    const { error } = await clients.owner.from('invites').update({ ...edit, revoked: true }).eq('id', inv.id)
+    expect(error, `${what} + revoked`).toBeNull()
+    const { data: info } = await anon.rpc('get_invite_info', { invite_token: inv.token })
+    expect(info, `${what}: join page`).toEqual({ valid: false, reason: 'revoked' })
+    const { error: joinErr } = await clients.joiner.rpc('accept_invite', { invite_token: inv.token })
+    expect(joinErr?.message, `${what}: accept_invite`).toContain('invite_invalid')
+  }
+
+  // A hand-written permanent code on a dead row can't be used either.
+  const inv = await ownInvite()
+  const code = `D${String(stamp).slice(-5)}`
+  const { error } = await clients.owner
+    .from('invites')
+    .update({ code, code_expires_at: '2099-01-01T00:00:00Z', revoked: true })
+    .eq('id', inv.id)
+  expect(error).toBeNull()
+  const { data: info } = await clients.joiner.rpc('get_invite_code_info', { p_code: code })
+  expect(info).toEqual({ valid: false, reason: 'revoked' })
+  const { error: joinErr } = await clients.joiner.rpc('accept_invite_code', { p_code: code })
+  expect(joinErr?.message).toContain('invite_invalid')
 })
 
 test('the People page can still create and list a link invite', async () => {
@@ -195,7 +254,7 @@ test('a join code stays short-lived and single-use, and the owner cannot extend 
     { code: 'ZZZZZZ' },
   ]) {
     const { error: editErr } = await clients.owner.from('invites').update(edit).eq('id', row!.id)
-    expect(editErr, `update of ${Object.keys(edit)[0]} must be refused`).not.toBeNull()
+    expect(editErr?.message, `update of ${Object.keys(edit)[0]} must be refused`).toMatch(RLS)
   }
 
   const { data: info } = await clients.joiner.rpc('get_invite_code_info', { p_code: code })
@@ -209,4 +268,19 @@ test('a join code stays short-lived and single-use, and the owner cannot extend 
 
   const { error: secondErr } = await clients.late.rpc('accept_invite_code', { p_code: code })
   expect(secondErr?.message).toContain('invite_invalid')
+})
+
+test('People page: Revoke really revokes the invite', async ({ page }) => {
+  test.setTimeout(90_000)
+  const inv = await ownInvite()
+  await page.addInitScript((id) => localStorage.setItem('quad:ws', id), wsId)
+  await browserLogin(page, 'owner')
+  await page.goto('/app/people')
+  const row = page.locator('.invite-link-row').filter({ hasText: inv.token })
+  await expect(row).toBeVisible({ timeout: 15_000 })
+  await row.getByRole('button', { name: 'Revoke' }).click()
+  await expect(row).toHaveCount(0)
+  await expect
+    .poll(async () => (await admin.from('invites').select('revoked').eq('id', inv.id).single()).data?.revoked)
+    .toBe(true)
 })
