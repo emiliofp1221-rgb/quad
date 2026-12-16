@@ -94,7 +94,10 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  for (const id of Object.values(ids)) await admin.auth.admin.deleteUser(id).catch(() => {})
+  // The local auth server can stall for tens of seconds (bug #46); don't let
+  // cleanup alone fail a run whose tests all passed.
+  test.setTimeout(120_000)
+  await Promise.all(Object.values(ids).map((id) => admin.auth.admin.deleteUser(id).catch(() => {})))
 })
 
 test('an owner cannot create an invite that names someone else as the inviter', async () => {
