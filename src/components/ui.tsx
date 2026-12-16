@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -259,6 +260,9 @@ export function useClickOutside(onOutside: () => void) {
   return ref
 }
 
+/** Gap kept between an open menu and the viewport edge; matches .menu's max-width cap (100vw - 24px). */
+const MENU_EDGE = 12
+
 export function Menu({
   trigger,
   children,
@@ -271,12 +275,37 @@ export function Menu({
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const ref = useClickOutside(close)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  /* Keep the popover on screen. It anchors to the trigger (right edge by
+     default), so a trigger near the left of a phone pushed a wide menu off
+     the left edge (#61). Measure once it is open and slide it back inside
+     the viewport. A menu that already fits is not moved, so desktop
+     placement is unchanged. `translate` (not `transform`) because the
+     menu-in animation owns `transform`. */
+  useLayoutEffect(() => {
+    const el = menuRef.current
+    if (!open || !el) return
+    const fit = () => {
+      el.style.translate = ''
+      const r = el.getBoundingClientRect()
+      const vw = document.documentElement.clientWidth
+      let dx = 0
+      if (r.right > vw - MENU_EDGE) dx = vw - MENU_EDGE - r.right
+      if (r.left + dx < MENU_EDGE) dx = MENU_EDGE - r.left
+      if (dx !== 0) el.style.translate = `${Math.round(dx)}px 0`
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [open])
 
   return (
     <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
       {trigger(open, () => setOpen((o) => !o))}
       {open && (
         <div
+          ref={menuRef}
           className="menu"
           style={{ top: 'calc(100% + 6px)', [align]: 0 } as React.CSSProperties}
         >
