@@ -264,3 +264,100 @@ for (const vp of [
     })
   }
 }
+
+/* #65: the Reach / Target / Safety explanations reach 4.5:1 (WCAG 1.4.3, 12px text)
+   on the white menu and on a hovered item (--paper-deep). axe isn't a dependency of
+   Quad, so this computes the same WCAG ratio from the browser's computed colours
+   (pattern: auth-onboarding-a11y.spec.ts). */
+async function contrast(page: Page, sel: string, i: number): Promise<number> {
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'))
+  return page
+    .locator(sel)
+    .nth(i)
+    .evaluate((node) => {
+      const parse = (c: string) => {
+        const m = c.match(/rgba?\(([^)]+)\)/)
+        if (!m) throw new Error(`unparsed colour ${c}`)
+        const [r, g, b, a = '1'] = m[1].split(/[,\s/]+/).filter(Boolean)
+        return { r: +r, g: +g, b: +b, a: +a }
+      }
+      let bg = { r: 255, g: 255, b: 255, a: 1 }
+      for (let n: Element | null = node; n; n = n.parentElement) {
+        const c = parse(getComputedStyle(n).backgroundColor)
+        if (c.a > 0) {
+          bg = c
+          break
+        }
+      }
+      const fg = parse(getComputedStyle(node).color)
+      let alpha = fg.a
+      for (let n: Element | null = node; n; n = n.parentElement) alpha *= +getComputedStyle(n).opacity
+      const mix = (f: number, b: number) => f * alpha + b * (1 - alpha)
+      const lum = (r: number, g: number, b: number) => {
+        const ch = (v: number) => {
+          const s = v / 255
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+        }
+        return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
+      }
+      const L1 = lum(mix(fg.r, bg.r), mix(fg.g, bg.g), mix(fg.b, bg.b))
+      const L2 = lum(bg.r, bg.g, bg.b)
+      return (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05)
+    })
+}
+
+/** The computed rgb() of a CSS token, resolved by the browser the same way a rule would. */
+const tokenColour = (page: Page, token: string) =>
+  page.evaluate((token) => {
+    const probe = document.createElement('span')
+    probe.style.color = `var(${token})`
+    document.body.appendChild(probe)
+    const c = getComputedStyle(probe).color
+    probe.remove()
+    return c
+  }, token)
+
+const BLURB = '.menu-item-def .def-blurb'
+
+test('375x812: every Reach / Target / Safety explanation is at least 4.5:1 on the open menu', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await openSchools(page)
+  await openSortMenu(page)
+  // Park the pointer outside the menu so no item is hovered.
+  await page.mouse.move(1, 1)
+  await expect(page.locator(BLURB)).toHaveCount(3)
+  for (let i = 0; i < 3; i++) {
+    expect(await contrast(page, BLURB, i), `blurb #${i} at rest`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('375x812: each explanation stays at least 4.5:1 while its item is hovered', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await openSchools(page)
+  await openSortMenu(page)
+  const hoverBg = await tokenColour(page, '--paper-deep')
+  for (let i = 0; i < 3; i++) {
+    await page.locator('.menu-item-def').nth(i).hover()
+    // The hover background is really behind the text, so the ratio is the hovered one.
+    await expect(page.locator('.menu-item-def').nth(i)).toHaveCSS('background-color', hoverBg)
+    expect(await contrast(page, BLURB, i), `blurb #${i} hovered`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('375x812: the explanations use --ink-2; size, weight, line height and the --ink name are unchanged', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await openSchools(page)
+  await openSortMenu(page)
+  const ink2 = await tokenColour(page, '--ink-2')
+  const ink = await tokenColour(page, '--ink')
+  for (let i = 0; i < 3; i++) {
+    const blurb = page.locator(BLURB).nth(i)
+    await expect(blurb).toHaveCSS('color', ink2)
+    await expect(blurb).toHaveCSS('font-size', '12px')
+    await expect(blurb).toHaveCSS('font-weight', '400')
+    await expect(blurb).toHaveCSS('line-height', `${12 * 1.45}px`)
+    await expect(page.locator('.menu-item-def strong').nth(i)).toHaveCSS('color', ink)
+  }
+})
