@@ -217,10 +217,10 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
               value={role}
               onChange={(e) => setRole(e.target.value as typeof role)}
             >
-              <option value="supporter">Supporter — parent or family; can comment</option>
-              <option value="advisor">Advisor — counselor or mentor; review-focused</option>
-              <option value="teacher">Other — reads and comments on essays only</option>
-              <option value="viewer">Viewer — read-only</option>
+              <option value="supporter">{ROLE_LABELS.supporter} — or other family; can comment</option>
+              <option value="advisor">{ROLE_LABELS.advisor} — or mentor; can comment, can’t see Aid &amp; costs</option>
+              <option value="teacher">{ROLE_LABELS.teacher} — like a teacher; can comment on essays</option>
+              <option value="viewer">{ROLE_LABELS.viewer} — read-only</option>
             </select>
           </label>
           {kind === 'link' ? (

@@ -13,6 +13,10 @@ import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WORKSPACE_CREATE_FAILED } from '../src/lib/auth-copy'
+import { roleWithArticle } from '../src/lib/permissions'
+
+// The step-3 button that invites a supporter reads "Invite a parent" (#63).
+const INVITE_SUPPORTER = `Invite ${roleWithArticle('supporter').toLowerCase()}`
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -152,7 +156,7 @@ test('a student who owns a workspace resumes at "Invite your people" for it', as
   await expect(heading(page, 'Name your workspace')).toHaveCount(0)
 
   // Invites are made for the workspace they already own.
-  await page.getByRole('button', { name: /Invite a supporter/ }).click()
+  await page.getByRole('button', { name: INVITE_SUPPORTER }).click()
   await expect.poll(() => calls.invites.length).toBe(1)
   expect(calls.invites[0].workspace_id).toBe(OWNED_WS)
 
@@ -202,7 +206,7 @@ test('a stale empty list cannot make a second workspace: Create reuses the owned
   await expect(heading(page, 'Invite your people')).toBeFocused()
   expect(calls.createWorkspace).toBe(0)
 
-  await page.getByRole('button', { name: /Invite a supporter/ }).click()
+  await page.getByRole('button', { name: INVITE_SUPPORTER }).click()
   await expect.poll(() => calls.invites.length).toBe(1)
   expect(calls.invites[0].workspace_id).toBe(OWNED_WS)
 })

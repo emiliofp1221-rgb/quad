@@ -16,9 +16,10 @@ import { createInvite, inviteLink, parseInviteToken } from '../lib/invites'
 import { counselorInviteLink, createCounselorInvite, listCounselorInvites } from '../lib/billing'
 import { QuadMark } from '../components/QuadMark'
 import { PAGE_TITLES, WORKSPACE_CREATE_FAILED } from '../lib/auth-copy'
+import { ROLE_LABELS, roleWithArticle } from '../lib/permissions'
 import { usePageTitle } from '../lib/usePageTitle'
 import { Spinner, useToast } from '../components/ui'
-import type { Profile } from '../lib/types'
+import type { Profile, Role } from '../lib/types'
 
 type RoleHint = NonNullable<Profile['role_hint']>
 
@@ -48,7 +49,7 @@ export default function OnboardingPage() {
   const [gradYear, setGradYear] = useState<number>(new Date().getFullYear() + 1)
   const [busy, setBusy] = useState(false)
   const [createdWsId, setCreatedWsId] = useState<string | null>(null)
-  const [links, setLinks] = useState<Array<{ role: string; url: string }>>([])
+  const [links, setLinks] = useState<Array<{ role: Exclude<Role, 'owner'>; url: string }>>([])
   const [pasted, setPasted] = useState('')
   const [pasteError, setPasteError] = useState<string | null>(null)
   // Bumped on every failed paste so the alert's content remounts and a screen
@@ -452,21 +453,21 @@ export default function OnboardingPage() {
             <div className="u-stack">
               <div className="u-row" style={{ flexWrap: 'wrap' }}>
                 <button className="btn btn-secondary" onClick={() => makeLink('supporter')}>
-                  <HeartHandshake /> Invite a supporter
+                  <HeartHandshake /> Invite {roleWithArticle('supporter').toLowerCase()}
                 </button>
                 <button className="btn btn-secondary" onClick={() => makeLink('advisor')}>
-                  <Briefcase /> Invite an advisor
+                  <Briefcase /> Invite {roleWithArticle('advisor').toLowerCase()}
                 </button>
                 <button className="btn btn-secondary" onClick={() => makeLink('teacher')}>
                   <GraduationCap /> Invite someone else
                 </button>
                 <button className="btn btn-secondary" onClick={() => makeLink('viewer')}>
-                  <Users /> Invite a viewer
+                  <Users /> Invite {roleWithArticle('viewer').toLowerCase()}
                 </button>
               </div>
               {links.map((l, i) => (
                 <div className="invite-link-row" key={i}>
-                  <span className="chip chip-neutral">{l.role}</span>
+                  <span className="chip chip-neutral">{ROLE_LABELS[l.role]}</span>
                   <code>{l.url}</code>
                   <button
                     className="btn-icon"
