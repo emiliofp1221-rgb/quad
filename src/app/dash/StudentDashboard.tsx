@@ -4,9 +4,9 @@ import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
 import {
-  composeBrief, daysBetween, isOpenWriting, listBalance, onDeckToday, waves,
+  composeBrief, daysBetween, isOpenWriting, listBalance, onDeckToday, waves, weekAhead,
 } from '../../lib/brief'
-import { plural, spell, todayKey } from '../../lib/brief-copy'
+import { plural, todayKey } from '../../lib/brief-copy'
 import { fmtAgo, fmtDate } from '../../lib/utils'
 import {
   BriefBlock, BriefHead, BriefIndex, BriefItemBlock, lastFlourishOn, rememberFlourish,
@@ -182,39 +182,8 @@ export default function Dashboard() {
     }
   }, [brief, uid])
 
-  /* ---- the week, with same-date clusters collapsed to one line ---- */
-  const week = useMemo(() => {
-    const soon = dated
-      .filter((d) => !d.done && daysBetween(new Date(), d.date) >= 0)
-      .sort((a, b) => a.date.localeCompare(b.date))
-    const byDate = new Map<string, DatedItem[]>()
-    for (const d of soon) {
-      const list = byDate.get(d.date) ?? []
-      list.push(d)
-      byDate.set(d.date, list)
-    }
-    return [...byDate.entries()].slice(0, 4).map(([date, list]) => {
-      const rounds = list.filter((i) => i.kind === 'round')
-      // Nine schools sharing Nov 1 is one line, not nine.
-      if (rounds.length > 2) {
-        return {
-          date,
-          title: `${spell(rounds.length)} applications close`,
-          sub: `${rounds.slice(0, 2).map((r) => r.schoolName).filter(Boolean).join(', ')} and ${plural(rounds.length - 2, 'more', 'more')}`,
-          link: '/app/planner',
-          big: true,
-        }
-      }
-      const first = list[0]
-      return {
-        date,
-        title: first.title,
-        sub: list.length > 1 ? `and ${plural(list.length - 1, 'other')}` : (first.schoolName ?? ''),
-        link: first.link,
-        big: false,
-      }
-    })
-  }, [dated])
+  /* ---- the week (today through 7 days), same-date clusters collapsed ---- */
+  const week = useMemo(() => weekAhead(dated, new Date()), [dated])
 
   const letters = useMemo(() => incoming.slice(0, 3), [incoming])
   const openWriting = essays.filter(isOpenWriting).length

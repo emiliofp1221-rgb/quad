@@ -844,3 +844,58 @@ export function firstNameOf(name: string): string {
   if (parts.length > 1 && /^(mr|mrs|ms|mx|dr|prof)\.?$/i.test(parts[0])) return `${parts[0]} ${parts[1]}`
   return parts[0] || name
 }
+
+export interface WeekLine {
+  date: string
+  title: string
+  sub: string
+  link: string
+  big: boolean
+}
+
+/** "This week" means today through 7 days from today, the same bound the
+    counselor brief uses ("a deadline this week" when due <= 7). */
+export const THIS_WEEK_DAYS = 7
+
+/**
+ * Today's "Also this week" block: undone items due from today through
+ * THIS_WEEK_DAYS, by date, at most four dates. Same-date clusters collapse to
+ * one line. Without the upper bound a deadline a year out read as this week
+ * (#60).
+ */
+export function weekAhead(dated: DatedItem[], now: Date): WeekLine[] {
+  const soon = dated
+    .filter((d) => {
+      if (d.done) return false
+      const days = daysBetween(now, d.date)
+      return days >= 0 && days <= THIS_WEEK_DAYS
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const byDate = new Map<string, DatedItem[]>()
+  for (const d of soon) {
+    const list = byDate.get(d.date) ?? []
+    list.push(d)
+    byDate.set(d.date, list)
+  }
+  return [...byDate.entries()].slice(0, 4).map(([date, list]) => {
+    const rounds = list.filter((i) => i.kind === 'round')
+    // Nine schools sharing Nov 1 is one line, not nine.
+    if (rounds.length > 2) {
+      return {
+        date,
+        title: `${spell(rounds.length)} applications close`,
+        sub: `${rounds.slice(0, 2).map((r) => r.schoolName).filter(Boolean).join(', ')} and ${plural(rounds.length - 2, 'more', 'more')}`,
+        link: '/app/planner',
+        big: true,
+      }
+    }
+    const first = list[0]
+    return {
+      date,
+      title: first.title,
+      sub: list.length > 1 ? `and ${plural(list.length - 1, 'other')}` : (first.schoolName ?? ''),
+      link: first.link,
+      big: false,
+    }
+  })
+}
