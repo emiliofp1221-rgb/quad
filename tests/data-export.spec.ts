@@ -13,6 +13,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { EXPORT_TABLES, EXPORT_EXCLUDED } from '../src/lib/exportTables'
+import { login } from './support/login'
 
 const MIGRATIONS_DIR = join(process.cwd(), 'supabase', 'migrations')
 
@@ -131,11 +132,7 @@ type Export = {
 }
 
 async function exportAs(page: Page, email: string): Promise<{ file: string; data: Export }> {
-  await page.goto('/login')
-  await page.getByPlaceholder('you@example.com').fill(email)
-  await page.getByPlaceholder('••••••••').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL(/\/app/)
+  await login(page, { email, password: PASSWORD, role: 'exporter' })
   await page.goto('/app/settings')
   await page.getByRole('tab', { name: 'Your data' }).click()
   const [download] = await Promise.all([
@@ -167,10 +164,12 @@ test.describe('export against the local backend', () => {
     const wsC = await must('workspaces C', db.from('workspaces').insert({ name: 'Export C', owner_id: c }).select().single())
     ids.ws = (ws as Row).id as string
     const W = ids.ws
+    // Every row names its perms: a bulk upsert sends null for a column some rows omit,
+    // and workspace_members.perms is NOT NULL (review #403).
     await must('members', db.from('workspace_members').upsert([
-      { workspace_id: W, user_id: a, role: 'owner' },
+      { workspace_id: W, user_id: a, role: 'owner', perms: {} },
       { workspace_id: W, user_id: b, role: 'advisor', perms: { finance: 'none' } },
-      { workspace_id: (wsC as Row).id, user_id: c, role: 'owner' },
+      { workspace_id: (wsC as Row).id, user_id: c, role: 'owner', perms: {} },
     ]).select())
 
     const school = (await must('list_schools', db.from('list_schools').insert({ workspace_id: W, name: 'Export U' }).select().single())) as Row
@@ -297,6 +296,8 @@ test.describe('export with Supabase stubbed in the browser', () => {
       if (url.pathname.startsWith('/auth/')) return reply(user)
       if (!url.pathname.startsWith('/rest/v1/')) return reply({})
       const table = url.pathname.slice('/rest/v1/'.length)
+      // The app's age gate asks rpc/age_confirmed before it lets a session into /app.
+      if (table === 'rpc/age_confirmed') return reply(true)
       if (table.startsWith('rpc/')) return reply(null)
       if (table === 'profiles') return reply(one ? profile : [profile])
       if (table === 'workspace_members' && (url.searchParams.get('select') ?? '').includes('workspace:workspaces')) {

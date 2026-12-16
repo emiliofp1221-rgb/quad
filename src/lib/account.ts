@@ -1,5 +1,5 @@
-import { supabase } from './supabase'
 import { ACCOUNT_TABLES, EXPORT_TABLES } from './exportTables'
+import { supabase } from './supabase'
 
 export { EXPORT_TABLES }
 
