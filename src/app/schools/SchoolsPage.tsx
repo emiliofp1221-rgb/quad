@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   DndContext,
@@ -726,6 +726,38 @@ export default function SchoolsPage() {
 
   const byCategory = (c: Category | null) => visible.filter((s) => (s.category ?? null) === c)
 
+  /* On the Categories board only "To sort" cards carry the Sort chip, so a
+     pick moves the card into a link-only column and the chip (and the focus on
+     it) unmounts (#67). Once the board has re-rendered, give focus to the
+     "To sort" chip now in that place (or the one before it), else to the
+     school's new card. Only when focus was lost to <body>: anything that moved
+     it on purpose is left alone. */
+  const boardRef = useRef<HTMLDivElement>(null)
+  const boardPick = useRef<{ id: string; index: number } | null>(null)
+  const sortOnBoard = (id: string, c: Category | null) => {
+    if (c) boardPick.current = { id, index: byCategory(null).findIndex((s) => s.id === id) }
+    setCategory(id, c)
+  }
+  useEffect(() => {
+    const pick = boardPick.current
+    const board = boardRef.current
+    if (!pick) return
+    if (!board) {
+      boardPick.current = null
+      return
+    }
+    const unsorted = byCategory(null)
+    if (unsorted.some((s) => s.id === pick.id)) return
+    boardPick.current = null
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    const next = unsorted[pick.index] ?? unsorted[pick.index - 1]
+    const target = next
+      ? board.querySelector<HTMLElement>(`[data-sort-id="${window.CSS.escape(next.id)}"] button.chip`)
+      : board.querySelector<HTMLElement>(`a[data-school-id="${window.CSS.escape(pick.id)}"]`)
+    target?.focus()
+  }, [visible])
+
   /* The balance, as a sentence the page opens with rather than an occasional
      warning strip. It always describes the shape; the flag clause only appears
      when `listBalance` (lib/schools) actually has a concern. */
@@ -901,7 +933,7 @@ export default function SchoolsPage() {
           </div>
         </>
       ) : view === 'categories' ? (
-        <div className="cat-board">
+        <div className="cat-board" ref={boardRef}>
           {(['reach', 'target', 'safety'] as Category[]).map((c) => (
             <section className="cat-col" key={c}>
               <header className={`cat-col-head cat-${c}`}>
@@ -910,7 +942,12 @@ export default function SchoolsPage() {
               </header>
               <p className="cat-col-def">{CATEGORY_BLURBS[c]}</p>
               {byCategory(c).map((s) => (
-                <Link to={`/app/schools/${s.id}`} className="cat-card card card-hover" key={s.id}>
+                <Link
+                  to={`/app/schools/${s.id}`}
+                  className="cat-card card card-hover"
+                  key={s.id}
+                  data-school-id={s.id}
+                >
                   <strong>{s.name}</strong>
                   <span className="u-xs u-muted">
                     {fmtPct(s.acceptance_rate)} accept
@@ -930,12 +967,12 @@ export default function SchoolsPage() {
                 To sort<span>{byCategory(null).length}</span>
               </header>
               {byCategory(null).map((s) => (
-                <div className="cat-card card" key={s.id}>
+                <div className="cat-card card" key={s.id} data-sort-id={s.id}>
                   <div className="u-spread">
                     <Link to={`/app/schools/${s.id}`}>
                       <strong>{s.name}</strong>
                     </Link>
-                    <CategoryChip school={s} editable={editable} onChange={(c) => setCategory(s.id, c)} />
+                    <CategoryChip school={s} editable={editable} onChange={(c) => sortOnBoard(s.id, c)} />
                   </div>
                 </div>
               ))}
