@@ -37,11 +37,10 @@ import {
   ROUND_LABELS,
   addSchool,
   listBalance,
-  rankCatalog,
   scoreFit,
-  searchTokens,
   selectivity,
 } from '../../lib/schools'
+import { searchCatalog } from '../../lib/catalog-search'
 import { studentScores, type StudentScores } from '../../lib/profile'
 import { logActivity, notifyUsers } from '../../lib/activity'
 import { listBalance as balanceCounts } from '../../lib/brief'
@@ -92,23 +91,9 @@ export function SchoolPickerDialog({
       return
     }
     const t = setTimeout(async () => {
-      /* Fetch wide on ANY token, then rank locally — see rankCatalog() in
-         lib/schools.ts for why the old single `ilike '%term%'` ordered by
-         `data_tier` ascending buried the school everybody actually meant. */
-      const tokens = searchTokens(term)
-      let query = supabase.from('schools_catalog').select('*')
-      query =
-        tokens.length > 0
-          ? query.or(tokens.map((tok) => `name.ilike.%${tok}%`).join(','))
-          : query.ilike('name', `%${term}%`)
-      const { data } = await query
-        // 'deep' before 'bulk' — descending, because the column holds words.
-        // The local ranking is what really orders these; this just decides
-        // which 120 rows we get to rank when a token is very common.
-        .order('data_tier', { ascending: false })
-        .order('name')
-        .limit(120)
-      setResults(rankCatalog((data as CatalogSchool[]) ?? [], term, 14))
+      /* Names that start with the term, plus names with ANY of its words,
+         ranked locally: see lib/catalog-search.ts for why both (#58). */
+      setResults(await searchCatalog(supabase, term))
       setSearched(true)
     }, 220)
     return () => clearTimeout(t)

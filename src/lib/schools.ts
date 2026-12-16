@@ -90,75 +90,9 @@ export const REQUIREMENT_TYPE_LABELS: Record<RequirementType, string> = {
   other: 'Other',
 }
 
-/* ---------- catalog search ----------
-
-   THE FLAGSHIP USED TO SORT LAST. The query was a single `ilike '%term%'`
-   ordered `data_tier` ASCENDING over a column holding 'bulk' and 'deep' —
-   'bulk' sorts first alphabetically, so every curated flagship was pushed
-   behind every thin satellite record and then cut off by `.limit(14)`. Typing
-   the exact string "University of Michigan" returned the flagship THIRD, under
-   Dearborn and Flint. "Penn State University Park" returned "No catalog match"
-   because twenty-odd branch campuses consumed the limit and the deep row is
-   filed as "Pennsylvania State University". Cornell College outranked Cornell
-   University.
-
-   Two changes, and they have to go together. Ordering alone still can't find a
-   school whose catalog name differs from what anyone would type, because one
-   `%whole phrase%` is all-or-nothing — which is why ADDING words made results
-   worse. So: fetch a generous candidate set matching ANY token, then rank the
-   candidates here where exactness, token coverage and tier can all be weighed. */
-
-/** Tokens safe to interpolate into a PostgREST `or=(…)` filter. Commas and
-    parens are the filter's own syntax and `%`/`_` are ilike wildcards, so
-    anything outside letters, digits and a few name characters is dropped. */
-export function searchTokens(term: string): string[] {
-  return term
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s&'-]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 2)
-    .slice(0, 6)
-}
-
-/** Words that carry no distinguishing signal in a US college name — matching
-    them should not lift a row above one that matched something meaningful. */
-const WEAK_TOKENS = new Set(['university', 'college', 'the', 'of', 'at', 'state', 'institute'])
-
-export function scoreCatalogMatch(name: string, term: string, tier: string | null): number {
-  const n = name.toLowerCase()
-  const t = term.trim().toLowerCase()
-  const tokens = searchTokens(term)
-  let score = 0
-
-  if (n === t) score += 1000
-  else if (n.startsWith(t)) score += 400
-  else if (n.includes(t)) score += 250
-
-  const hit = tokens.filter((tok) => n.includes(tok))
-  if (tokens.length > 0 && hit.length === tokens.length) score += 150
-  for (const tok of hit) score += WEAK_TOKENS.has(tok) ? 8 : 45
-
-  // The curated rows are the ones a student means; a branch campus is a real
-  // answer, just rarely the first one.
-  if (tier === 'deep') score += 70
-
-  // Among equals, the shorter name is the closer match — "Cornell University"
-  // over "Cornell University Weill Cornell Medical College".
-  score -= Math.min(30, n.length / 4)
-  return score
-}
-
-export function rankCatalog<T extends { name: string; data_tier?: string | null }>(
-  rows: T[],
-  term: string,
-  limit = 14,
-): T[] {
-  return [...rows]
-    .map((r) => ({ r, s: scoreCatalogMatch(r.name, term, r.data_tier ?? null) }))
-    .sort((a, b) => b.s - a.s || a.r.name.localeCompare(b.r.name))
-    .slice(0, limit)
-    .map((x) => x.r)
-}
+/* Catalog search lives in ./catalog-search (no Supabase import, so specs can
+   load it). Re-exported here for existing imports. */
+export { rankCatalog, scoreCatalogMatch, searchTokens } from './catalog-search'
 
 export async function addSchool(opts: {
   workspaceId: string
