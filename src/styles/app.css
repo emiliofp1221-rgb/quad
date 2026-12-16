@@ -5859,9 +5859,17 @@ a.aw-box:hover {
   border: 0;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
-  max-width: 260px;
+  max-width: min(260px, 100%);
   cursor: pointer;
 }
+
+/* The switcher is the one thing in the top row that gives way (#66). The
+   shared Menu wraps it in an inline-block that, as a flex item, won't shrink
+   below its content, so at 320px the row ran 7px past the screen and pushed
+   the Account button off it. Let the wrapper shrink and the button follow, so
+   the name ellipsizes and the bell and avatar keep their size. Scoped to the
+   masthead: every other Menu is left alone. */
+.mast-top > :has(> .mast-ws) { min-width: 0; flex: 0 1 auto; }
 
 .mast-ws:hover { background: var(--surface-sunken); color: var(--text-secondary); }
 .mast-ws .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5966,7 +5974,7 @@ a.aw-box:hover {
 
 @media (max-width: 900px) {
   .mast-top { padding: 0 16px; gap: 10px; height: 52px; }
-  .mast-ws { max-width: 46vw; }
+  .mast-ws { max-width: min(46vw, 100%); }
   .mast-side { gap: 8px; }
   /* Taller for the thumb, and the scroll runs edge to edge so the rail reads
      as a strip that continues rather than a row that has been cut off. The
