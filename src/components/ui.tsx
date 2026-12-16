@@ -146,9 +146,14 @@ export function Dialog({
   const ref = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLDivElement>(null)
   // Read during the first render, before any autoFocus child steals focus.
-  const [opener] = useState(() =>
-    typeof document === 'undefined' ? null : (document.activeElement as HTMLElement | null),
-  )
+  // A Dialog opened from a Menu item would remember the item, which unmounts
+  // with the menu; remember that menu's trigger instead (#67).
+  const [opener] = useState(() => {
+    if (typeof document === 'undefined') return null
+    const active = document.activeElement as HTMLElement | null
+    const popover = active?.closest('.menu')
+    return (popover && menuTriggers.get(popover)) || active
+  })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -260,6 +265,10 @@ export function useClickOutside(onOutside: () => void) {
   return ref
 }
 
+/** Each open Menu popover → the trigger that opened it. Dialog reads it so a
+    Dialog opened from a Menu item gives focus back to the trigger (#67). */
+const menuTriggers = new WeakMap<Element, HTMLElement>()
+
 /** Gap kept between an open menu and the viewport edge; matches .menu's max-width cap (100vw - 24px). */
 const MENU_EDGE = 12
 
@@ -331,6 +340,13 @@ export function Menu({
     const active = document.activeElement
     const lost = !active || active === document.body
     if (lost && t && t.isConnected && window.location.href === openedAt.current) t.focus()
+  }, [open])
+
+  // Let a Dialog opened from one of this menu's items find its way back (#67).
+  useLayoutEffect(() => {
+    const el = menuRef.current
+    const t = triggerRef.current
+    if (open && el && t) menuTriggers.set(el, t)
   }, [open])
 
   /* Keep the popover on screen. It anchors to the trigger (right edge by
