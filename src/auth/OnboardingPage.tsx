@@ -17,7 +17,7 @@ import { counselorInviteLink, createCounselorInvite, listCounselorInvites } from
 import { QuadMark } from '../components/QuadMark'
 import { PAGE_TITLES } from '../lib/auth-copy'
 import { usePageTitle } from '../lib/usePageTitle'
-import { useToast } from '../components/ui'
+import { Spinner, useToast } from '../components/ui'
 import type { Profile } from '../lib/types'
 
 type RoleHint = NonNullable<Profile['role_hint']>
@@ -33,7 +33,15 @@ export default function OnboardingPage() {
   const navigate = useNavigate()
   usePageTitle(PAGE_TITLES.onboarding)
   const toast = useToast()
-  const { session, profile, refreshProfile, refreshMemberships, setWsId } = useWorkspace()
+  const {
+    session,
+    profile,
+    refreshProfile,
+    memberships,
+    membershipsReady,
+    refreshMemberships,
+    setWsId,
+  } = useWorkspace()
   const [step, setStep] = useState(0)
   const [roleHint, setRoleHint] = useState<RoleHint | null>(null)
   const [wsName, setWsName] = useState('')
@@ -70,9 +78,30 @@ export default function OnboardingPage() {
   const isStudent = roleHint === 'student'
   const isCounselor = roleHint === 'counselor'
 
+  // A student who already owns a workspace (they reloaded "Invite your people",
+  // or came back to /onboarding) resumes at the invite step for that workspace.
+  // Showing them the role picker again let "Create workspace" make a second one
+  // (#59). Only an owned workspace counts: a collaborator in someone else's
+  // workspace may still create their own.
+  const ownedWsId = memberships.find((m) => m.role === 'owner')?.workspace_id ?? null
+  const resumeOwned =
+    membershipsReady &&
+    ownedWsId !== null &&
+    createdWsId === null &&
+    step < 2 &&
+    (roleHint ?? profile?.role_hint ?? 'student') === 'student'
+
+  useEffect(() => {
+    if (!resumeOwned || !ownedWsId) return
+    setRoleHint('student')
+    setCreatedWsId(ownedWsId)
+    setWsId(ownedWsId)
+    setStep(2)
+  }, [resumeOwned, ownedWsId, setWsId])
+
   // A counselor (or any adult) with no student yet is bounced back here by the
   // app guard on every visit — resume them at their role's step instead of the
-  // role picker. Students always have a workspace, so they never land here.
+  // role picker. A student who owns a workspace resumes above.
   useEffect(() => {
     if (step === 0 && roleHint === null && profile?.role_hint && profile.role_hint !== 'student') {
       setRoleHint(profile.role_hint)
@@ -120,6 +149,29 @@ export default function OnboardingPage() {
   async function createWorkspace() {
     if (!userId || !wsName.trim()) return
     setBusy(true)
+    // Ask the database, not the loaded memberships, whether this account
+    // already owns a workspace: the list can be stale (another tab, a failed
+    // fetch). If it does, carry on with that one instead of making a second.
+    const { data: owned, error: ownedError } = await supabase
+      .from('workspace_members')
+      .select('workspace_id')
+      .eq('user_id', userId)
+      .eq('role', 'owner')
+      .limit(1)
+    if (ownedError) {
+      toast('Could not create the workspace — try again')
+      setBusy(false)
+      return
+    }
+    const existing = (owned as Array<{ workspace_id: string }> | null)?.[0]?.workspace_id
+    if (existing) {
+      setCreatedWsId(existing)
+      setWsId(existing)
+      await refreshMemberships()
+      setBusy(false)
+      goToStep(2)
+      return
+    }
     const { data: wsId, error } = await supabase.rpc('create_workspace', {
       ws_name: wsName.trim(),
       ws_grad_year: gradYear,
@@ -187,6 +239,16 @@ export default function OnboardingPage() {
       return
     }
     navigate(`/join/${token}`)
+  }
+
+  // Until we know whether this account owns a workspace, show no step at all:
+  // a quick click on the role picker could otherwise start a second create.
+  if (!membershipsReady || resumeOwned) {
+    return (
+      <div className="flow-page">
+        <Spinner />
+      </div>
+    )
   }
 
   return (
