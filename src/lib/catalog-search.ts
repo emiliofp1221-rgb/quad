@@ -59,13 +59,80 @@ export function scoreCatalogMatch(name: string, term: string, tier: string | nul
   return score
 }
 
-export function rankCatalog<T extends { name: string; data_tier?: string | null }>(
+/* ---------- short names (#62) ----------
+
+   "UCLA" can never match "University of California Los Angeles" by substring,
+   so the names students actually type for many schools found nothing, or the
+   wrong school ("USC" found only Tusculum University). This is a hand-kept
+   list: short name → the catalog rows it means, by unitid (names drift; unitid
+   is unique in schools_catalog). Beside each unitid is the catalog name it must
+   have; tests/school-aliases.spec.ts fails CI if either drifts from the seeded
+   catalog. An alias that can mean more than one school lists every one of
+   them, in the order shown. Only the whole query is matched: no partial or
+   fuzzy matching. Adding one is a small change with a source note per line;
+   see work item #62 before growing the list past about 25. */
+
+export interface SchoolAlias {
+  /** What the student types, matched whole, ignoring case and outer spaces. */
+  alias: string
+  /** Where the short name comes from: a tester pass, research, or the school's own abbreviation. */
+  source: string
+  schools: ReadonlyArray<{ unitid: string; name: string }>
+}
+
+export const SCHOOL_ALIASES: ReadonlyArray<SchoolAlias> = [
+  { alias: 'UCLA', source: 'user tester student pass 2026-12-16 (#62); the school’s own abbreviation', schools: [{ unitid: '110662', name: 'University of California Los Angeles' }] },
+  { alias: 'USC', source: 'user tester student pass 2026-12-16 (#62); both schools’ own abbreviation', schools: [
+    { unitid: '123961', name: 'University of Southern California' },
+    { unitid: '218663', name: 'University of South Carolina' },
+  ] },
+  { alias: 'SJSU', source: 'user tester student pass 2026-12-16 (#62); the school’s own abbreviation', schools: [{ unitid: '122755', name: 'San Jose State University' }] },
+  { alias: 'Cal Poly SLO', source: 'user tester student pass 2026-12-16 (#62); the school’s own short name', schools: [{ unitid: '110422', name: 'California Polytechnic State University-San Luis Obispo' }] },
+  { alias: 'UCSD', source: 'the school’s own abbreviation', schools: [{ unitid: '110680', name: 'University of California San Diego' }] },
+  { alias: 'UCSB', source: 'the school’s own abbreviation', schools: [{ unitid: '110705', name: 'University of California Santa Barbara' }] },
+  { alias: 'UCI', source: 'the school’s own abbreviation', schools: [{ unitid: '110653', name: 'University of California Irvine' }] },
+  { alias: 'UCSC', source: 'the school’s own abbreviation', schools: [{ unitid: '110714', name: 'University of California-Santa Cruz' }] },
+  { alias: 'UCR', source: 'the school’s own abbreviation', schools: [{ unitid: '110671', name: 'University of California-Riverside' }] },
+  { alias: 'SDSU', source: 'the school’s own abbreviation', schools: [{ unitid: '122409', name: 'San Diego State University' }] },
+  { alias: 'SFSU', source: 'the school’s own abbreviation', schools: [{ unitid: '122597', name: 'San Francisco State University' }] },
+  { alias: 'Caltech', source: 'the school’s own short name', schools: [{ unitid: '110404', name: 'California Institute of Technology' }] },
+  { alias: 'MIT', source: 'the school’s own abbreviation', schools: [{ unitid: '166683', name: 'Massachusetts Institute of Technology' }] },
+  { alias: 'NYU', source: 'the school’s own abbreviation', schools: [{ unitid: '193900', name: 'New York University' }] },
+  { alias: 'CMU', source: 'the school’s own abbreviation', schools: [{ unitid: '211440', name: 'Carnegie Mellon University' }] },
+  { alias: 'UNC', source: 'the school’s own abbreviation', schools: [{ unitid: '199120', name: 'University of North Carolina at Chapel Hill' }] },
+  { alias: 'UVA', source: 'the school’s own abbreviation', schools: [{ unitid: '234076', name: 'University of Virginia' }] },
+  { alias: 'UNLV', source: 'the school’s own abbreviation', schools: [{ unitid: '182281', name: 'University of Nevada Las Vegas' }] },
+  { alias: 'ASU', source: 'the school’s own abbreviation', schools: [{ unitid: '104151', name: 'Arizona State University' }] },
+  { alias: 'UCF', source: 'the school’s own abbreviation', schools: [{ unitid: '132903', name: 'University of Central Florida' }] },
+  { alias: 'FIU', source: 'the school’s own abbreviation', schools: [{ unitid: '133951', name: 'Florida International University' }] },
+  { alias: 'FSU', source: 'the school’s own abbreviation', schools: [{ unitid: '134097', name: 'Florida State University' }] },
+  { alias: 'LSU', source: 'the school’s own abbreviation', schools: [{ unitid: '159391', name: 'Louisiana State University' }] },
+  { alias: 'BYU', source: 'the school’s own abbreviation', schools: [{ unitid: '230038', name: 'Brigham Young University' }] },
+  { alias: 'VCU', source: 'the school’s own abbreviation', schools: [{ unitid: '234030', name: 'Virginia Commonwealth University' }] },
+]
+
+const aliasKey = (term: string) => term.trim().replace(/\s+/g, ' ').toLowerCase()
+const ALIAS_INDEX = new Map(SCHOOL_ALIASES.map((a) => [aliasKey(a.alias), a]))
+
+/** The catalog unitids `term` is a short name for, in the order to show them; empty when it isn't one. */
+export function aliasUnitids(term: string): string[] {
+  return ALIAS_INDEX.get(aliasKey(term))?.schools.map((s) => s.unitid) ?? []
+}
+
+/** Far above any score scoreCatalogMatch() can give, so alias rows always come first. */
+const ALIAS_SCORE = 100_000
+
+export function rankCatalog<T extends { name: string; data_tier?: string | null; unitid?: string | null }>(
   rows: T[],
   term: string,
   limit = 14,
 ): T[] {
+  const aliasIds = aliasUnitids(term)
   return [...rows]
-    .map((r) => ({ r, s: scoreCatalogMatch(r.name, term, r.data_tier ?? null) }))
+    .map((r) => {
+      const a = r.unitid ? aliasIds.indexOf(r.unitid) : -1
+      return { r, s: a >= 0 ? ALIAS_SCORE - a : scoreCatalogMatch(r.name, term, r.data_tier ?? null) }
+    })
     .sort((a, b) => b.s - a.s || a.r.name.localeCompare(b.r.name))
     .slice(0, limit)
     .map((x) => x.r)
@@ -86,7 +153,8 @@ export function rankCatalog<T extends { name: string; data_tier?: string | null 
    catalog name is the start of more than 21 others, so the exact row is always
    inside the limit. rankCatalog() scores a prefix match above any row that only
    contains the words, so these rows reach the top of the list whatever their
-   tier. Two requests per search, never one per word. */
+   tier. Two requests per search, never one per word; a third, by unitid, only
+   when the whole term is a short name in SCHOOL_ALIASES (#62). */
 
 /** How many rows each request may return before ranking. */
 export const CANDIDATE_LIMIT = 120
@@ -115,7 +183,14 @@ export async function fetchCatalogCandidates(
     tokens.length > 0
       ? wide.or(tokens.map((tok) => `name.ilike.%${tok}%`).join(','))
       : wide.ilike('name', `%${prefixPattern(trimmed)}`)
-  const [prefix, any] = await Promise.all([
+  // A short name's rows are fetched by unitid in a request of their own, so no
+  // row limit on the name requests can drop them (#62). Not sent otherwise.
+  const ids = aliasUnitids(trimmed)
+  const aliased = ids.length
+    ? client.from('schools_catalog').select('*').in('unitid', ids)
+    : Promise.resolve({ data: [] as CatalogSchool[] })
+  const [alias, prefix, any] = await Promise.all([
+    aliased,
     client
       .from('schools_catalog')
       .select('*')
@@ -131,7 +206,11 @@ export async function fetchCatalogCandidates(
   ])
   const seen = new Set<string>()
   const rows: CatalogSchool[] = []
-  for (const r of [...((prefix.data as CatalogSchool[]) ?? []), ...((any.data as CatalogSchool[]) ?? [])]) {
+  for (const r of [
+    ...((alias.data as CatalogSchool[]) ?? []),
+    ...((prefix.data as CatalogSchool[]) ?? []),
+    ...((any.data as CatalogSchool[]) ?? []),
+  ]) {
     if (seen.has(r.id)) continue
     seen.add(r.id)
     rows.push(r)
