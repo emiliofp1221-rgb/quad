@@ -9,6 +9,7 @@ import { createClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { roleWithArticle } from '../src/lib/permissions'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -76,7 +77,7 @@ test('reload, back and re-opening /onboarding never make a second owned workspac
   await expect(heading(page, 'Name your workspace')).toHaveCount(0)
 
   // 2. An invite made on the resumed step belongs to the owned workspace.
-  await page.getByRole('button', { name: /Invite a supporter/ }).click()
+  await page.getByRole('button', { name: `Invite ${roleWithArticle('supporter').toLowerCase()}` }).click()
   await expect(page.locator('.invite-link-row')).toHaveCount(1)
   const { data: invites, error } = await admin()
     .from('invites')
