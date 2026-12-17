@@ -324,7 +324,11 @@ export default function DecisionsPage() {
                   </div>
                 )}
                 {outcome === 'accepted' && editable && !d?.committed && (
-                  <button className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => commit(s)}>
+                  <button
+                    className="btn btn-primary btn-sm decision-commit"
+                    style={{ alignSelf: 'flex-start' }}
+                    onClick={() => commit(s)}
+                  >
                     <Flag /> Commit to {s.name}
                   </button>
                 )}
