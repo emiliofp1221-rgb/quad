@@ -1554,13 +1554,25 @@
 
 .comment-tools {
   margin-left: auto;
-  display: none;
+  display: inline-flex;
   gap: 2px;
 }
 
-.comment:hover > .comment-main > .comment-head .comment-tools,
-.comment:focus-within > .comment-main > .comment-head .comment-tools {
-  display: inline-flex;
+/* On a pointer device the row tools stay out of sight until the row is
+   hovered or holds focus. They are clipped, not display:none, so Tab still
+   reaches them and screen readers list them (#88); the first Tab into the row
+   gives it :focus-within, which brings them back before the ring is drawn.
+   Clipped and absolute, they take no room in the head, as before. */
+@media (hover: hover) {
+  .comment:not(:hover):not(:focus-within) > .comment-main > .comment-head .comment-tools {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .comment-tools .btn-icon {
@@ -1569,11 +1581,8 @@
 }
 
 @media (hover: none) {
-  /* Hover-revealed controls don't exist for touch — keep them visible. */
-  .comment-tools {
-    display: inline-flex;
-  }
-
+  /* Hover-revealed controls don't exist for touch — keep them visible.
+     (.comment-tools only hide under (hover: hover), above.) */
   .essay-copy {
     opacity: 1;
   }
