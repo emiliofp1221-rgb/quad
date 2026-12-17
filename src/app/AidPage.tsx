@@ -311,8 +311,8 @@ export default function AidPage() {
           Add schools to the list and their costs will gather here.
         </EmptyState>
       ) : (
-        <div className="card table-scroll">
-          <table className="table">
+        <div className="card table-scroll aid-costs-scroll">
+          <table className="table aid-costs">
             <thead>
               <tr>
                 <th>School</th>
