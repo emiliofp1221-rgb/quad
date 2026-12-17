@@ -47,6 +47,41 @@ export const builderOf = (w: Pick<WorkItem, 'engine'>) => (w.engine ? 'mechanic'
  * The mechanic may change only the engine's non-core files; a fix that needs the core (guards, sandbox, secrets, release
  * rules, the owner's usage share, the schema, the workflows) can't be released, and stays the owner's.
  */
+/**
+ * #57: record which items must be released before this one, at any stage before release. The technical plan sets it
+ * during planning; this covers items planned as small (no technical plan) and dependencies found during the build. The
+ * dispatcher holds this item's build and fix jobs while one of them is still being worked on (dispatch.ts), and the
+ * release refuses it until all are live (release.ts).
+ */
+export async function setDependsOn(ctx: Ctx, workItem: number, dependsOn: number[], reason: string) {
+  if (!is(ctx, 'architect', 'product-manager', 'ceo')) refuse('Only the architect, the product manager or the CEO set what an item depends on.');
+  const w = await getItem(ctx, workItem);
+  if (!reason.trim()) refuse('Give a reason.');
+  if (['released', 'rejected'].includes(w.stage)) refuse(`#${w.id} is ${w.stage}: its dependencies no longer matter.`);
+  const deps = [...new Set(dependsOn)];
+  for (const d of deps) {
+    if (d === w.id) refuse(`#${w.id} can't depend on itself.`);
+    await getItem(ctx, d);
+  }
+  // Refuse a loop: no dependency may (through its own) depend on this item.
+  const seen = new Set<number>(), todo = [...deps];
+  while (todo.length) {
+    const id = todo.pop()!;
+    if (id === w.id) refuse(`#${w.id} would depend on itself through ${deps.map(d => `#${d}`).join(', ')}: that loop could never be released.`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const [r] = await ctx.sql.q<{ depends_on: unknown }>('select depends_on from work_items where id = $1', [id]);
+    todo.push(...((Array.isArray(r?.depends_on) ? r.depends_on : []) as unknown[]).map(Number).filter(Number.isInteger));
+  }
+  await ctx.sql.q('update work_items set depends_on = $2::jsonb, updated_at = now() where id = $1', [w.id, JSON.stringify(deps)]);
+  const what = deps.length ? `depends on ${deps.map(d => `#${d}`).join(', ')}` : 'depends on nothing';
+  await ctx.sql.q('insert into decisions (work_item, decided_by, what, why) values ($1,$2,$3,$4)', [w.id, ctx.employee, `#${w.id} ${what}`, reason]);
+  await post(ctx, w.id, `#${w.id} now ${what}. ${reason}${deps.length ? ' Its build and fix shifts wait until those are released, and so does its release.' : ''}`, 'summary');
+  // The next dispatch looks at a held job again at once: it runs, or is held again, by the new list.
+  await ctx.sql.q("update jobs set not_before = now() where work_item = $1 and state = 'queued' and kind in ('build','fix') and not_before > now()", [w.id]);
+  return `#${w.id} ${what}.${deps.length ? ' Its build and fix shifts are held while any of those is still being worked on.' : ''}`;
+}
+
 export async function routeToEngine(ctx: Ctx, workItem: number, reason: string) {
   if (!is(ctx, 'product-manager', 'architect', 'ceo', 'chief-of-staff')) refuse('Only the product manager, the architect, the CEO or the chief of staff route work to the engine.');
   const w = await getItem(ctx, workItem);
@@ -157,7 +192,9 @@ export async function argue(ctx: Ctx, workItem: number, position: string) {
 
 export async function decide(ctx: Ctx, workItem: number, verdict: 'approve' | 'reject' | 'park', reason: string, conditions: string[] = []) {
   const w = await getItem(ctx, workItem);
-  const ceo = is(ctx, 'ceo') && ['debate', 'parked', 'decided'].includes(w.stage);
+  // #57: the CEO may also park work already past the decision, before it has a PR, so it stops taking shifts.
+  const ceoPark = is(ctx, 'ceo') && verdict === 'park' && ['plan', 'design', 'build'].includes(w.stage) && !w.pr;
+  const ceo = (is(ctx, 'ceo') && ['debate', 'parked', 'decided'].includes(w.stage)) || ceoPark;
   const pmBug = is(ctx, 'product-manager') && w.kind === 'bug' && w.stage === 'decided';
   if (!ceo && !pmBug) refuse(is(ctx, 'product-manager') ? 'You decide bug fixes only. The CEO decides ideas.' : `You can't decide #${w.id} now.`);
   if (!reason.trim()) refuse('Give a reason.');
@@ -172,7 +209,10 @@ export async function decide(ctx: Ctx, workItem: number, verdict: 'approve' | 'r
       "select 1 from jobs where work_item = $1 and kind = 'triage' and state = 'running' limit 1", [w.id])).length > 0;
     if (inTriage) return `#${w.id}: approve. Now write its plan in this shift with write_plan (part "product").`;
     await enqueueFor(ctx, 'product-manager', { kind: 'plan', priority: PRIORITY.work, work_item: w.id });
-  } else await setStage(ctx, w.id, verdict === 'reject' ? 'rejected' : 'parked');
+  } else {
+    if (ceoPark) await ctx.sql.q("update jobs set state = 'done', note = $2 where work_item = $1 and state = 'queued'", [w.id, `Parked by ${ctx.employee}.`]);
+    await setStage(ctx, w.id, verdict === 'reject' ? 'rejected' : 'parked');
+  }
   return `#${w.id}: ${verdict}.`;
 }
 

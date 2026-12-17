@@ -244,6 +244,16 @@ async function waitsForOthers(sql: Sql, w: WorkItem) {
   return deps.length > 0 && (await sql.q(
     "select 1 from work_items where id = any($1::int[]) and stage not in ('released','rejected','parked') limit 1", [`{${deps.join(',')}}`])).length > 0;
 }
+/** #57: how long a build or fix job waits before the dispatcher looks at its item's dependencies again. */
+export const HOLD_MS = 3600_000;
+/** The items this one depends on that are still being worked on (not released, rejected or parked). */
+async function heldBy(sql: Sql, item: number): Promise<number[]> {
+  const [w] = await sql.q<{ depends_on: unknown }>('select depends_on from work_items where id = $1', [item]);
+  const deps = (Array.isArray(w?.depends_on) ? w.depends_on : []).map(Number).filter(Number.isInteger);
+  if (!deps.length) return [];
+  return (await sql.q<{ id: number }>("select id from work_items where id = any($1::int[]) and stage not in ('released','rejected','parked') order by id",
+    [`{${deps.join(',')}}`])).map(r => r.id);
+}
 /** How many unstick jobs one item gets in three days before the engine tells the owner instead. */
 export const UNSTICKS = 2;
 
@@ -500,7 +510,7 @@ async function run(d: Deps, now: Date) {
 
   // 3. Start shifts while the gate is open.
   const gate = await readGate(sql, now);
-  const out = { started: [] as number[], reaped, gate: gate.reason };
+  const out: { started: number[]; reaped: typeof reaped; gate: string; held?: string[] } = { started: [], reaped, gate: gate.reason };
   if (!gate.open) return out;
   const settings = await getSettings(sql);
   const running = await sql.q<{ employee: string; role: string }>("select employee, role from jobs where state = 'running'");
@@ -535,6 +545,16 @@ async function run(d: Deps, now: Date) {
                priority, created_at, id limit 200`, [now]);
   for (const j of queued) {
     if (slots <= 0) break;
+    // #57: a build or fix shift on an item whose dependencies are still being worked on would build on code that is not
+    // on main yet. Hold it an hour and look again; it runs once they are released (or dropped).
+    if (j.work_item != null && (j.kind === 'build' || j.kind === 'fix')) {
+      const waits = await heldBy(sql, j.work_item);
+      if (waits.length) {
+        await sql.q("update jobs set not_before = $2 where id = $1 and state = 'queued'", [j.id, new Date(now.getTime() + HOLD_MS)]);
+        (out.held ??= []).push(`job ${j.id} (#${j.work_item}) waits for ${waits.map(n => `#${n}`).join(', ')}`);
+        continue;
+      }
+    }
     if (!hasHeadroom(now, settings, usage, active)) { out.gate = `open; no headroom for another shift (${active} running)`; break; }
     const r = d.roles.get(j.role);
     if (!r) continue;

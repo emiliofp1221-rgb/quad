@@ -239,3 +239,49 @@ describe('handing work to someone (a post starts nobody)', () => {
     await expect(A.withdraw(pm, 1, 'again')).rejects.toThrow(/#1 is rejected/);
   });
 });
+
+describe('#57: dependencies and parking after planning', () => {
+  const item = (title: string, stage: string, extra = {} as { pr?: number; depends_on?: number[] }) =>
+    sql.q<{ id: number }>("insert into work_items (kind, title, stage, author, pr, depends_on) values ('idea',$1,$2,'ceo',$3,$4::jsonb) returning id",
+      [title, stage, extra.pr ?? null, JSON.stringify(extra.depends_on ?? [])]).then(r => r[0].id);
+
+  it('the architect sets what an item in build depends on, and it is recorded and posted', async () => {
+    const a = await item('Export', 'build'), b = await item('Read markers', 'build');
+    expect(await A.setDependsOn(await as('architect'), b, [a], 'Read markers need the export endpoint.')).toMatch(/held/);
+    const [w] = await sql.q<{ depends_on: number[] }>('select depends_on from work_items where id = $1', [b]);
+    expect(w.depends_on).toEqual([a]);
+    expect((await sql.q<{ what: string }>('select what from decisions'))[0].what).toBe(`#${b} depends on #${a}`);
+    expect(await A.setDependsOn(await as('product-manager'), b, [], 'Made independent.')).toBe(`#${b} depends on nothing.`);
+    expect((await sql.q<{ depends_on: number[] }>('select depends_on from work_items where id = $1', [b]))[0].depends_on).toEqual([]);
+  });
+
+  it('refuses the wrong roles, released items, unknown items, itself and loops', async () => {
+    const a = await item('A', 'build'), b = await item('B', 'build', { depends_on: [a] }), c = await item('C', 'plan', { depends_on: [b] });
+    await expect(A.setDependsOn(await as('engineer-1'), a, [b], 'x')).rejects.toThrow(/Only the architect/);
+    await expect(A.setDependsOn(await as('architect'), a, [b], ' ')).rejects.toThrow(/reason/);
+    await expect(A.setDependsOn(await as('architect'), a, [a], 'x')).rejects.toThrow(/itself/);
+    await expect(A.setDependsOn(await as('architect'), a, [999], 'x')).rejects.toThrow();
+    await expect(A.setDependsOn(await as('architect'), a, [c], 'x')).rejects.toThrow(/loop/);
+    const done = await item('Done', 'released');
+    await expect(A.setDependsOn(await as('architect'), done, [a], 'x')).rejects.toThrow(/released/);
+  });
+
+  it('setting dependencies lets the dispatcher look at held build jobs again at once', async () => {
+    const a = await item('A', 'build'), b = await item('B', 'build');
+    await sql.q("insert into jobs (role, kind, priority, work_item, not_before) values ('engineer','build',50,$1, now() + interval '1 hour')", [b]);
+    await A.setDependsOn(await as('architect'), b, [a], 'x');
+    const [j] = await sql.q<{ due: boolean }>('select not_before <= now() as due from jobs where work_item = $1', [b]);
+    expect(j.due).toBe(true);
+  });
+
+  it('the CEO parks work in build without a PR, which drops its queued jobs; not with a PR, and not the PM', async () => {
+    const a = await item('A', 'build'), b = await item('B', 'build', { pr: 9 });
+    await sql.q("insert into jobs (role, kind, priority, work_item) values ('engineer','build',50,$1)", [a]);
+    expect(await A.decide(await as('ceo'), a, 'park', 'Waits on #12; revisit then.')).toBe(`#${a}: park.`);
+    expect((await sql.q<{ stage: string }>('select stage from work_items where id = $1', [a]))[0].stage).toBe('parked');
+    expect(await jobs()).toEqual([]);
+    await expect(A.decide(await as('ceo'), b, 'park', 'x')).rejects.toThrow(/can't decide/);
+    await expect(A.decide(await as('ceo'), (await item('C', 'build')), 'approve', 'x')).rejects.toThrow(/can't decide/);
+    await expect(A.decide(await as('product-manager'), (await item('D', 'build')), 'park', 'x')).rejects.toThrow();
+  });
+});

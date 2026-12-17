@@ -743,3 +743,30 @@ describe('what the dispatcher does beside starting shifts', () => {
     expect((await run(big)).started).toEqual([1]); // half of 150k fits in the day; half of 400k does not
   });
 });
+
+describe('#57: build and fix jobs wait for the work they depend on', () => {
+  it('holds a build or fix job an hour while a dependency is being worked on, then runs it once that is released', async () => {
+    await sql.q("insert into work_items (id, kind, title, stage, author) values (12,'idea','Export','checks','ceo'), (21,'idea','Markers','build','ceo')");
+    await sql.q("update work_items set depends_on = '[12]'::jsonb where id = 21");
+    await sql.q("insert into jobs (role, kind, priority, work_item, not_before) values ('engineer','build',50,21,'2027-01-01'), ('engineer','fix',30,21,'2027-01-01'), ('engineer','build',50,12,'2027-01-01')");
+    const r = await run();
+    expect(r.started).toEqual([3]);
+    expect(r.held).toEqual(['job 2 (#21) waits for #12', 'job 1 (#21) waits for #12']);
+    const held = await sql.q<{ id: number; not_before: Date }>('select id, not_before from jobs where work_item = 21 order by id');
+    for (const j of held) expect(new Date(j.not_before).getTime()).toBe(now.getTime() + 3600_000);
+    // #12 goes live: the next look runs them.
+    await sql.q("update work_items set stage = 'released' where id = 12");
+    await sql.q("update jobs set not_before = '2027-01-01' where work_item = 21");
+    const next = await run();
+    expect(next.held).toBeUndefined();
+    expect(next.started).toEqual([2]); // the fix first; the other engineer is still on job 3
+  });
+
+  it('a parked or rejected dependency does not hold it: the release explains that instead', async () => {
+    await sql.q("insert into work_items (id, kind, title, stage, author, depends_on) values (12,'idea','Export','parked','ceo','[]'), (21,'idea','Markers','build','ceo','[12]')");
+    await sql.q("insert into jobs (role, kind, priority, work_item, not_before) values ('engineer','build',50,21,'2027-01-01')");
+    const r = await run();
+    expect(r.started).toEqual([1]);
+    expect(r.held).toBeUndefined();
+  });
+});
