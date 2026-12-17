@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, chmod, readFile, symlink } from 'node:fs/pro
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { realGitHub, redact, gitVersionOk } from '../src/github.js';
+import { realGitHub, redact, gitVersionOk, isDirty } from '../src/github.js';
 import { sudoArgv, claudeSpawn, type SpawnFn } from '../src/isolate.js';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { fakeGitHub } from './helpers.js';
@@ -137,6 +137,22 @@ describe('realGitHub API', () => {
   });
 });
 
+describe('isDirty (#55)', () => {
+  it('ignores untracked files under locked paths and nothing else', () => {
+    expect(isDirty('')).toBe(false);
+    expect(isDirty('?? .github/workflows/outsiders.yml\0')).toBe(false);
+    expect(isDirty('?? company/harness/src/old.ts\0?? .claude/x.json\0')).toBe(false);
+    expect(isDirty('?? .GitHub/workflows/x.yml\0')).toBe(false);
+    expect(isDirty('?? .github/workflows/outsiders.yml\0?? src/new.ts\0')).toBe(true);
+    expect(isDirty(' M .github/workflows/ci.yml\0')).toBe(true);
+    expect(isDirty(' D .github/workflows/ci.yml\0')).toBe(true);
+    expect(isDirty('M  src/a.ts\0')).toBe(true);
+    // A rename's second field is the original path, not an entry of its own.
+    expect(isDirty('R  src/b.ts\0?? .github/x.yml\0')).toBe(true);
+    expect(isDirty('?? src/.github/x.yml\0')).toBe(true);
+  });
+});
+
 describe('realGitHub git', () => {
   it('sees a file moved out of a locked folder as both paths, and pushes exactly what it inspected', async () => {
     const r = await repos();
@@ -207,6 +223,22 @@ describe('realGitHub git', () => {
     const r = await repos();
     const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: join(r.root, 'gone.git'), fetchFn: fakeApi().fetchFn });
     await expect(gh.checkout('w/5-x', false)).rejects.toThrow();
+  });
+
+  it('#55: a merge that leaves a file main deleted under a locked path, untracked, is not uncommitted work', async () => {
+    const r = await repos();
+    g(r.work, 'checkout', '--quiet', '-b', 'w/55-left');
+    await writeFile(join(r.work, 'a.ts'), 'export const a = 1;\n');
+    g(r.work, 'add', 'a.ts');
+    g(r.work, 'commit', '--quiet', '-m', 'work');
+    await mkdir(join(r.work, '.github/workflows'), { recursive: true });
+    await writeFile(join(r.work, '.github/workflows/outsiders.yml'), 'name: old\n');
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    const local = await gh.localChanges();
+    expect(local.dirty).toBe(false);
+    expect(local.files.map(f => f.path)).toEqual(['a.ts']);
+    await writeFile(join(r.work, 'b.ts'), 'export const b = 1;\n');
+    expect((await gh.localChanges()).dirty).toBe(true);
   });
 
   it('localChanges gives the commit it inspected, so the shift can tell new work from what it checked out', async () => {

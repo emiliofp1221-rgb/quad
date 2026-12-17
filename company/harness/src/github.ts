@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { ChangedFile } from './types.js';
 import { SAFE_PATH, sudoArgv } from './isolate.js';
+import { touchesLocked } from './checks.js';
 
 export interface GitHubPort {
   /** The branch checked out in the employee's clone. */
@@ -96,6 +97,25 @@ function checkBranch(b: string): string {
 }
 
 /** Removes anything token- or key-shaped from text that may reach an employee or a log. */
+/**
+ * #55: whether `git status --porcelain -z --untracked-files=all` shows work the employee still has to commit. An
+ * untracked file under a locked path doesn't count. One appears when main deletes a file there (outsiders.yml) and a
+ * merge can't remove it from the employee's read-only mount, and no employee may delete or ignore it. It is never
+ * published either way: the change is read from committed refs, and a locked path in it is still refused.
+ */
+export function isDirty(porcelainZ: string): boolean {
+  const parts = porcelainZ.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const e = parts[i];
+    if (!e) continue;
+    const code = e.slice(0, 2), path = e.slice(3);
+    if (code[0] === 'R' || code[0] === 'C') i++; // a rename or copy is followed by its original path
+    if (code === '??' && touchesLocked([{ path, additions: 0, deletions: 0 }]).length) continue;
+    return true;
+  }
+  return false;
+}
+
 export function redact(text: string, secrets: string[] = []): string {
   let out = text;
   for (const s of secrets) if (s) out = out.split(s).join('***');
@@ -317,7 +337,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       return b === 'HEAD' ? b : checkBranch(b);
     },
     async localChanges() {
-      const dirty = (await wgit(['status', '--porcelain'])).trim().length > 0;
+      const dirty = isDirty(await wgit(['status', '--porcelain', '-z', '--untracked-files=all']));
       await fetchMain();
       await snapshotWork();
       const range = 'origin/main...refs/company/work';
