@@ -470,18 +470,24 @@ export default function AidPage() {
         <div className="u-stack" style={{ gap: 8 }}>
           {scholarships.map((s) => (
             <div className="card sch-row" key={s.id}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="u-row" style={{ gap: 8 }}>
+              <div className="sch-text">
+                {/* The name flows as text, so the link icon follows its last
+                    word; the word joiner keeps the icon from wrapping alone. */}
+                <div className="sch-name">
                   <strong>{s.name}</strong>
                   {safeExternalUrl(s.url) && (
-                    <a
-                      href={safeExternalUrl(s.url)!}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      aria-label="Open link"
-                    >
-                      <ExternalLink style={{ width: 13, height: 13 }} />
-                    </a>
+                    <>
+                      {'\u2060'}
+                      <a
+                        className="sch-link"
+                        href={safeExternalUrl(s.url)!}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        aria-label="Open link"
+                      >
+                        <ExternalLink style={{ width: 13, height: 13 }} />
+                      </a>
+                    </>
                   )}
                 </div>
                 <span className="u-xs u-muted">
