@@ -322,6 +322,19 @@ export const NEXT_ALL_DONE = {
 } as const
 
 /* ------------------------------------------------------------------
+ * Counselor Today: the one line under "Next fourteen days" naming the
+ * nearest student deadline beyond the fourteen days (#79).
+ * ------------------------------------------------------------------ */
+export const HORIZON_AFTER = {
+  /** Lead line above the title; the date is fmtDayDate(), e.g. "Fri Jan 1". */
+  lead: (date: string) => `After that · ${date}`,
+  /** The days column, matching the list's "15d". */
+  days: (d: number) => `${d}d`,
+  /** Read instead of the days column by screen readers. d is always ≥ 15. */
+  daysSr: (d: number) => `, in ${d} days`,
+} as const
+
+/* ------------------------------------------------------------------
  * The roster's "Next deadline" cell when there is no upcoming date
  * (Today, /app/students, and the public counselors page's replica).
  * Pick the key with nextDeadlineEmpty() in caseload-signals.ts:

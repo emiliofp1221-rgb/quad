@@ -156,6 +156,25 @@ export function daysUntil(date: string | null, now = new Date()): number | null 
   return Math.round(ms / 86_400_000)
 }
 
+/** Counselor Today's "Next fourteen days" window, in days from today. */
+export const HORIZON_DAYS = 14
+
+/** The single nearest roster next_deadline beyond the 14-day window, for the
+    "After that" line under counselor Today's list (#79). Past-due and null
+    deadlines can't pass `d > HORIZON_DAYS`; a tie goes to the first row. */
+export function nextBeyondHorizon<R extends Pick<CaseloadRow, 'next_deadline'>>(
+  rows: R[],
+  now = new Date(),
+): { row: R; d: number } | null {
+  let best: { row: R; d: number } | null = null
+  for (const row of rows) {
+    const d = daysUntil(row.next_deadline, now)
+    if (d === null || d <= HORIZON_DAYS) continue
+    if (best === null || d < best.d) best = { row, d }
+  }
+  return best
+}
+
 export function daysSince(ts: string | null, now = new Date()): number | null {
   if (!ts) return null
   return Math.floor((now.getTime() - new Date(ts).getTime()) / 86_400_000)
