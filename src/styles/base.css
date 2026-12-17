@@ -232,8 +232,12 @@ a:hover {
   }
 }
 
+/* Filled `backwards`, not `both`: once it ends the element keeps no transform.
+   A leftover identity transform still makes the element the containing block
+   of every position:fixed box inside it (the anchored [data-tip] tooltips in
+   ui.css), which then clamp to the page sheet instead of the screen. */
 .rise-in {
-  animation: rise-in var(--t-med) var(--ease-soft) both;
+  animation: rise-in var(--t-med) var(--ease-soft) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -218,11 +218,16 @@ test('1280x800 School page: masthead rail spacing and the Remove button are as b
   await page.waitForTimeout(700)
   const t = await btn.evaluate((el) => {
     const s = getComputedStyle(el, '::after')
-    return { left: s.left, width: s.width, x: new DOMMatrix(s.transform).m41, opacity: s.opacity, bottom: s.bottom }
+    return { position: s.position, left: s.left, width: s.width, x: new DOMMatrix(s.transform).m41, opacity: s.opacity, bottom: s.bottom }
   })
   expect(t.opacity).toBe('1')
-  expect(t.left).toBe(`${(await btn.boundingBox())!.width / 2}px`)
-  expect(t.x).toBeCloseTo(-parseFloat(t.width) / 2, 0)
+  // With anchor positioning (#84) the tooltip is a fixed box in position-area,
+  // whose computed `left` isn't its place on screen: tooltip-edge.spec.ts
+  // measures its centring from the pixels. Without it, the centred base rule.
+  if (t.position !== 'fixed') {
+    expect(t.left).toBe(`${(await btn.boundingBox())!.width / 2}px`)
+    expect(t.x).toBeCloseTo(-parseFloat(t.width) / 2, 0)
+  }
 })
 
 // Between phone and desktop, at rest.

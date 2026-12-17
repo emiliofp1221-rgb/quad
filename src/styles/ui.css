@@ -950,6 +950,27 @@
   }
 }
 
+/* Near a screen edge a centred tooltip ran past it while it showed (#84). With
+   anchor positioning, the tooltip is a fixed box in the area above its control
+   (position-area: top spans the screen's width): it stays centred on the
+   control, and slides sideways only as far as it must to stay on screen. A
+   fixed box never widens the page. Without the feature, the rule above is
+   unchanged: today's centred tooltip. */
+@supports (position-area: top) and (anchor-scope: --tip) {
+  [data-tip] {
+    anchor-name: --tip;
+    anchor-scope: --tip;
+  }
+  [data-tip]::after {
+    position: fixed;
+    position-anchor: --tip;
+    position-area: top;
+    inset: auto;
+    margin-bottom: 7px;
+    transform: none;
+  }
+}
+
 /* ---------- Misc ---------- */
 .kbd {
   display: inline-block;
