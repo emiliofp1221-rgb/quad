@@ -46,6 +46,7 @@ import { logActivity, notifyUsers } from '../../lib/activity'
 import { listBalance as balanceCounts } from '../../lib/brief'
 import { andList, cap, plural } from '../../lib/brief-copy'
 import { cls, fmtDate, fmtPct } from '../../lib/utils'
+import { SCHOOL_RESULT_STAT_LABELS } from '../../lib/school-copy'
 import { Dialog, EmptyState, Menu, useToast } from '../../components/ui'
 import { StickerCost } from '../../components/StickerCost'
 import type {
@@ -201,12 +202,27 @@ export function SchoolPickerDialog({
                 </span>
               </div>
               <span className="school-result-stats u-tabular">
+                {/* Each figure's label is in the DOM for screen readers; the
+                    tooltip span is aria-hidden so its ::after text can't
+                    repeat the label in the button's name (#86). */}
                 {r.acceptance_rate_overall != null && (
-                  <span data-tip="Acceptance rate">{fmtPct(r.acceptance_rate_overall)}</span>
+                  <span>
+                    <span className="visually-hidden">
+                      {SCHOOL_RESULT_STAT_LABELS.acceptance} {fmtPct(r.acceptance_rate_overall)}
+                    </span>
+                    <span data-tip={SCHOOL_RESULT_STAT_LABELS.acceptance} aria-hidden="true">
+                      {fmtPct(r.acceptance_rate_overall)}
+                    </span>
+                  </span>
                 )}
                 {r.sat_low != null && r.sat_high != null && (
-                  <span data-tip="SAT mid-50%">
-                    {r.sat_low}–{r.sat_high}
+                  <span>
+                    <span className="visually-hidden">
+                      {SCHOOL_RESULT_STAT_LABELS.sat} {r.sat_low}–{r.sat_high}
+                    </span>
+                    <span data-tip={SCHOOL_RESULT_STAT_LABELS.sat} aria-hidden="true">
+                      {r.sat_low}–{r.sat_high}
+                    </span>
                   </span>
                 )}
               </span>
