@@ -42,6 +42,13 @@ export function fmtDate(d: string | null | undefined, withYear = true): string {
   return `${MONTHS[dt.getMonth()]} ${dt.getDate()}${withYear ? `, ${dt.getFullYear()}` : ''}`
 }
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** "Fri Jan 1": weekday, month and day of a date-only string, in local time. */
+export function fmtDayDate(d: string): string {
+  return `${WEEKDAYS[parseDateOnly(d).getDay()]} ${fmtDate(d, false)}`
+}
+
 export function daysUntil(d: string): number {
   const now = new Date()
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
