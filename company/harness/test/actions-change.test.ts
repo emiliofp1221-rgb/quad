@@ -54,7 +54,7 @@ describe('the engine lane', () => {
 
   it('the mechanic publishes non-core engine files, and they owe the engine check', async () => {
     await engineItem();
-    const g = changes('company/harness/src/dispatch.ts', 'company/harness/test/dispatch.test.ts');
+    const g = changes('company/harness/src/briefing.ts', 'company/harness/test/briefing.test.ts');
     expect(await A.openChange(await as('mechanic', g), { work_item: 2, title: 'Engine bug', summary: 'Fix.' })).toMatch(/PR #7/);
     expect((await queued()).map(j => j.split(':check:')[1]).sort()).toEqual(['ceo-approval', 'code-review', 'engine', 'security']);
   });
@@ -63,10 +63,10 @@ describe('the engine lane', () => {
     await engineItem();
     for (const p of ['company/harness/src/guards.ts', 'company/harness/package.json', 'src/app/PlannerPage.tsx'])
       await expect(A.openChange(await as('mechanic', changes(p)), { work_item: 2, title: 't', summary: 's' }), p).rejects.toThrow(/non-core/);
-    await expect(A.openChange(await as('engineer-1', changes('company/harness/src/dispatch.ts')), { work_item: 2, title: 't', summary: 's' })).rejects.toThrow(/only the mechanic/);
+    await expect(A.openChange(await as('engineer-1', changes('company/harness/src/briefing.ts')), { work_item: 2, title: 't', summary: 's' })).rejects.toThrow(/only the mechanic/);
     await expect(A.openChange(await as('mechanic', changes('src/a.ts')), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/not an engine item/);
-    await expect(A.openChange(await as('mechanic', changes('company/harness/src/dispatch.ts')), { title: 't', summary: 's' })).rejects.toThrow(/engine items only/);
-    const onW1 = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'company/harness/src/dispatch.ts', additions: 1, deletions: 0 }], diff: '', dirty: false, messages: '' }) });
+    await expect(A.openChange(await as('mechanic', changes('company/harness/src/briefing.ts')), { title: 't', summary: 's' })).rejects.toThrow(/engine items only/);
+    const onW1 = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'company/harness/src/briefing.ts', additions: 1, deletions: 0 }], diff: '', dirty: false, messages: '' }) });
     await expect(A.openChange(await as('engineer-1', onW1), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/locked/);
   });
 

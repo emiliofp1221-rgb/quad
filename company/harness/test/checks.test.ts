@@ -70,12 +70,14 @@ describe('checks', () => {
 
 describe('engine lane paths', () => {
   it('opens the non-core engine and nothing else', () => {
-    for (const p of ['company/harness/src/dispatch.ts', 'company/harness/src/actions.ts', 'company/harness/src/office.ts', 'company/harness/src/new-module.ts',
-      'company/harness/test/dispatch.test.ts', 'company/harness/test/new.test.ts'])
+    for (const p of ['company/harness/src/briefing.ts', 'company/harness/src/events.ts', 'company/harness/src/signals/uptime.ts', 'company/harness/src/new-module.ts',
+      'company/harness/test/briefing.test.ts', 'company/harness/test/new.test.ts'])
       expect(engineWritable(p), p).toBe(true);
     for (const p of ['company/harness/src/guards.ts', 'company/harness/src/shift.ts', 'company/harness/src/github.ts', 'company/harness/src/checks.ts',
       'company/harness/src/release.ts', 'company/harness/src/governor.ts', 'company/harness/src/db.ts', 'company/harness/src/sandbox-supabase.ts',
-      'company/harness/src/watchdog.ts', 'company/harness/test/guards.test.ts', 'company/harness/test/sandbox-supabase.test.ts', 'company/harness/test/helpers.ts',
+      'company/harness/src/watchdog.ts', 'company/harness/src/cli.ts', 'company/harness/src/dispatch.ts', 'company/harness/src/actions.ts', 'company/harness/src/office.ts',
+      'company/harness/src/jobs.ts', 'company/harness/src/roles.ts', 'company/harness/src/enginejobs.ts', 'company/harness/src/nightly.ts', 'company/harness/test/dispatch.test.ts',
+      'company/harness/test/guards.test.ts', 'company/harness/test/sandbox-supabase.test.ts', 'company/harness/test/helpers.ts',
       'company/harness/test/workflows.test.ts', 'company/harness/test/supabase-sql.test.ts', 'company/harness/test/probe19-cases.json',
       'company/harness/package.json', 'company/harness/package-lock.json', 'company/harness/sql/schema.sql', 'company/harness/scripts/setup-db.mjs',
       'company/harness/vitest.config.ts', 'company/harness/tsconfig.json', 'company/harness/OWNER-GUIDE.md', 'company/harness/.npmrc',
@@ -85,17 +87,18 @@ describe('engine lane paths', () => {
       'company/harness/src/x.d.ts', 'company/harness/src/data.json', 'company/harness/test/fixture.sh'])
       expect(engineWritable(p), p).toBe(false);
     expect(isCore('company/harness/src/guards.ts')).toBe(true);
-    expect(isCore('company/harness/src/dispatch.ts')).toBe(false);
+    expect(isCore('company/harness/src/briefing.ts')).toBe(false);
+    expect(isCore('company/harness/src/actions.ts')).toBe(true);
   });
 
   it('refuses locked files for ordinary items and anything but the non-core engine for engine items', () => {
-    expect(refusedFiles([f('src/a.ts'), f('company/harness/src/dispatch.ts')], false)).toEqual(['company/harness/src/dispatch.ts']);
-    expect(refusedFiles([f('src/a.ts'), f('company/harness/src/dispatch.ts'), f('company/harness/src/guards.ts')], true))
+    expect(refusedFiles([f('src/a.ts'), f('company/harness/src/briefing.ts')], false)).toEqual(['company/harness/src/briefing.ts']);
+    expect(refusedFiles([f('src/a.ts'), f('company/harness/src/briefing.ts'), f('company/harness/src/guards.ts')], true))
       .toEqual(['src/a.ts', 'company/harness/src/guards.ts']);
-    expect(refusedFiles([f('company/harness/src/dispatch.ts'), f('company/harness/test/dispatch.test.ts')], true)).toEqual([]);
+    expect(refusedFiles([f('company/harness/src/briefing.ts'), f('company/harness/test/briefing.test.ts')], true)).toEqual([]);
   });
 
   it('owes the architect engine check on every engine change', () => {
-    expect(owedChecks([f('company/harness/src/dispatch.ts', 1, 0)], cfg)).toEqual(['ceo-approval', 'code-review', 'engine', 'security']);
+    expect(owedChecks([f('company/harness/src/briefing.ts', 1, 0)], cfg)).toEqual(['ceo-approval', 'code-review', 'engine', 'security']);
   });
 });

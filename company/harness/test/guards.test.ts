@@ -320,22 +320,22 @@ describe('guards in the engine lane (the mechanic on an engine item)', () => {
   const ebash = (command: string) => eng('Bash', { command });
 
   it('opens the non-core engine to the file tools, and only that', () => {
-    expect(eng('Edit', { file_path: '/work/quad/company/harness/src/dispatch.ts' })).toBeNull();
-    expect(eng('Write', { file_path: 'company/harness/test/dispatch-engine.test.ts' })).toBeNull();
+    expect(eng('Edit', { file_path: '/work/quad/company/harness/src/briefing.ts' })).toBeNull();
+    expect(eng('Write', { file_path: 'company/harness/test/briefing-engine.test.ts' })).toBeNull();
     for (const p of ['company/harness/src/guards.ts', 'company/harness/src/shift.ts', 'company/harness/src/checks.ts', 'company/harness/src/release.ts',
       'company/harness/test/guards.test.ts', 'company/harness/test/helpers.ts', 'company/harness/package.json', 'company/harness/sql/schema.sql',
       'company/harness/.npmrc', '.github/workflows/ci.yml', 'dashboard/src/App.tsx', 'company/checks.json', '.claude/settings.json', '.git/config'])
       expect(eng('Write', { file_path: p }), p).toMatch(/locked/);
     // The default stays as it was.
-    expect(denyReason('Edit', { file_path: '/work/quad/company/harness/src/dispatch.ts' }, cwd)).toMatch(/locked/);
+    expect(denyReason('Edit', { file_path: '/work/quad/company/harness/src/briefing.ts' }, cwd)).toMatch(/locked/);
   });
 
   it('lets the mechanic install and test the engine, and edit its non-core files from the shell', () => {
-    for (const c of ['cd company/harness && npm ci', 'cd company/harness && npx vitest run test/dispatch.test.ts',
-      "sed -i 's/a/b/' company/harness/src/dispatch.ts", 'cd company/harness && npm run typecheck'])
+    for (const c of ['cd company/harness && npm ci', 'cd company/harness && npx vitest run test/briefing.test.ts',
+      "sed -i 's/a/b/' company/harness/src/briefing.ts", 'cd company/harness && npm run typecheck'])
       expect(ebash(c), c).toBeNull();
     expect(bash('cd company/harness && npm ci')).toMatch(/locked/);
-    expect(bash("sed -i 's/a/b/' company/harness/src/dispatch.ts")).toMatch(/locked/);
+    expect(bash("sed -i 's/a/b/' company/harness/src/briefing.ts")).toMatch(/locked/);
   });
 
   it('still refuses the core, the workflows and the git folder from the shell', () => {

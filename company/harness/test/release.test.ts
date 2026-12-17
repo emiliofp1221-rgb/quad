@@ -314,7 +314,7 @@ describe('release safety', () => {
       expect(gh.calls).toEqual([]);
     }
     await sql.q("update work_items set stage = 'checks'");
-    const ok = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'company/harness/src/dispatch.ts', additions: 3, deletions: 1 }] }) });
+    const ok = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'company/harness/src/briefing.ts', additions: 3, deletions: 1 }] }) });
     await expect(rel(ok)).rejects.toThrow(/Not every check has passed: ceo-approval waiting, code-review waiting, engine waiting, security waiting/);
   });
 

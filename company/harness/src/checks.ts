@@ -23,7 +23,9 @@ const DEFAULT_PATH = new URL('../../checks.json', import.meta.url);
  * breaks the dispatcher.
  */
 const CORE_SRC = ['guards', 'isolate', 'sandbox', 'sandbox-supabase', 'shift', 'github', 'checks', 'release', 'migrations',
-  'apply', 'db', 'governor', 'boost', 'watchdog'];
+  'apply', 'db', 'governor', 'boost', 'watchdog',
+  // The entry points every workflow runs with its secrets, and the tools, jobs and roles they hand out.
+  'cli', 'dispatch', 'actions', 'office', 'jobs', 'roles', 'enginejobs', 'nightly'];
 export const CORE_GLOBS = [
   ...CORE_SRC.map(n => `company/harness/src/${n}.ts`),
   ...CORE_SRC.map(n => `company/harness/test/${n}*`),
