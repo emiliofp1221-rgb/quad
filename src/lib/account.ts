@@ -1,4 +1,4 @@
-import { ACCOUNT_TABLES, EXPORT_TABLES } from './exportTables'
+import { ACCOUNT_TABLES, EXPORT_TABLES, OWN_ROWS_EXPORTS } from './exportTables'
 import { supabase } from './supabase'
 import { FILES_NOT_DELETED_MESSAGE } from './account-copy'
 
@@ -34,10 +34,24 @@ export async function buildAccountExport(userId: string): Promise<AccountExport>
     .maybeSingle()
 
   // The caller's own user_id-keyed rows, listed next to the profile fields.
-  const accountData: Record<string, unknown[]> = {}
+  const accountData: Record<string, unknown[] | Record<string, unknown[]>> = {}
   for (const table of ACCOUNT_TABLES) {
     const { data: rows, error } = await supabase.from(table).select('*').eq('user_id', userId)
     if (!error && rows?.length) accountData[table] = rows
+  }
+
+  // #21: read markers and billing records, filtered on the caller's own id.
+  // Never by workspace and never trusting RLS alone: essay_reads' select
+  // policy returns every viewer's marker on an essay you can view.
+  for (const { table, column, section, group } of OWN_ROWS_EXPORTS) {
+    const { data: rows, error } = await supabase.from(table).select('*').eq(column, userId)
+    if (error || !rows?.length) continue
+    if (group) {
+      const g = (accountData[group] ??= {}) as Record<string, unknown[]>
+      g[section] = rows
+    } else {
+      accountData[section] = rows
+    }
   }
 
   const { data: memberships } = await supabase
