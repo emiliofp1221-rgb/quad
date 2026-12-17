@@ -28,7 +28,8 @@ import {
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
    ONE definition of "behind"; see A3 in that file's header. */
-import { overdueCount, queueItemPath, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
+import { overdueCount, queueItemPath, studentChatPath, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
+import { CHAT_COPY } from './chat-copy'
 import type { Essay, ListSchool, Requirement, Task } from './types'
 import type { DatedItem } from './deadlines'
 
@@ -723,6 +724,8 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
         to: `/app/students/${lead.row.workspace_id}`,
         spotlight: !spotUsed && (spotUsed = true),
       },
+      // #91: the lane names one student, so it offers that student's Messages.
+      alt: messageAlt(lead.row),
     })
   } else {
     items.push({
@@ -778,6 +781,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
         `${quietOnes.length === 1 ? 'has' : 'have'} gone quiet for a fortnight or more.`,
       ],
       action: { label: 'See the roster', to: '/app/students' },
+      alt: quietOnes.length === 1 ? messageAlt(quietOnes[0].row) : undefined,
     })
   } else if (neverActive.length > 0) {
     const names = neverActive.slice(0, 2).map((q) => firstNameOf(q.row.student_name))
@@ -787,6 +791,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       eyebrow: 'The quiet',
       body: [COUNSELOR_QUIET.notStarted(who, neverActive.length)],
       action: { label: 'See the roster', to: '/app/students' },
+      alt: neverActive.length === 1 ? messageAlt(neverActive[0].row) : undefined,
     })
   } else {
     items.push({
@@ -855,6 +860,12 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     deck,
     items,
   }
+}
+
+/** "Message Ana", into that student's Messages (#91). Only for a lane that
+    names exactly one student. */
+function messageAlt(row: Pick<CaseloadRow, 'workspace_id' | 'student_name'>): BriefAction {
+  return { label: CHAT_COPY.message(firstNameOf(row.student_name ?? '')), to: studentChatPath(row.workspace_id) }
 }
 
 /** "Ms. Rivera" keeps its title; "Ben Whitfield" becomes "Ben". */

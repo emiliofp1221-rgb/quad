@@ -10,7 +10,7 @@
  * (pattern: counselor-read-in-order.spec.ts). No database.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { HORIZON_DAYS, nextBeyondHorizon, type CaseloadRow } from '../src/lib/caseload-signals'
+import { HORIZON_DAYS, nextBeyondHorizon, studentChatPath, type CaseloadRow } from '../src/lib/caseload-signals'
 import { HORIZON_AFTER } from '../src/lib/brief-copy'
 import { fmtDayDate } from '../src/lib/utils'
 
@@ -178,9 +178,11 @@ test.describe('counselor Today', () => {
     await expect(section).not.toContainText(CARA.next_deadline_title!)
     await expect(section).not.toContainText(PAST.next_deadline_title!)
 
-    // Same keyboard path as the rows: Tab from the last list row lands on it,
-    // Enter opens the student.
+    // Same keyboard path as the rows: Tab from the last list row goes to that
+    // row's Message link (#91), then lands on it; Enter opens the student.
     await rows.nth(1).focus()
+    await page.keyboard.press('Tab')
+    await expect(section.locator(`a[href="${studentChatPath(EDGE.workspace_id)}"]`)).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(line).toBeFocused()
     await page.keyboard.press('Enter')

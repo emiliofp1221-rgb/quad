@@ -4638,6 +4638,9 @@ a.aw-box:hover {
 
 .roster-who:hover strong { color: var(--text-brand); }
 
+/* The roster's Student cell: the name link, then its Message link (#91). */
+.roster-who-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+
 .roster-ready {
   display: flex;
   align-items: center;
@@ -4909,6 +4912,19 @@ a.aw-box:hover {
   align-items: center;
   justify-content: space-between;
   padding: 16px 14px 10px;
+}
+
+/* The student this Messages covers, under the heading (#91). Wraps, never
+   truncates: the name is the point. */
+.chat-list-who {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 .chat-picker {
@@ -6407,6 +6423,7 @@ a.aw-box:hover {
 }
 
 .clane .golink { display: inline-block; margin-top: 9px; }
+.clane .golink + .golink { margin-left: 18px; }
 .clane.is-done p { color: var(--text-muted); }
 
 .clane.is-done .eyebrow::after {
@@ -6558,6 +6575,10 @@ a.aw-box:hover {
   padding-left: 0;
   padding-right: 0;
 }
+
+/* Today's "Waiting on you" items carry a Message link (#91): the .row-line
+   wrapper takes over the bottom rule, as it does for .row. */
+.cboard .row-line > .queue-item { flex: 1; min-width: 0; border-bottom: 0; }
 
 .cboard .queue-item:hover { background: var(--surface-sunken); }
 .cboard .queue-list { gap: 0; margin-top: 4px; }

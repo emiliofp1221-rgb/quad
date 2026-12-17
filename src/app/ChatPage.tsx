@@ -9,6 +9,7 @@ import {
 } from '../lib/chat'
 import { notifyUsers } from '../lib/activity'
 import { fmtAgo, fmtDate } from '../lib/utils'
+import { CHAT_COPY } from '../lib/chat-copy'
 import { Avatar, ConfirmDialog, EmptyState, Menu, Spinner, useToast } from '../components/ui'
 import type { ChatMessage, Conversation, ConversationParticipant, ChatRead } from '../lib/types'
 
@@ -28,7 +29,7 @@ function clockTime(iso: string): string {
 }
 
 export default function ChatPage() {
-  const { wsId, workspace, members, session, ownerName, isOwner } = useWorkspace()
+  const { wsId, workspace, members, memberships, session, ownerName, isOwner } = useWorkspace()
   const toast = useToast()
   const userId = session?.user.id ?? null
   const version = useTableVersion('chat_messages', 'conversations', 'conversation_participants')
@@ -287,7 +288,22 @@ export default function ChatPage() {
       <aside className="chat-list">
         <div className="chat-list-head">
           <h1 className="page-title" style={{ fontSize: 20 }}>
-            Messages
+            {CHAT_COPY.heading}
+            {/* #91: with 2+ workspaces, say which student this covers. Derived
+                from context: the owner's full name, else the masthead's name. */}
+            {memberships.length >= 2 &&
+              (() => {
+                const who =
+                  members
+                    .find((m) => m.role === 'owner' && m.workspace_id === wsId)
+                    ?.profile?.name?.trim() || workspace?.name?.trim()
+                return who ? (
+                  <span className="chat-list-who">
+                    <span className="visually-hidden">{CHAT_COPY.forWho}</span>
+                    {who}
+                  </span>
+                ) : null
+              })()}
           </h1>
           <button
             className="btn-icon"

@@ -15,6 +15,7 @@ import DashboardRouter from './app/dash'
 import StudentsPage from './app/students/StudentsPage'
 import StudentDetailPage from './app/students/StudentDetailPage'
 import StudentEssayRedirect from './app/students/StudentEssayRedirect'
+import StudentChatRedirect from './app/students/StudentChatRedirect'
 import SchoolsPage from './app/schools/SchoolsPage'
 import SchoolDetailPage from './app/schools/SchoolDetailPage'
 import EssaysPage from './app/essays/EssaysPage'
@@ -158,6 +159,8 @@ export default function App() {
               {/* Deep link from a review queue — adopts the workspace, then
                   hands off to the ordinary single-workspace editor. */}
               <Route path="students/:wsId/essay/:essayId" element={<StudentEssayRedirect />} />
+              {/* "Message {Name}" links (#91): adopts the workspace, then Messages. */}
+              <Route path="students/:wsId/chat" element={<StudentChatRedirect />} />
               <Route path="schools" element={<SchoolsPage />} />
               <Route path="schools/:id" element={<SchoolDetailPage />} />
               {/* Planner is the nav destination. calendar and tasks keep
