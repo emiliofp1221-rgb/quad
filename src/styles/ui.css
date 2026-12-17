@@ -912,12 +912,19 @@
   position: relative;
 }
 
+/* The tooltip exists only while it shows (content: none at rest). It used to
+   sit in the layout at opacity 0, and an invisible box still counts toward
+   the page's width: on a control at the right edge, half of it hung past the
+   screen and the whole page scrolled sideways (#80: the School page's
+   "Remove school" button, 24px at 375px). The 350ms delay and the fade-in
+   are an animation now, because a transition can't start from a box that
+   didn't exist. */
 [data-tip]::after {
-  content: attr(data-tip);
+  content: none;
   position: absolute;
   bottom: calc(100% + 7px);
   left: 50%;
-  transform: translateX(-50%) translateY(2px);
+  transform: translateX(-50%);
   background: var(--ink);
   color: var(--paper);
   font-size: var(--text-xs);
@@ -925,18 +932,21 @@
   padding: 4px 9px;
   border-radius: 6px;
   white-space: nowrap;
-  opacity: 0;
   pointer-events: none;
-  transition: opacity var(--t-fast) var(--ease-soft),
-    transform var(--t-fast) var(--ease-soft);
   z-index: 70;
 }
 
 [data-tip]:hover::after,
 [data-tip]:focus-visible::after {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-  transition-delay: 350ms;
+  content: attr(data-tip);
+  animation: tip-in var(--t-fast) var(--ease-soft) 350ms backwards;
+}
+
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    translate: 0 2px;
+  }
 }
 
 /* ---------- Misc ---------- */
