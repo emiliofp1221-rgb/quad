@@ -628,7 +628,7 @@ export default function SchoolDetailPage() {
           </div>
         )}
         {editable && (
-          <div className="act" style={{ marginTop: 12 }}>
+          <div className="req-actions">
             <button className="linkish" onClick={() => setReqDialog({ req: null })}>
               + Add a requirement
             </button>

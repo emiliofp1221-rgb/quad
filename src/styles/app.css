@@ -1403,6 +1403,16 @@
   color: var(--ink-3);
 }
 
+/* School page: "+ Add a requirement" and, when the list is empty, the checklist
+   button. Two separate actions, so they need space between them (#70). */
+.req-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+
 .req-add svg {
   width: 15px;
   height: 15px;
