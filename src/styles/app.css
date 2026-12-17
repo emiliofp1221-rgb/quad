@@ -3667,6 +3667,33 @@ a.aw-box:hover {
   padding: 13px 16px;
 }
 
+.sch-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sch-link {
+  margin-left: 6px;
+}
+
+.sch-link svg {
+  display: inline-block;
+  vertical-align: -1.5px;
+}
+
+/* Phones (#71): the name, amount and due date take the full width; the
+   status select and the edit and delete buttons wrap to one line under it. */
+@media (max-width: 520px) {
+  .sch-row {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .sch-text {
+    flex-basis: 100%;
+  }
+}
+
 /* ---------------- Decisions ---------------- */
 .commit-banner {
   display: flex;
