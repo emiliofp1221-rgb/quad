@@ -15,7 +15,8 @@ import { useWorkspace } from '../lib/workspace-context'
 import { createInvite, inviteLink, parseInviteToken } from '../lib/invites'
 import { counselorInviteLink, createCounselorInvite, listCounselorInvites } from '../lib/billing'
 import { QuadMark } from '../components/QuadMark'
-import { COUNSELOR_INVITE_NAME, PAGE_TITLES, WORKSPACE_CREATE_FAILED } from '../lib/auth-copy'
+import { COUNSELOR_INVITE_NAME, GRADE_COPY, PAGE_TITLES, WORKSPACE_CREATE_FAILED } from '../lib/auth-copy'
+import { GRADES, classYearFor, type Grade } from '../lib/school-year'
 import { ROLE_LABELS, roleWithArticle } from '../lib/permissions'
 import { usePageTitle } from '../lib/usePageTitle'
 import { Spinner, useToast } from '../components/ui'
@@ -46,7 +47,14 @@ export default function OnboardingPage() {
   const [step, setStep] = useState(0)
   const [roleHint, setRoleHint] = useState<RoleHint | null>(null)
   const [wsName, setWsName] = useState('')
-  const [gradYear, setGradYear] = useState<number>(new Date().getFullYear() + 1)
+  // No grade until the student picks one, so grad_year is never saved from a
+  // default: any pre-selected year is a senior's year (#87).
+  const [grade, setGrade] = useState<Grade | null>(null)
+  const [gradeError, setGradeError] = useState(false)
+  // Bumped on every press with no grade so the alert is spoken again.
+  const [gradeErrorSeq, setGradeErrorSeq] = useState(0)
+  const gradeRef = useRef<HTMLSelectElement>(null)
+  const gradeErrorId = useId()
   const [busy, setBusy] = useState(false)
   const [createdWsId, setCreatedWsId] = useState<string | null>(null)
   const [links, setLinks] = useState<Array<{ role: Exclude<Role, 'owner'>; url: string }>>([])
@@ -83,6 +91,7 @@ export default function OnboardingPage() {
   const firstName = profile?.name.split(' ')[0] ?? 'My'
   const isStudent = roleHint === 'student'
   const isCounselor = roleHint === 'counselor'
+  const today = new Date()
 
   // A student who already owns a workspace (they reloaded "Invite your people",
   // or came back to /onboarding) resumes at the invite step for that workspace.
@@ -165,6 +174,12 @@ export default function OnboardingPage() {
 
   async function createWorkspace() {
     if (!userId || !wsName.trim()) return
+    if (grade === null) {
+      setGradeError(true)
+      setGradeErrorSeq((n) => n + 1)
+      gradeRef.current?.focus()
+      return
+    }
     setBusy(true)
     // Ask the database, not the loaded memberships, whether this account
     // already owns a workspace: the list can be stale (another tab, a failed
@@ -191,7 +206,7 @@ export default function OnboardingPage() {
     }
     const { data: wsId, error } = await supabase.rpc('create_workspace', {
       ws_name: wsName.trim(),
-      ws_grad_year: gradYear,
+      ws_grad_year: classYearFor(new Date(), grade),
     })
     if (error || !wsId) {
       toast(WORKSPACE_CREATE_FAILED)
@@ -320,21 +335,35 @@ export default function OnboardingPage() {
                 />
               </label>
               <label className="field">
-                <span className="field-label">Graduating high school in</span>
+                <span className="field-label">{GRADE_COPY.label}</span>
                 <select
+                  ref={gradeRef}
                   className="select"
-                  value={gradYear}
-                  onChange={(e) => setGradYear(Number(e.target.value))}
+                  value={grade ?? ''}
+                  aria-invalid={gradeError || undefined}
+                  aria-describedby={gradeError ? gradeErrorId : undefined}
+                  onChange={(e) => {
+                    setGrade(Number(e.target.value) as Grade)
+                    setGradeError(false)
+                  }}
                 >
-                  {[0, 1, 2, 3].map((offset) => {
-                    const y = new Date().getFullYear() + offset
-                    return (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    )
-                  })}
+                  <option value="" disabled>
+                    {GRADE_COPY.placeholder}
+                  </option>
+                  {GRADES.map((g) => (
+                    <option key={g} value={g}>
+                      {GRADE_COPY.option(g, classYearFor(today, g))}
+                    </option>
+                  ))}
                 </select>
+                {/* Always present so it is announced; re-keyed per press (AuthPage's age error). */}
+                <span
+                  id={gradeErrorId}
+                  role="alert"
+                  className={gradeError ? 'field-error' : 'visually-hidden'}
+                >
+                  {gradeError && <span key={gradeErrorSeq}>{GRADE_COPY.error}</span>}
+                </span>
               </label>
               <button
                 className="btn btn-primary btn-lg"
