@@ -80,7 +80,9 @@ describe('engine lane paths', () => {
       'company/harness/package.json', 'company/harness/package-lock.json', 'company/harness/sql/schema.sql', 'company/harness/scripts/setup-db.mjs',
       'company/harness/vitest.config.ts', 'company/harness/tsconfig.json', 'company/harness/OWNER-GUIDE.md', 'company/harness/.npmrc',
       'company/harness/src/.npmrc', 'Company/Harness/src/Guards.ts', 'company/checks.json', 'company/HANDBOOK.md', 'company/roles/ceo.md',
-      '.github/workflows/ci.yml', 'dashboard/src/App.tsx', 'src/app/PlannerPage.tsx', '.claude/settings.json', 'CLAUDE.md'])
+      '.github/workflows/ci.yml', 'dashboard/src/App.tsx', 'src/app/PlannerPage.tsx', '.claude/settings.json', 'CLAUDE.md',
+      'company/harness/src/node_modules/picomatch/index.ts', 'company/harness/src/node_modules/picomatch/index.js', 'company/harness/src/guards.js',
+      'company/harness/src/x.d.ts', 'company/harness/src/data.json', 'company/harness/test/fixture.sh'])
       expect(engineWritable(p), p).toBe(false);
     expect(isCore('company/harness/src/guards.ts')).toBe(true);
     expect(isCore('company/harness/src/dispatch.ts')).toBe(false);

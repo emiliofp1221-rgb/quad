@@ -32,11 +32,13 @@ export const CORE_GLOBS = [
   'company/harness/package.json', 'company/harness/package-lock.json', 'company/harness/tsconfig.json',
   'company/harness/vitest.config.ts', 'company/harness/*.md', 'company/harness/.*', 'company/harness/**/.*/**', 'company/harness/**/.*',
 ];
-export const ENGINE_GLOBS = ['company/harness/src/**', 'company/harness/test/**'];
+/** TypeScript files only: a committed src/node_modules or .js file could take over a core import. */
+export const ENGINE_GLOBS = ['company/harness/src/**/*.ts', 'company/harness/test/**/*.ts'];
+const NEVER_ENGINE = picomatch(['**/node_modules/**', '**/*.d.ts'], { dot: true, nocase: true });
 const coreMatch = picomatch(CORE_GLOBS, { dot: true, nocase: true });
 const engineMatch = picomatch(ENGINE_GLOBS, { dot: true, nocase: true });
 /** True for a path an engine item may change: under ENGINE_GLOBS and not CORE. */
-export const engineWritable = (path: string) => engineMatch(path) && !coreMatch(path);
+export const engineWritable = (path: string) => engineMatch(path) && !coreMatch(path) && !NEVER_ENGINE(path);
 export const isCore = (path: string) => coreMatch(path);
 
 /** The files a change may not carry: locked paths for an ordinary item; for an engine item, anything that is not an

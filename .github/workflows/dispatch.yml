@@ -40,14 +40,30 @@ jobs:
           GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
           # Not a secret: each run records whether the live site answers.
           LIVE_URL: ${{ vars.LIVE_URL }}
-      # The engine watchdog (src/watchdog.ts, core): after a run that failed too, so a bad engine release the company
-      # made to itself is reverted even when it stops the dispatcher. It runs only core code, never the engine lane's.
+  # The engine watchdog (src/watchdog.ts, core). Its own job, from a fresh checkout of main with its own install and
+  # timeout, so nothing the dispatcher ran can change it, and it still runs when the dispatcher failed or hung. It
+  # reverts a bad engine release the company made to itself.
+  watchdog:
+    needs: dispatch
+    if: always() && needs.dispatch.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Install the engine
+        working-directory: company/harness
+        run: npm ci
       - name: Engine watchdog
-        if: always() && steps.dispatch.outcome != 'skipped'
         working-directory: company/harness
         run: npx tsx src/watchdog.ts "$OUTCOME"
         env:
-          OUTCOME: ${{ steps.dispatch.outcome }}
+          OUTCOME: ${{ needs.dispatch.result }}
           NOTEBOOK_URL: ${{ secrets.NOTEBOOK_URL }}
           NOTEBOOK_POOLER_HOST: ${{ vars.NOTEBOOK_POOLER_HOST }}
           GH_APP_ID: ${{ secrets.GH_APP_ID }}

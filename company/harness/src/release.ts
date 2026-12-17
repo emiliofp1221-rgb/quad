@@ -391,8 +391,10 @@ export function makeRelease(d: ReleaseDeps) {
       return `The migrations were applied but the merge failed. #${w.id} is marked broken, an alert is posted${retryMerge ? '' : ', and a retry is queued'}. End your shift.`;
     }
     // The engine watchdog (watchdog.ts) watches an engine release for two days and reverts it if the company breaks.
-    if (w.engine) await d.sql.q("update settings set chores = chores || jsonb_build_object('engine_release', $1::jsonb) where id = 1",
-      [JSON.stringify({ sha: mergeSha, item: w.id, at: new Date().toISOString() })]).catch(() => {});
+    if (w.engine) await d.sql.q("update settings set chores = chores || jsonb_build_object('engine_release', $1::jsonb, 'watch', '{}'::jsonb) where id = 1",
+      [JSON.stringify({ sha: mergeSha, item: w.id, at: new Date().toISOString() })])
+      .catch(e => d.sql.q("insert into messages (work_item, author, kind, body) values ($1, 'engine', 'alert', $2)",
+        [w.id, `Engine release ${mergeSha.slice(0, 7)} of #${w.id} is not watched: recording it failed (${String(e).slice(0, 200)}).`]).catch(() => {}));
     return afterMerge(w, by, mergeSha, migrations.length, beat);
   };
 }
