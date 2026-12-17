@@ -83,6 +83,7 @@ export function spell(n: number): string {
 }
 
 export const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+export const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
 
 /** "one note" / "three notes", spelled — for prose. */
 export const plural = (n: number, one: string, many?: string): string =>
@@ -310,4 +311,18 @@ export const NEXT_UNDATED = {
 
 export const NEXT_ALL_DONE = {
   body: 'Everything with a date is done, and nothing is late.',
+} as const
+
+/* ------------------------------------------------------------------
+ * The roster's "Next deadline" cell when there is no upcoming date
+ * (Today, /app/students, and the public counselors page's replica).
+ * Pick the key with nextDeadlineEmpty() in caseload-signals.ts:
+ *   · noDate       nothing dated and nothing late — no round chosen yet.
+ *   · noneUpcoming everything dated has passed and the row is late; the
+ *                  Late column already says how late (#77).
+ * Sentence case; Today's ledger lowercases its first letter.
+ * ------------------------------------------------------------------ */
+export const ROSTER_NEXT_DEADLINE = {
+  noDate: 'No date set',
+  noneUpcoming: 'None upcoming',
 } as const

@@ -118,6 +118,17 @@ export function overdueCount(r: Pick<CaseloadRow, 'reqs_overdue' | 'overdue_tota
   return r.overdue_total ?? r.reqs_overdue
 }
 
+/** Which empty wording the roster's "Next deadline" cell shows, or null when
+    there is an upcoming date to show instead. `next_deadline` only ever holds
+    a date from today on, so a null on a row that counts as late means
+    "nothing upcoming", not "never dated" (#77). Keys ROSTER_NEXT_DEADLINE. */
+export function nextDeadlineEmpty(
+  r: Pick<CaseloadRow, 'next_deadline' | 'reqs_overdue' | 'overdue_total'>,
+): 'noDate' | 'noneUpcoming' | null {
+  if (r.next_deadline) return null
+  return overdueCount(r) > 0 ? 'noneUpcoming' : 'noDate'
+}
+
 /** Days since the OLDEST overdue commitment — how stale the worst of it is. */
 export function overdueDaysLate(
   r: Pick<CaseloadRow, 'overdue_oldest'>,
