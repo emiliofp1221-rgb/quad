@@ -813,10 +813,14 @@ export default function SchoolsPage() {
               {reordering ? 'Lock the order' : 'Re-rank'}
             </button>
           )}
+          {/* #73: one accent per screen. While the empty state's own Add
+              button shows, the header Add stays hidden. */}
           {editable ? (
-            <button className="btn btn-accent" onClick={() => setDialog('add')}>
-              <Plus /> Add a school
-            </button>
+            loaded && schools.length === 0 ? null : (
+              <button className="btn btn-accent" onClick={() => setDialog('add')}>
+                <Plus /> Add a school
+              </button>
+            )
           ) : canComment('schools') ? (
             <button className="btn btn-accent" onClick={() => setDialog('suggest')}>
               <Lightbulb /> Suggest

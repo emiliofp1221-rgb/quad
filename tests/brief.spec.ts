@@ -22,7 +22,7 @@ import { queueItemPath, type CaseloadRow, type ReviewQueueRow } from '../src/lib
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK,
-  COUNSELOR_DECK,
+  COUNSELOR_DECK, COUNSELOR_QUIET,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 
@@ -879,4 +879,71 @@ test('only the queue action changes when the first essay is known', () => {
   }
   expect(queueAction(withFirst).label).toBe(queueAction(without).label)
   expect(queueAction(withFirst).to).toBe(queueItemPath(qrow()))
+})
+
+/* #76: a student who has never been active (last_activity_at null, the roster's
+   "Last seen: never") was counted neither as quiet nor as behind, so Today said
+   "Everyone has touched their application" and counted them "moving without
+   you". The fixture is the report's: Ben accepted the invite and did nothing. */
+const ben = () => row({
+  workspace_id: 'ben', student_id: 'u-ben', student_name: 'Ben Okafor',
+  schools_total: 0, essays_total: 0, essays_not_started: 0, essays_drafting: 0, essays_in_review: 0,
+  last_activity_at: null,
+})
+const active = (id: string, name: string) => row({ workspace_id: id, student_id: `u-${id}`, student_name: name })
+const never = (id: string, name: string) => row({ ...ben(), workspace_id: id, student_id: `u-${id}`, student_name: name })
+const quietItem = (b: ReturnType<typeof composeCounselorBrief>) => b.items.find((i) => i.eyebrow === 'The quiet')!
+
+test('#76 the quiet item names a never-active student instead of claiming everyone is active', () => {
+  const b = composeCounselorBrief(cbase({ rows: [active('a', 'Ana Ruiz'), ben(), active('c', 'Cal Ng')] }))
+  const q = quietItem(b)
+  expect(q.done).not.toBe(true)
+  expect(q.body.join('')).toBe(COUNSELOR_QUIET.notStarted('Ben', 1))
+  expect(q.action).toEqual({ label: 'See the roster', to: '/app/students' })
+})
+
+test('#76 never-active names follow the quiet pattern: two names, then "and N others"', () => {
+  const two = composeCounselorBrief(cbase({ rows: [active('a', 'Ana Ruiz'), ben(), never('d', 'Dee Park')] }))
+  expect(quietItem(two).body.join('')).toBe(COUNSELOR_QUIET.notStarted(andList(['Ben', 'Dee']), 2))
+  const four = composeCounselorBrief(cbase({
+    rows: [ben(), never('d', 'Dee Park'), never('e', 'Eli Moss'), never('f', 'Fay Lin')],
+  }))
+  expect(quietItem(four).body.join('')).toBe(COUNSELOR_QUIET.notStarted(`${andList(['Ben', 'Dee'])} and ${plural(2, 'other')}`, 4))
+})
+
+test('#76 invariant: "everyone has touched" never appears while a row has no activity', () => {
+  const variants = [
+    [ben()],
+    [ben(), active('a', 'Ana Ruiz')],
+    [urgent('u', 'Uma Lee'), ben(), active('c', 'Cal Ng')],
+    [never('x', 'Xi Wu'), urgent('u', 'Uma Lee')],
+    [row({ ...urgent('u', 'Uma Lee'), last_activity_at: null })],
+  ]
+  for (const rows of variants) {
+    for (const queueLength of [0, 3]) {
+      const b = composeCounselorBrief(cbase({ rows, queueLength }))
+      const all = [b.headline, b.deck, ...b.items.map((i) => i.body.join(''))].join(' ')
+      expect(all).not.toContain(COUNSELOR_QUIET.allTouched)
+      expect(quietItem(b).done).not.toBe(true)
+    }
+  }
+})
+
+test('#76 the deck leaves never-active students out of "moving without you"', () => {
+  // The report: one student behind, Ben never active, one active.
+  const b = composeCounselorBrief(cbase({ rows: [urgent('u', 'Uma Lee'), ben(), active('c', 'Cal Ng')] }))
+  expect(b.deck.endsWith(`${COUNSELOR_DECK.queueClear}, and ${COUNSELOR_DECK.othersMoving(1)}.`)).toBe(true)
+  // Only Ben besides the lead: no "other N students" clause at all (#45 rule).
+  const solo = composeCounselorBrief(cbase({ rows: [urgent('u', 'Uma Lee'), ben()], queueLength: 2 }))
+  badDeck(solo.deck)
+  expect(solo.deck.endsWith(`${COUNSELOR_DECK.queueSits(2)}.`)).toBe(true)
+})
+
+test('#76 a caseload where everyone was active within 14 days keeps the done item and the deck', () => {
+  const b = composeCounselorBrief(cbase({ rows: [active('a', 'Ana Ruiz'), active('c', 'Cal Ng')] }))
+  const q = quietItem(b)
+  expect(q.done).toBe(true)
+  expect(q.body).toEqual([COUNSELOR_QUIET.allTouched])
+  const d = composeCounselorBrief(cbase({ rows: [urgent('u', 'Uma Lee'), active('a', 'Ana Ruiz'), active('c', 'Cal Ng')] }))
+  expect(d.deck.endsWith(`${COUNSELOR_DECK.queueClear}, and ${COUNSELOR_DECK.othersMoving(2)}.`)).toBe(true)
 })

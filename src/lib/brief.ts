@@ -20,7 +20,7 @@
  * selected by arithmetic. See that file for the voice rules.
  */
 import {
-  andList, cap, conditions, COUNSELOR_DECK, decayed, FLOURISH, flourishAllowed, pick, plural,
+  andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_QUIET, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO,
   spell, todayKey, TURNS,
 } from './brief-copy'
@@ -692,6 +692,10 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     .sort((a, b) => b.rank - a.rank)
   const watching = scored.filter((s) => s.triage.level === 'watch')
   const quietOnes = scored.filter((s) => (s.quiet ?? 0) >= 14)
+  // #76: never active (the roster's "Last seen: never"). Not "quiet for a
+  // fortnight", but not active either: they can't be called "moving" or
+  // "touched their application".
+  const neverActive = scored.filter((s) => s.quiet === null)
   const lateItems = scored.reduce((n, s) => n + s.late, 0)
   const studentsAsking = input.rows.filter((r) => r.my_pending_requests > 0).length
   const lead = needy[0]
@@ -775,17 +779,27 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       ],
       action: { label: 'See the roster', to: '/app/students' },
     })
+  } else if (neverActive.length > 0) {
+    const names = neverActive.slice(0, 2).map((q) => firstNameOf(q.row.student_name))
+    const who = `${andList(names)}${neverActive.length > 2 ? ` and ${plural(neverActive.length - 2, 'other')}` : ''}`
+    items.push({
+      lane: 'shape',
+      eyebrow: 'The quiet',
+      body: [COUNSELOR_QUIET.notStarted(who, neverActive.length)],
+      action: { label: 'See the roster', to: '/app/students' },
+    })
   } else {
     items.push({
       lane: 'shape',
       eyebrow: 'The quiet',
       done: true,
-      body: ['Nobody has gone dark. Everyone has touched their application in the last fortnight.'],
+      body: [COUNSELOR_QUIET.allTouched],
       action: { label: 'See the roster', to: '/app/students' },
     })
   }
 
-  const calm = input.rows.length - needy.length
+  // #76: "moving without you" needs movement — a never-active student is not it.
+  const calm = scored.filter((s) => s.triage.level !== 'urgent' && s.quiet !== null).length
   let headline: string
   let deck: string
   if (lead) {

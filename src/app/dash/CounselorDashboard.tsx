@@ -12,12 +12,13 @@ import {
   daysSince,
   overdueCount,
   overdueDaysLate,
+  nextDeadlineEmpty,
   type CaseloadFilter,
   type RiskLevel,
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
-import { plural, todayKey } from '../../lib/brief-copy'
+import { ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
 import { cls, fmtDate } from '../../lib/utils'
 import { EmptyState, Spinner } from '../../components/ui'
 import { BriefIndex, Dateline, Prose, lastFlourishOn } from './BriefParts'
@@ -381,7 +382,9 @@ export default function CounselorDashboard() {
                           <span className="u-xs u-faint u-truncate">{r.next_deadline_title}</span>
                         </span>
                       ) : (
-                        <span className="u-xs u-faint">no date set</span>
+                        <span className="u-xs u-faint">
+                          {lowerFirst(ROSTER_NEXT_DEADLINE[nextDeadlineEmpty(r) ?? 'noDate'])}
+                        </span>
                       )}
                     </td>
                     <td><LastSeen ts={r.last_activity_at} /></td>
