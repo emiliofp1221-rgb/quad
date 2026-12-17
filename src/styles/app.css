@@ -4854,20 +4854,6 @@ a.aw-box:hover {
    scrolls inside .table-scroll, whose edge shadow then says so (#72). */
 .aid-costs { min-width: 720px; }
 
-/* ...except that the shadow never painted here: de-carding (`.psheet > .card`,
-   below) sets `background: none`, which wipes .table-scroll's shadow layers
-   too. Put them back for this table only, with the covers in the sheet's own
-   colour (--paper), since the de-carded section has no card fill. Same layers
-   as .table-scroll in ui.css. */
-.psheet > .card.table-scroll.aid-costs-scroll {
-  background:
-    linear-gradient(to right, var(--paper) 30%, transparent) left center / 24px 100% no-repeat local,
-    linear-gradient(to left, var(--paper) 30%, transparent) right center / 24px 100% no-repeat local,
-    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.11), transparent) left center / 11px 100%
-      no-repeat scroll,
-    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.11), transparent) right center / 11px
-      100% no-repeat scroll;
-}
 .roster .chip { white-space: nowrap; }
 
 /* ============================================================
@@ -6225,6 +6211,25 @@ a.aw-box:hover {
   transform: none;
   box-shadow: none;
   background: var(--surface-sunken);
+}
+
+/* A table card keeps its scroll shadows. The `background: none` above is more
+   specific than .table-scroll (ui.css), so without this every `card
+   table-scroll` in a sheet lost its shadow layers and an overflowing table
+   (Aid costs, the Materials vault) gave no sign that it scrolled (#72, #83).
+   Same layers as .table-scroll, but the covers are --paper, the colour the
+   sheet paints behind a de-carded card. Placed after the de-carding rules so it
+   also wins the (0,3,0) ties with `.psheet > section > .card` and
+   `.psheet .card .card`. */
+.psheet .card.table-scroll,
+.psheet .card.table-scroll:hover {
+  background:
+    linear-gradient(to right, var(--paper) 30%, transparent) left center / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--paper) 30%, transparent) right center / 24px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.11), transparent) left center / 11px 100%
+      no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.11), transparent) right center / 11px
+      100% no-repeat scroll;
 }
 
 /* The one exception: the pile is a tray, not a card — it is the page's single
