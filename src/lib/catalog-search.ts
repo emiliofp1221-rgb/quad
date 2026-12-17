@@ -35,19 +35,53 @@ export function searchTokens(term: string): string[] {
     them should not lift a row above one that matched something meaningful. */
 const WEAK_TOKENS = new Set(['university', 'college', 'the', 'of', 'at', 'state', 'institute'])
 
+/* ---------- "UC <campus>" (#94) ----------
+
+   California students name nine campuses "UC Davis", "UC Santa Cruz"…, but the
+   catalog files them as "University of California Davis" or
+   "University of California-Santa Cruz". "uc" is in none of those words, only
+   inside others (B-uc-knell, Bar-uc-h, Kent-uc-ky), so a leading "UC" is read
+   as the words it stands for, for fetching and ranking alike. */
+const LEADING_UC = /^\s*uc\s+(?=\S)/i
+
+/** `term` with a leading "UC " spelled out as "University of California ",
+    and its spaces tidied to one between words; any other term is unchanged. */
+export function expandShortForms(term: string): string {
+  return LEADING_UC.test(term)
+    ? term.replace(LEADING_UC, 'University of California ').trim().replace(/\s+/g, ' ')
+    : term
+}
+
+/** Lower case, with every run of punctuation or space as one space, so
+    "University of California-Santa Cruz" reads like what a student types. */
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}&']+/gu, ' ')
+    .trim()
+
 export function scoreCatalogMatch(name: string, term: string, tier: string | null): number {
-  const n = name.toLowerCase()
-  const t = term.trim().toLowerCase()
-  const tokens = searchTokens(term)
+  const expanded = expandShortForms(term)
+  const raw = name.toLowerCase()
+  const n = words(name)
+  const t = words(expanded)
+  const tokens = searchTokens(expanded)
   let score = 0
 
-  if (n === t) score += 1000
+  // The name exactly as typed still beats one that differs only in punctuation.
+  if (raw === expanded.trim().toLowerCase()) score += 1001
+  else if (n === t) score += 1000
   else if (n.startsWith(t)) score += 400
   else if (n.includes(t)) score += 250
 
-  const hit = tokens.filter((tok) => n.includes(tok))
-  if (tokens.length > 0 && hit.length === tokens.length) score += 150
-  for (const tok of hit) score += WEAK_TOKENS.has(tok) ? 8 : 45
+  // A word counts in full only where a word of the name starts with it; inside
+  // a word ("uc" in Bucknell) it is barely a signal (#94).
+  const padded = ` ${n}`
+  const atStart = tokens.filter((tok) => padded.includes(` ${words(tok)}`))
+  const inside = tokens.filter((tok) => !atStart.includes(tok) && raw.includes(tok))
+  if (tokens.length > 0 && atStart.length === tokens.length) score += 150
+  for (const tok of atStart) score += WEAK_TOKENS.has(tok) ? 8 : 45
+  score += inside.length * 2
 
   // The curated rows are the ones a student means; a branch campus is a real
   // answer, just rarely the first one.
@@ -165,9 +199,12 @@ export const RESULT_LIMIT = 14
 /** An ilike pattern for "name starts with the typed term". `%`, `_`, `*`
     (PostgREST's alias for `%`) and `\` are wildcard or escape syntax; each one
     becomes `_`, which matches any single character, so the literal name still
-    matches and the term can't widen the search. */
+    matches and the term can't widen the search. Each space becomes `_` too, one
+    for one (some catalog names hold two spaces in a row), so
+    "University of California Santa Cruz" also finds the catalog's
+    "University of California-Santa Cruz" (#94). */
 export function prefixPattern(term: string): string {
-  return `${term.trim().replace(/[%_*\\]/g, '_')}%`
+  return `${term.trim().replace(/[%_*\\\s]/g, '_')}%`
 }
 
 /** The rows worth ranking for `term`: names that start with it, plus names
@@ -177,12 +214,15 @@ export async function fetchCatalogCandidates(
   term: string,
 ): Promise<CatalogSchool[]> {
   const trimmed = term.trim()
-  const tokens = searchTokens(trimmed)
+  // Words and prefix use "UC …" spelled out (#94); the short-name list below
+  // is still matched on what was typed.
+  const spelled = expandShortForms(trimmed)
+  const tokens = searchTokens(spelled)
   let wide = client.from('schools_catalog').select('*')
   wide =
     tokens.length > 0
       ? wide.or(tokens.map((tok) => `name.ilike.%${tok}%`).join(','))
-      : wide.ilike('name', `%${prefixPattern(trimmed)}`)
+      : wide.ilike('name', `%${prefixPattern(spelled)}`)
   // A short name's rows are fetched by unitid in a request of their own, so no
   // row limit on the name requests can drop them (#62). Not sent otherwise.
   const ids = aliasUnitids(trimmed)
@@ -194,7 +234,7 @@ export async function fetchCatalogCandidates(
     client
       .from('schools_catalog')
       .select('*')
-      .ilike('name', prefixPattern(trimmed))
+      .ilike('name', prefixPattern(spelled))
       .order('name')
       .limit(CANDIDATE_LIMIT),
     wide
