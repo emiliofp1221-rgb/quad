@@ -1,0 +1,17 @@
+/**
+ * Words on the Schools list and the School page that screen readers need in
+ * the DOM, not only in a data-tip tooltip (#86). No Supabase import, so specs
+ * can load it.
+ */
+
+/** Labels for the figures on an Add-school search result. Also the tooltip text. */
+export const SCHOOL_RESULT_STAT_LABELS = {
+  acceptance: 'Acceptance rate',
+  sat: 'SAT mid-50%',
+} as const
+
+/** Accessible name of the button that opens a requirement for editing. */
+export const editRequirementLabel = (title: string) => `Edit ${title}`
+
+/** Tooltip on that button (visual only; the accessible name comes from editRequirementLabel). */
+export const EDIT_REQUIREMENT_TIP = 'Edit this requirement'
