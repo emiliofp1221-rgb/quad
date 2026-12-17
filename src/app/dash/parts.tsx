@@ -22,6 +22,7 @@ import {
   daysUntil,
   daysSince,
   type CaseloadRow,
+  queueItemPath,
   type ReviewQueueRow,
   type RiskLevel,
 } from '../../lib/caseload'
@@ -286,7 +287,7 @@ export function QueueItem({ row }: { row: ReviewQueueRow }) {
   const over = row.word_limit !== null && row.word_count > row.word_limit
   return (
     <Link
-      to={`/app/students/${row.workspace_id}/essay/${row.essay_id}${row.draft_id ? `?v=${row.draft_id}` : ''}`}
+      to={queueItemPath(row)}
       className="queue-item"
     >
       <div className="queue-main">

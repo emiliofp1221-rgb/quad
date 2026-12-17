@@ -18,7 +18,7 @@ import {
   listBalance, shortName,
   type BriefInput, type CounselorBriefInput,
 } from '../src/lib/brief'
-import type { CaseloadRow } from '../src/lib/caseload-signals'
+import { queueItemPath, type CaseloadRow, type ReviewQueueRow } from '../src/lib/caseload-signals'
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK,
@@ -810,6 +810,75 @@ test('calm students are still counted exactly when some are not behind', async (
       expect(b.deck).not.toMatch(/\bzero\b/i)
     }
   }
+})
+
+/* ---------------- #75: "Read in order" opens the first essay waiting ----------------
+   The queue item's action used to point at /app/students, the roster, where no
+   essay is on screen. It now points at the first row of the same review queue
+   that "Waiting on you" lists, through the one shared path builder
+   queueItemPath() that QueueItem also uses. */
+
+const qrow = (over: Partial<ReviewQueueRow> = {}): ReviewQueueRow => ({
+  essay_id: 'e1', workspace_id: 'w1', workspace_name: 'Jordan', student_name: 'Jordan Reyes',
+  title: 'Why Tufts?', prompt: '', kind: 'supplement', word_limit: 150, word_count: 120,
+  school_name: 'Tufts University', draft_id: 'd1', draft_number: 2, draft_status: 'awaiting_feedback',
+  requested: true, requested_at: '2026-10-12T09:00:00Z', requested_note: null, open_comments: 0,
+  last_edited_at: null, due_date: null,
+  ...over,
+})
+
+const queueAction = (b: ReturnType<typeof composeCounselorBrief>) =>
+  b.items.find((i) => i.lane === 'work')!.action!
+
+test('queueItemPath builds the essay review URL, with ?v= only when there is a draft', () => {
+  expect(queueItemPath(qrow())).toBe('/app/students/w1/essay/e1?v=d1')
+  expect(queueItemPath(qrow({ draft_id: null }))).toBe('/app/students/w1/essay/e1')
+})
+
+test('"Read in order" as the spotlight opens the first essay in the queue', () => {
+  const queue = [qrow({ essay_id: 'first', workspace_id: 'wa', draft_id: 'dx' }), qrow({ essay_id: 'second' })]
+  // A calm roster: the queue is the lead, so its action is the spotlight button.
+  const b = composeCounselorBrief(cbase({ queueLength: queue.length, askedOfMe: 1, firstInQueue: queue[0] }))
+  const a = queueAction(b)
+  expect(a.spotlight).toBe(true)
+  expect(a.to).toBe(queueItemPath(queue[0]))
+  expect(a.to).not.toBe('/app/students')
+})
+
+test('"Read in order" as a plain link opens the first essay too', () => {
+  const first = qrow({ draft_id: null })
+  const b = composeCounselorBrief(cbase({
+    rows: [row({ reqs_overdue: 0, overdue_total: 2, overdue_oldest: '2026-10-09' })],
+    queueLength: 1, askedOfMe: 1, firstInQueue: first,
+  }))
+  const a = queueAction(b)
+  // The behind student took the spotlight; the queue is the plain golink.
+  expect(a.spotlight).toBe(false)
+  expect(a.to).toBe(queueItemPath(first))
+  expect(a.to).toBe('/app/students/w1/essay/e1')
+})
+
+test('an empty queue still sends the counselor to the roster', () => {
+  const b = composeCounselorBrief(cbase({ queueLength: 0, firstInQueue: null }))
+  const item = b.items.find((i) => i.lane === 'work')!
+  expect(item.done).toBe(true)
+  expect(item.action!.to).toBe('/app/students')
+})
+
+test('only the queue action changes when the first essay is known', () => {
+  const rows = [
+    row({ workspace_id: 'a', student_name: 'A A', overdue_total: 1, overdue_oldest: '2026-10-09' }),
+    row({ workspace_id: 'b', student_name: 'B B', last_activity_at: '2026-09-01T09:00:00Z' }),
+  ]
+  const without = composeCounselorBrief(cbase({ rows, queueLength: 2, askedOfMe: 1 }))
+  const withFirst = composeCounselorBrief(cbase({ rows, queueLength: 2, askedOfMe: 1, firstInQueue: qrow() }))
+  expect(withFirst.headline).toBe(without.headline)
+  expect(withFirst.deck).toBe(without.deck)
+  for (const lane of ['people', 'shape'] as const) {
+    expect(withFirst.items.find((i) => i.lane === lane)).toEqual(without.items.find((i) => i.lane === lane))
+  }
+  expect(queueAction(withFirst).label).toBe(queueAction(without).label)
+  expect(queueAction(withFirst).to).toBe(queueItemPath(qrow()))
 })
 
 /* #76: a student who has never been active (last_activity_at null, the roster's
