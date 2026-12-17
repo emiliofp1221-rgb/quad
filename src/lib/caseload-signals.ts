@@ -94,6 +94,12 @@ export function queueItemPath(row: Pick<ReviewQueueRow, 'workspace_id' | 'essay_
   return `/app/students/${row.workspace_id}/essay/${row.essay_id}${row.draft_id ? `?v=${row.draft_id}` : ''}`
 }
 
+/** One student's Messages (#91). The route adopts the workspace only when the
+    user is a member of it, then forwards to /app/chat. */
+export function studentChatPath(wsId: string): string {
+  return `/app/students/${wsId}/chat`
+}
+
 /* ---------- derived signals ---------- */
 
 export function readinessPct(r: CaseloadRow): number {
