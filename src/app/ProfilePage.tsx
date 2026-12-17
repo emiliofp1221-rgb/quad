@@ -613,7 +613,7 @@ export default function ProfilePage() {
               <span className="school-rank u-tabular" style={{ fontSize: 'var(--text-md)' }}>
                 {i + 1}
               </span>
-              <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="entry-text">
                 <div className="u-row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <strong>{e.title}</strong>
                   {e.organization && <span className="u-sm u-muted">· {e.organization}</span>}
@@ -629,7 +629,7 @@ export default function ProfilePage() {
                 </div>
               </div>
               {editable && (
-                <span className="u-row" style={{ gap: 2 }}>
+                <span className="entry-tools">
                   <button className="btn-icon" aria-label={ENTRY_ROW_NAMES.moveUp(e.title, kind)} disabled={i === 0} onClick={() => moveEntry(e, -1)}>
                     <ArrowUp />
                   </button>
