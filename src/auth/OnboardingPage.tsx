@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   BackpackIcon,
@@ -15,7 +15,7 @@ import { useWorkspace } from '../lib/workspace-context'
 import { createInvite, inviteLink, parseInviteToken } from '../lib/invites'
 import { counselorInviteLink, createCounselorInvite, listCounselorInvites } from '../lib/billing'
 import { QuadMark } from '../components/QuadMark'
-import { PAGE_TITLES, WORKSPACE_CREATE_FAILED } from '../lib/auth-copy'
+import { COUNSELOR_INVITE_NAME, PAGE_TITLES, WORKSPACE_CREATE_FAILED } from '../lib/auth-copy'
 import { ROLE_LABELS, roleWithArticle } from '../lib/permissions'
 import { usePageTitle } from '../lib/usePageTitle'
 import { Spinner, useToast } from '../components/ui'
@@ -55,7 +55,12 @@ export default function OnboardingPage() {
   // Bumped on every failed paste so the alert's content remounts and a screen
   // reader speaks the same message again (AuthForm's errorSeq pattern).
   const [pasteErrorSeq, setPasteErrorSeq] = useState(0)
-  const [cLinks, setCLinks] = useState<Array<{ id?: string; url: string }>>([])
+  // A counselor's student invite links. `name` is the invite's label (or, for
+  // one made in the "Add a student" dialog, its email); only the counselor sees it (#78).
+  const [cLinks, setCLinks] = useState<Array<{ id?: string; url: string; name?: string }>>([])
+  const [cName, setCName] = useState('')
+  const cNameRef = useRef<HTMLInputElement>(null)
+  const cNameHintId = useId()
   // Each step swaps the whole card, so the control that had focus disappears.
   // A step the person moved to gets focus on its heading, so a screen reader
   // announces the new step and Tab continues from inside it. Loading the page,
@@ -119,7 +124,11 @@ export default function OnboardingPage() {
         setCLinks(
           invs
             .filter((i) => i.status === 'pending')
-            .map((i) => ({ id: i.id, url: counselorInviteLink(i.token) })),
+            .map((i) => ({
+              id: i.id,
+              url: counselorInviteLink(i.token),
+              name: i.label?.trim() || i.student_email || undefined,
+            })),
         ),
       )
       .catch(() => {})
@@ -132,18 +141,25 @@ export default function OnboardingPage() {
     goToStep(1)
   }
 
-  async function makeCounselorInvite() {
+  async function makeCounselorInvite(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
     setBusy(true)
+    // Never an email here: a first name or initials is enough (#78, counsel).
+    const name = cName.trim() || undefined
     try {
-      const { token } = await createCounselorInvite()
+      const { token } = await createCounselorInvite(undefined, name)
       const url = counselorInviteLink(token)
-      setCLinks((l) => [{ url }, ...l])
+      setCLinks((l) => [{ url, name }, ...l])
+      setCName('')
       await navigator.clipboard.writeText(url).catch(() => {})
       toast('Invite link copied — send it to your student')
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not create the invite')
     } finally {
       setBusy(false)
+      // Ready for the next student's name (or a retry, which keeps what was typed).
+      cNameRef.current?.focus()
     }
   }
 
@@ -340,20 +356,42 @@ export default function OnboardingPage() {
               dashboard. Counselors are free at least through the 2026–27 application season.
             </p>
             <div className="u-stack">
-              <button
-                className="btn btn-primary btn-lg"
-                onClick={makeCounselorInvite}
-                disabled={busy}
-              >
-                <Briefcase /> {cLinks.length ? 'Create another invite link' : 'Create a student invite link'}
-              </button>
+              <form className="u-stack" onSubmit={makeCounselorInvite}>
+                <label className="field">
+                  <span className="field-label">{COUNSELOR_INVITE_NAME.label}</span>
+                  <input
+                    ref={cNameRef}
+                    className="input"
+                    value={cName}
+                    maxLength={80}
+                    autoComplete="off"
+                    aria-describedby={cNameHintId}
+                    onChange={(e) => setCName(e.target.value)}
+                  />
+                  <span className="field-hint" id={cNameHintId}>
+                    {COUNSELOR_INVITE_NAME.hint}
+                  </span>
+                </label>
+                <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>
+                  <Briefcase /> {cLinks.length ? 'Create another invite link' : 'Create a student invite link'}
+                </button>
+              </form>
               {cLinks.map((l, i) => (
-                <div className="invite-link-row" key={l.id ?? i}>
-                  <span className="chip chip-neutral">Student</span>
+                <div className="invite-link-row" key={l.id ?? `${i}-${l.url}`}>
+                  {l.name ? (
+                    <span className="chip chip-neutral invite-link-name" title={l.name}>
+                      {l.name}
+                    </span>
+                  ) : (
+                    <span className="chip chip-neutral">{COUNSELOR_INVITE_NAME.fallback}</span>
+                  )}
                   <code>{l.url}</code>
                   <button
+                    type="button"
                     className="btn-icon"
-                    aria-label="Copy link"
+                    aria-label={
+                      l.name ? COUNSELOR_INVITE_NAME.copyLinkFor(l.name) : COUNSELOR_INVITE_NAME.copyLink
+                    }
                     onClick={() => {
                       navigator.clipboard.writeText(l.url)
                       toast('Copied')
