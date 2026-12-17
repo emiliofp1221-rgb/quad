@@ -86,6 +86,14 @@ export interface ReviewQueueRow {
   due_date: string | null
 }
 
+/** Where one review-queue row opens: the essay's review screen, on the draft
+    that is waiting when there is one. The one source for this URL: QueueItem
+    ("Waiting on you") and the counselor brief's "Read in order" both use it,
+    so the brief's first essay and the list's first row can't disagree (#75). */
+export function queueItemPath(row: Pick<ReviewQueueRow, 'workspace_id' | 'essay_id' | 'draft_id'>): string {
+  return `/app/students/${row.workspace_id}/essay/${row.essay_id}${row.draft_id ? `?v=${row.draft_id}` : ''}`
+}
+
 /* ---------- derived signals ---------- */
 
 export function readinessPct(r: CaseloadRow): number {
