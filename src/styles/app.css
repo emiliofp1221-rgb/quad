@@ -3711,6 +3711,34 @@ a.aw-box:hover {
   border-left: 4px solid var(--line);
 }
 
+/* "Commit to {school}" (#69): a long school name wraps inside the card
+   instead of running past it. Scoped here so no other .btn changes.
+   One line stays 30px (34px on touch), like .btn-sm; the Flag sits on
+   the first line when the label wraps. */
+.decision-commit.btn {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 4px; /* + 1px border + 20px line = 30px */
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.decision-commit.btn svg {
+  margin-top: 2.5px; /* (20px line - 15px icon) / 2 */
+}
+
+@media (pointer: coarse) {
+  .decision-commit.btn {
+    min-height: 34px;
+    padding-block: 6px;
+  }
+}
+
 .decision-card.dec-accepted {
   border-left-color: var(--moss);
 }
