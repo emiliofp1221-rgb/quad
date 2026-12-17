@@ -17,6 +17,8 @@ import {
 import { CounselorDesk } from './CounselorDesk'
 import { useReveal } from './useReveal'
 import { COUNSELOR_FREE_THROUGH, PRICING, money } from '../lib/billing-prices'
+import { ROSTER_NEXT_DEADLINE, lowerFirst } from '../lib/brief-copy'
+import { nextDeadlineEmpty } from '../lib/caseload-signals'
 
 /**
  * For counselors — rebuilt on the `ed-*` edition shell (2026-07-31), off the
@@ -400,7 +402,8 @@ export default function CounselorsMarketing() {
                     is the sum of the To-read column; Marcus is the lead, so the
                     headline takes its short branch — the long one is only
                     composed when the lead has an upcoming deadline, and his row
-                    says "no date set". */}
+                    has none: everything dated is past, so it reads "none
+                    upcoming" (#77). */}
                 <div className="dateline">
                   <span>Wednesday, October 21, 2026 — busy but fair</span>
                   <span className="season">Early Decision in eleven days</span>
@@ -478,6 +481,7 @@ export default function CounselorsMarketing() {
                           status="needs you"
                           tone="st-need"
                           why="four things past due"
+                          late={4}
                           done={2}
                           total={9}
                           read={1}
@@ -1005,8 +1009,10 @@ function RosterRow(props: {
   done: number
   total: number
   read: number
-  /** Absent = the app's "no date set" — `next_deadline` is nullable. */
+  /** Absent = no upcoming date — `next_deadline` is nullable. */
   date?: string
+  /** Things past their date; with no `date`, picks the app's empty wording. */
+  late?: number
   what?: string
   soon?: boolean
 }) {
@@ -1054,7 +1060,17 @@ function RosterRow(props: {
             <span className="u-xs u-faint u-truncate">{props.what}</span>
           </span>
         ) : (
-          <span className="u-xs u-faint">no date set</span>
+          <span className="u-xs u-faint">
+            {lowerFirst(
+              ROSTER_NEXT_DEADLINE[
+                nextDeadlineEmpty({
+                  next_deadline: props.date ?? null,
+                  reqs_overdue: 0,
+                  overdue_total: props.late ?? 0,
+                }) ?? 'noDate'
+              ],
+            )}
+          </span>
         )}
       </td>
     </tr>
