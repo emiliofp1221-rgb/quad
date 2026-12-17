@@ -11,15 +11,18 @@ import { LEGAL_DOC_TITLES, LEGAL_TITLES } from '../lib/legal-copy'
  * - No response-time or turnaround promise, and no SOPIPA, FERPA or DPA position.
  * - #13 (Google sign-in skips the 13+ record) is not live: don't say every account
  *   has a recorded age confirmation until it is.
- * - #12 (export completeness) is not live: "what export leaves out" is written
- *   from EXPORT_TABLES in src/lib/account.ts. Update it when that list changes.
+ * - "Downloading your data" is written from src/lib/exportTables.ts (#68).
+ *   EXPORT_TABLES, ACCOUNT_TABLES and OWN_ROWS_EXPORTS are in the download;
+ *   every EXPORT_EXCLUDED entry except essay_docs (its text is exported), any
+ *   personal table in no list, and uploaded file contents need a "leaves out"
+ *   bullet. Update the section whenever any of those lists changes.
  * - CEO amended condition 4 (2026-12-12): name one monitored contact channel, or
  *   say plainly that none exists yet. None does, so the "Your data" section points
  *   to the Settings tools and says there is no other way to ask. Never add an
  *   address, form or placeholder until counsel confirms a channel someone reads.
  */
 
-const UPDATED = '2026-12-12'
+const UPDATED = '2026-12-17'
 
 const SUMMARY = [
   'There are no ads in Quad, and we don’t sell your data.',
@@ -210,20 +213,28 @@ const SECTIONS: LegalSection[] = [
         <p>
           In <strong>Settings</strong>, open <strong>Your data</strong> and choose{' '}
           <strong>Download my data</strong>. You get one file with your profile and the workspaces
-          you belong to, including schools, essays and their drafts and versions, comments, to-dos,
-          deadlines, your academic profile, activities, recommenders, scholarships, decisions and
+          you belong to, including schools, essays and their drafts and versions, essay review
+          requests, comments, notes, conversations and their messages, to-dos, deadlines, your
+          academic profile, courses and grades, test scores, activities, recommenders, brag sheets,
+          scholarships, cost and aid figures, decisions, your workspace’s spelling dictionary and
           notifications.
+        </p>
+        <p>
+          It also includes your notification settings, when you last opened each essay and read
+          each conversation, and your own paid plans and your Stripe customer reference.
         </p>
         <p>The download doesn’t include everything yet. Right now it leaves out:</p>
         <ul>
-          <li>notes and chat messages</li>
-          <li>courses and grades, and test scores</li>
-          <li>brag sheets</li>
-          <li>cost and aid figures</li>
-          <li>essay review requests and your workspace’s spelling dictionary</li>
-          <li>your notification settings and billing records</li>
-          <li>when people last opened essays and the chat</li>
+          <li>when other people last opened essays and conversations</li>
+          <li>
+            your workspace’s plan status and who pays for it, and billing records for plans paid
+            for by someone else
+          </li>
+          <li>a record of billing actions taken on plans</li>
           <li>counselor seat links, and invites counselors have sent to new students</li>
+          <li>
+            if you signed in with Google, the record of when you confirmed you’re 13 or older
+          </li>
           <li>
             the contents of uploaded files, which are listed by name only. You can download each
             file from Materials.
