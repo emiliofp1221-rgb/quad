@@ -102,9 +102,10 @@ const SECTIONS: LegalSection[] = [
             can see an essay can see when others last opened it.
           </li>
           <li>
-            <strong>Your age confirmation.</strong> When you create an account with email and
-            password, the sign-up form asks you to confirm you’re 13 or older, and Quad records
-            that you did.
+            <strong>Your age confirmation.</strong> Quad records that you confirmed you’re 13 or
+            older. When you create an account with email and password, the sign-up form asks you.
+            When you sign in with Google, Quad asks once after your first sign-in and records when
+            you confirmed.
           </li>
           <li>
             <strong>Billing.</strong> If you pay for Quad Plus or a counselor plan, Quad keeps your
@@ -267,8 +268,9 @@ const SECTIONS: LegalSection[] = [
     heading: 'Age',
     body: (
       <p>
-        Quad is for people 13 or older. The sign-up form asks you to confirm your age before you
-        create an account.
+        Quad is for people 13 or older. When you create an account with email and password, the
+        sign-up form asks you to confirm your age. When you sign in with Google, Quad asks once,
+        after your first sign-in and before you can use Quad.
       </p>
     ),
   },
