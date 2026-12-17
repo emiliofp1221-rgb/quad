@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, chmod, readFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, chmod, readFile, symlink, rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,14 +138,20 @@ describe('realGitHub API', () => {
 });
 
 describe('isDirty (#55)', () => {
-  it('ignores untracked files under locked paths and nothing else', () => {
+  it('ignores working-copy differences under locked paths and nothing else', () => {
     expect(isDirty('')).toBe(false);
     expect(isDirty('?? .github/workflows/outsiders.yml\0')).toBe(false);
     expect(isDirty('?? company/harness/src/old.ts\0?? .claude/x.json\0')).toBe(false);
     expect(isDirty('?? .GitHub/workflows/x.yml\0')).toBe(false);
     expect(isDirty('?? .github/workflows/outsiders.yml\0?? src/new.ts\0')).toBe(true);
-    expect(isDirty(' M .github/workflows/ci.yml\0')).toBe(true);
-    expect(isDirty(' D .github/workflows/ci.yml\0')).toBe(true);
+    // The frozen read-only mount after a merge brought main's workflows in: main edited ci.yml and added wake.yml.
+    expect(isDirty(' M .github/workflows/ci.yml\0 D .github/workflows/wake.yml\0')).toBe(false);
+    expect(isDirty(' M company/harness/src/shift.ts\0')).toBe(false);
+    // Staged, or outside a locked path, still counts.
+    expect(isDirty('M  .github/workflows/ci.yml\0')).toBe(true);
+    expect(isDirty('MM .github/workflows/ci.yml\0')).toBe(true);
+    expect(isDirty(' M .github/workflows/ci.yml\0 M src/a.ts\0')).toBe(true);
+    expect(isDirty(' M src/.github/x.yml\0')).toBe(true);
     expect(isDirty('M  src/a.ts\0')).toBe(true);
     // A rename's second field is the original path, not an entry of its own.
     expect(isDirty('R  src/b.ts\0?? .github/x.yml\0')).toBe(true);
@@ -238,6 +244,24 @@ describe('realGitHub git', () => {
     expect(local.dirty).toBe(false);
     expect(local.files.map(f => f.path)).toEqual(['a.ts']);
     await writeFile(join(r.work, 'b.ts'), 'export const b = 1;\n');
+    expect((await gh.localChanges()).dirty).toBe(true);
+  });
+
+  it('#55: after a merge, workflows from main differing from the frozen read-only .github are not uncommitted work', async () => {
+    const r = await repos();
+    g(r.work, 'checkout', '--quiet', '-b', 'w/55-merged');
+    await mkdir(join(r.work, '.github/workflows'), { recursive: true });
+    await writeFile(join(r.work, '.github/workflows/ci.yml'), 'name: ci v2\n');
+    await writeFile(join(r.work, '.github/workflows/wake.yml'), 'name: wake\n');
+    await writeFile(join(r.work, 'a.ts'), 'export const a = 1;\n');
+    g(r.work, 'add', '.');
+    g(r.work, 'commit', '--quiet', '-m', 'merge main');
+    // The mount still shows the branch's own version: ci.yml older, wake.yml absent.
+    await writeFile(join(r.work, '.github/workflows/ci.yml'), 'name: ci v1\n');
+    await rm(join(r.work, '.github/workflows/wake.yml'));
+    const gh = realGitHub({ ...opts, harnessGitDir: r.harness, workDir: r.work, remoteUrl: r.origin, fetchFn: fakeApi().fetchFn });
+    expect((await gh.localChanges()).dirty).toBe(false);
+    await writeFile(join(r.work, 'a.ts'), 'export const a = 2;\n');
     expect((await gh.localChanges()).dirty).toBe(true);
   });
 

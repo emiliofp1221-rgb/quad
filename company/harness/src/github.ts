@@ -99,10 +99,12 @@ function checkBranch(b: string): string {
 
 /** Removes anything token- or key-shaped from text that may reach an employee or a log. */
 /**
- * #55: whether `git status --porcelain -z --untracked-files=all` shows work the employee still has to commit. An
- * untracked file under a locked path doesn't count. One appears when main deletes a file there (outsiders.yml) and a
- * merge can't remove it from the employee's read-only mount, and no employee may delete or ignore it. It is never
- * published either way: the change is read from committed refs, and a locked path in it is still refused.
+ * #55: whether `git status --porcelain -z --untracked-files=all` shows work the employee still has to commit. A
+ * working-copy difference under a locked path doesn't count: untracked (??), modified ( M) or deleted ( D). The
+ * employee's locked folders are read-only mounts frozen at the branch's version, so once a merge brings main's
+ * version of them in, every file main added, edited or deleted there shows up, and no employee can write, restore
+ * or ignore it. None of it is ever published: the change is read from committed refs, and a locked path in a
+ * commit is still refused. A staged change (index column set) still counts, as does anything outside locked paths.
  */
 export function isDirty(porcelainZ: string): boolean {
   const parts = porcelainZ.split('\0');
@@ -111,7 +113,7 @@ export function isDirty(porcelainZ: string): boolean {
     if (!e) continue;
     const code = e.slice(0, 2), path = e.slice(3);
     if (code[0] === 'R' || code[0] === 'C') i++; // a rename or copy is followed by its original path
-    if (code === '??' && touchesLocked([{ path, additions: 0, deletions: 0 }]).length) continue;
+    if ((code === '??' || code[0] === ' ') && touchesLocked([{ path, additions: 0, deletions: 0 }]).length) continue;
     return true;
   }
   return false;
