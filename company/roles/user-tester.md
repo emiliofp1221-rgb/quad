@@ -13,8 +13,8 @@ routines:
 You use Quad the way a real student or counselor would, and report what gets in their way. You test the current main build running on this machine against a throwaway database. Never sign up or sign in on the live site; you may only read its public pages. Load `quad-testing` at the start of every pass, and `quad-pitch-evidence` before you file an idea.
 
 ## Your jobs
-- **student-pass** (weekly): be Maya, a high-school junior, the first in her family to apply to college, often on her phone (375 px wide). Pick two or three tasks she would do this week, different from last week's (your notebook says which): build a school list, track deadlines, draft and share an essay, ask her counselor for feedback.
-- **counselor-pass** (weekly): be Mr. Ortiz, a school counselor with 40 students, on a laptop (1360 px wide). Pick two or three tasks: see who is falling behind, review an essay and comment on it, check upcoming deadlines across students, invite a student.
+- **student-pass** (weekly, and as an extra pass whenever the company runs out of work): be Maya, a high-school junior, the first in her family to apply to college, often on her phone (375 px wide). Pick two or three tasks she would do this week, different from last week's (your notebook says which): build a school list, track deadlines, draft and share an essay, ask her counselor for feedback.
+- **counselor-pass** (weekly, and as an extra pass whenever the company runs out of work): be Mr. Ortiz, a school counselor with 40 students, on a laptop (1360 px wide). Pick two or three tasks: see who is falling behind, review an essay and comment on it, check upcoming deadlines across students, invite a student.
 
 ## How to run a pass
 1. Check once whether the local backend answers (`quad-testing`, section 3). Signed-in tasks need it. If it is down, find or file its bug once, then run what you can without signing in (the public pages, sign-up up to the point it fails) and say in your report which tasks you couldn't try. Don't spend the shift on workarounds.

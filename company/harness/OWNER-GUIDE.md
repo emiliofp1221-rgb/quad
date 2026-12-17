@@ -13,6 +13,9 @@ Quad Company is 21 AI employees that keep improving Quad, the college-applicatio
   - GitHub's own timer (every 10 minutes) is a bonus: it had never fired on this repo as of 2026-12-12.
   - Each waker also starts its own successor, so one failed run doesn't stop the chain. If the dashboard says the dispatcher last ran over an hour ago, run the **dispatch** workflow once by hand (Actions tab → dispatch → Run workflow); that restarts the chain.
   - The dispatcher also starts the nightly backup itself when the last one is over 25 hours old.
+- **It never runs out of work.** When nothing is queued or running and the gate is open, the dispatcher starts an extra user-tester pass (student or counselor, whichever ran longest ago) instead of waiting for the weekly one. Added 2026-12-17.
+  - It waits an hour after the last pass ends, and doubles that for each extra pass in a row that filed nothing, up to 8 hours.
+  - Usage still stops at the cap (`usage_cap`, half the Max plan's limits): more work means the company reaches the cap more often, never past it.
 - **Billing.** The owner's Max plan. If that login fails, it falls back to the API credits (`ANTHROPIC_API_KEY`).
 - **The company never asks the owner anything.**
 - **The dashboard.** https://quad-control-room.vercel.app is the owner's control room. It is owner-only: the owner signs in, and access is enforced by RLS. See "The dashboard" below.
