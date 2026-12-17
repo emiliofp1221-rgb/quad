@@ -154,6 +154,53 @@ export const ROUTINE_NEEDED: Record<string, (sql: Sql, role: string, kind: strin
   },
 };
 
+/** The company never waits for the weekly tester passes: when nothing is queued or running and the gate is open, the user
+ *  tester runs one of these passes at once, so new bugs and ideas keep coming. */
+export const REFILL_ROLE = 'user-tester', REFILL_PASSES = ['student-pass', 'counselor-pass'];
+/** The least time after a tester pass ends before an extra one starts. It doubles for each extra pass in a row after
+ *  which nothing new was filed (a pass that finds nothing would otherwise repeat every hour), up to the max. */
+export const REFILL_GAP_MS = 60 * MIN, REFILL_GAP_MAX_MS = 8 * 60 * MIN;
+const REFILL_NOTE = 'The company has run out of queued work, so this is an extra pass to find more. Pick tasks you have not tried recently '
+  + '(your notebook says which), so it finds something new.';
+
+/** The passes the user tester has, and when the next extra one may start: null when it has none, or one is open. */
+async function refillTiming(d: Deps, now: Date): Promise<{ at: Date; streak: number; passes: string[] } | null> {
+  const r = d.roles.get(REFILL_ROLE);
+  const passes = (r?.routines ?? []).map(rt => rt.name).filter(n => REFILL_PASSES.includes(n));
+  if (!passes.length) return null;
+  const kinds = passes.map(p => `routine:${p}`);
+  if ((await d.sql.q("select 1 from jobs where role = $1 and kind = any($2::text[]) and state in ('queued','running') limit 1",
+    [REFILL_ROLE, `{${kinds.join(',')}}`])).length) return null;
+  const [{ last }] = await d.sql.q<{ last: Date | null }>(
+    'select max(coalesce(s.ended_at, j.created_at)) as last from jobs j left join shifts s on s.job = j.id where j.role = $1 and j.kind = any($2::text[])',
+    [REFILL_ROLE, `{${kinds.join(',')}}`]);
+  const [{ at, streak }] = await d.sql.q<{ at: string | null; streak: string | null }>(
+    "select chores->>'refill' as at, chores->>'refill_streak' as streak from settings where id = 1");
+  // The last extra pass found nothing new (no item filed since it was queued): wait twice as long before the next.
+  const filed = at == null || (await d.sql.q('select 1 from work_items where created_at > $1 limit 1', [at])).length > 0;
+  const n = at == null || filed ? 0 : Number(streak ?? 0) + 1;
+  const gap = Math.min(REFILL_GAP_MS * 2 ** n, REFILL_GAP_MAX_MS);
+  return { at: new Date(last ? new Date(last).getTime() + gap : now.getTime()), streak: n, passes };
+}
+
+/** When the company has run out of work, queue an extra tester pass (the one that ran longest ago) instead of waiting
+ *  for its weekly time. Returns the job id, or null. */
+async function refill(d: Deps, now: Date): Promise<number | null> {
+  const { sql } = d;
+  const [{ busy }] = await sql.q<{ busy: boolean }>(
+    "select exists (select 1 from jobs where state = 'running' or (state = 'queued' and not_before <= $1)) as busy", [now]);
+  if (busy || !(await readGate(sql, now)).open) return null;
+  const t = await refillTiming(d, now);
+  if (!t || t.at > now) return null;
+  const last = new Map<string, number>();
+  for (const p of t.passes) last.set(p, (await lastRun(sql, REFILL_ROLE, `routine:${p}`))?.getTime() ?? 0);
+  const pass = [...t.passes].sort((a, b) => last.get(a)! - last.get(b)!)[0];
+  const id = await enqueue(sql, { role: REFILL_ROLE, kind: `routine:${pass}`, priority: PRIORITY.routine, note: REFILL_NOTE });
+  if (id != null) await sql.q("update settings set chores = chores || jsonb_build_object('refill', $1::text, 'refill_streak', $2::text) where id = 1",
+    [now.toISOString(), String(t.streak)]);
+  return id;
+}
+
 /** M6: queued jobs that can never run (their role is gone, or the employee they are bound to no longer exists) fail,
  *  with one alert, instead of filling the queue forever. A role whose file is only broken keeps its jobs. */
 async function failOrphans(d: Deps) {
@@ -402,6 +449,9 @@ async function arm(d: Deps, now: Date): Promise<string | null> {
             min(not_before) filter (where state = 'queued' and not_before > $1) as next
        from jobs where state in ('queued','running')`, [now]);
   const routines = [...d.roles.values()].flatMap(r => r.routines.map(rt => nextDue(rt.every, now).getTime()));
+  // While the company is out of work, wake when the next extra tester pass may start, not up to an hour later.
+  const next = await refillTiming(d, now).catch(() => null);
+  if (next && next.at > now) routines.push(next.at.getTime());
   const at = wakeAt(now, { gate: await readGate(sql, now), running: j.running, waiting: j.waiting,
     nextNotBefore: j.next ? new Date(j.next) : null, nextRoutine: routines.length ? new Date(Math.min(...routines)) : null });
   const [{ armed, sent }] = await sql.q<{ armed: string | null; sent: string | null }>(
@@ -507,6 +557,9 @@ async function run(d: Deps, now: Date) {
       await startDebate({ sql, roles: d.roles }, w, null);
     } else if (w.kind === 'bug') await startTriage({ sql, roles: d.roles }, w);
   }
+
+  // 2d. Out of work: an extra tester pass now, so the company doesn't sit idle until the next weekly one.
+  await refill(d, now).catch(e => console.error(`refill: ${String(e).slice(0, 200)}`));
 
   // 3. Start shifts while the gate is open.
   const gate = await readGate(sql, now);

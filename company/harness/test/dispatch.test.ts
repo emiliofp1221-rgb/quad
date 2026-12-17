@@ -770,3 +770,81 @@ describe('#57: build and fix jobs wait for the work they depend on', () => {
     expect(r.held).toBeUndefined();
   });
 });
+
+describe('the company never waits for the weekly tester pass', () => {
+  const tester = new Map(roles);
+  tester.set('user-tester', { ...ALL_ROLES.get('user-tester')!, routines: [
+    { name: 'student-pass', every: 'weekly wed 15:00' }, { name: 'counselor-pass', every: 'weekly thu 15:00' }] });
+  const runT = (at = now) => dispatch({ sql, gh, roles: tester, now: () => at });
+  const passes = () => sql.q<{ id: number; kind: string; state: string }>(
+    "select id, kind, state from jobs where role = 'user-tester' and kind like 'routine:%' order by id");
+  const endPass = async (id: number, at: Date) => {
+    await sql.q("update jobs set state = 'done' where id = $1", [id]);
+    await sql.q("insert into shifts (job, employee, model, billing, started_at, heartbeat_at, ended_at, outcome) values ($1,'user-tester','opus','subscription',$2,$2,$2,'done')", [id, at]);
+  };
+  const hours = (h: number) => new Date(now.getTime() + h * 3600_000);
+  // Their weekly times have passed already this week: only the extra passes are under test.
+  beforeEach(async () => {
+    await sql.q(`update settings set chores = chores || '{"skip:user-tester/student-pass":"2099-01-01","skip:user-tester/counselor-pass":"2099-01-01"}'::jsonb where id = 1`);
+  });
+
+  it('starts an extra tester pass at once when nothing is queued or running', async () => {
+    const r = await runT();
+    const p = await passes();
+    expect(p).toHaveLength(1);
+    expect(r.started).toEqual([p[0].id]);
+    expect(p[0].kind).toMatch(/^routine:(student|counselor)-pass$/);
+  });
+
+  it('does nothing while other work is queued or running', async () => {
+    await add('engineer', 'build', 50);
+    await runT();
+    expect(await passes()).toHaveLength(0);
+  });
+
+  it('does nothing while the gate is closed', async () => {
+    await sql.q('update settings set paused = true where id = 1');
+    await runT();
+    expect(await passes()).toHaveLength(0);
+  });
+
+  it('waits an hour after a pass that filed something, and alternates personas', async () => {
+    await runT();
+    const [first] = await passes();
+    await sql.q("insert into work_items (kind, title, stage, author, created_at) values ('bug','Found one','parked','user-tester',$1)", [hours(0.2)]);
+    await endPass(first.id, hours(0.3));
+    await runT(hours(1));
+    expect(await passes()).toHaveLength(1); // within the hour
+    await runT(hours(1.3));
+    const second = (await passes())[1];
+    expect(second.kind).not.toBe(first.kind); // the other persona
+  });
+
+  it('doubles the wait for each extra pass in a row that filed nothing, up to 8 hours', async () => {
+    await runT();
+    const [first] = await passes();
+    await endPass(first.id, now);
+    await runT(hours(1.5));
+    expect(await passes()).toHaveLength(1); // one empty pass: 2 hours
+    await runT(hours(2));
+    const second = (await passes())[1];
+    await endPass(second.id, hours(2));
+    await runT(hours(5.5));
+    expect(await passes()).toHaveLength(2); // two in a row: 4 hours
+    await runT(hours(6));
+    const third = (await passes())[2];
+    await endPass(third.id, hours(6));
+    await runT(hours(13.5));
+    expect(await passes()).toHaveLength(3); // three in a row: 8 hours
+    await runT(hours(14));
+    const fourth = (await passes())[3];
+    await endPass(fourth.id, hours(14));
+    await runT(hours(22));
+    expect(await passes()).toHaveLength(5); // still 8 hours at most
+  });
+
+  it('does not run when the user tester has no passes', async () => {
+    await run();
+    expect(await passes()).toHaveLength(0);
+  });
+});
