@@ -14,6 +14,7 @@ import { createClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { GRADE_COPY } from '../src/lib/auth-copy'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -50,6 +51,7 @@ test('a checklist tick survives a slow earlier write', async ({ page }) => {
   await page.goto('/signup')
   await signup(page)
   await page.getByRole('button', { name: /Student/ }).first().click()
+  await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
   await page.getByRole('button', { name: 'Create workspace' }).click()
   await page.getByRole('button', { name: /Skip for now/ }).click()
   await expect(page.locator('.page-title')).toBeVisible()

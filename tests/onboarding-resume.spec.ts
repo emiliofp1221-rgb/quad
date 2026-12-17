@@ -12,7 +12,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { WORKSPACE_CREATE_FAILED } from '../src/lib/auth-copy'
+import { GRADE_COPY, WORKSPACE_CREATE_FAILED } from '../src/lib/auth-copy'
 import { roleWithArticle } from '../src/lib/permissions'
 
 // The step-3 button that invites a supporter reads "Invite a parent" (#63).
@@ -200,6 +200,7 @@ test('a stale empty list cannot make a second workspace: Create reuses the owned
   await expect(heading(page, 'Welcome to Quad')).toBeVisible()
   await page.getByRole('button', { name: /Student/ }).first().click()
   await expect(heading(page, 'Name your workspace')).toBeVisible()
+  await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
   await page.getByRole('button', { name: 'Create workspace' }).click()
   await expect(heading(page, 'Invite your people')).toBeVisible()
   // The step change still moves focus to the new heading (#10).
@@ -221,6 +222,7 @@ for (const [what, opts] of [
     await page.goto('/onboarding')
     await page.getByRole('button', { name: /Student/ }).first().click()
     await expect(heading(page, 'Name your workspace')).toBeVisible()
+    await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
     await page.getByRole('button', { name: 'Create workspace' }).click()
     // An error toast (role=alert), so it interrupts and stays long enough to read.
     await expect(page.locator('.toast-region [role="alert"]')).toContainText(WORKSPACE_CREATE_FAILED)
@@ -234,6 +236,7 @@ test('a brand-new user still starts at the role picker and creates one workspace
   await page.goto('/onboarding')
   await expect(heading(page, 'Welcome to Quad')).toBeVisible()
   await page.getByRole('button', { name: /Student/ }).first().click()
+  await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
   await page.getByRole('button', { name: 'Create workspace' }).click()
   await expect(heading(page, 'Invite your people')).toBeVisible()
   expect(calls.createWorkspace).toBe(1)
@@ -244,6 +247,7 @@ test('a collaborator in someone else’s workspace may still create their own', 
   await page.goto('/onboarding')
   await expect(heading(page, 'Welcome to Quad')).toBeVisible()
   await page.getByRole('button', { name: /Student/ }).first().click()
+  await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
   await page.getByRole('button', { name: 'Create workspace' }).click()
   await expect(heading(page, 'Invite your people')).toBeVisible()
   expect(calls.createWorkspace).toBe(1)

@@ -9,6 +9,7 @@ import { createClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { GRADE_COPY } from '../src/lib/auth-copy'
 import { roleWithArticle } from '../src/lib/permissions'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
@@ -63,6 +64,7 @@ test('reload, back and re-opening /onboarding never make a second owned workspac
   await expect(heading(page, 'Welcome to Quad')).toBeVisible({ timeout: 30_000 })
   await page.getByRole('button', { name: /Student/ }).first().click()
   await expect(heading(page, 'Name your workspace')).toBeVisible()
+  await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
   await page.getByRole('button', { name: 'Create workspace' }).click()
   await expect(heading(page, 'Invite your people')).toBeVisible({ timeout: 20_000 })
 
