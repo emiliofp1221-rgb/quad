@@ -357,6 +357,19 @@
   background: var(--surface-2);
 }
 
+/* A counselor's name for the link (#78): it keeps up to half the row and
+   truncates, so the url and copy button stay on the line at 320 px. */
+.invite-link-row .invite-link-name {
+  display: block; /* .chip is inline-flex; the ellipsis needs a block box */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .invite-link-row code {
   flex: 1;
   font-size: var(--text-xs);

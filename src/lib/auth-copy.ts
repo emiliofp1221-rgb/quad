@@ -9,6 +9,19 @@ export const DEFAULT_TITLE = 'Quad — Apply together'
 /** Toast on onboarding when "Create workspace" fails (the owned-workspace check or the create itself). */
 export const WORKSPACE_CREATE_FAILED = 'We couldn’t create your workspace. Check your connection and try again.'
 
+/**
+ * Counselor onboarding step 1: the optional name on each student invite link (#78).
+ * The name is the invite's label, which only the counselor who made it sees.
+ */
+export const COUNSELOR_INVITE_NAME = {
+  label: 'Who is this link for? (optional)',
+  hint: 'A first name or initials is enough. Only you see this.',
+  /** The chip on a link with no name. */
+  fallback: 'Student',
+  copyLink: 'Copy link',
+  copyLinkFor: (name: string) => `Copy link for ${name}`,
+} as const
+
 /** Browser tab titles for the auth and onboarding screens. */
 export const PAGE_TITLES = {
   login: 'Sign in · Quad',
