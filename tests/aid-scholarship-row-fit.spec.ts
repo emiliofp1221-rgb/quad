@@ -165,7 +165,7 @@ function measure(page: Page) {
       link: r(row.querySelector('a[href]')),
       select: r(row.querySelector('select'))!,
       edit: r(row.querySelector('button[aria-label^="Edit"]')),
-      del: r(row.querySelector('button[aria-label="Delete"]')),
+      del: r(row.querySelector('button[aria-label^="Delete"]')),
     }
   })
 }

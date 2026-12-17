@@ -8,6 +8,7 @@ import { costBasesMixed, MIXED_BASIS_NOTE } from '../lib/cost-basis'
 import { fmtDate, fmtDaysUntil, fmtMoney, safeExternalUrl } from '../lib/utils'
 import { UC_FEE_WAIVER_CAMPUSES, ucFees, ucSchools } from '../lib/uc'
 import { hasTwoRates } from '../lib/tuition'
+import { SCHOLARSHIP_ROW_NAMES } from './aid-copy'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { StickerCost } from '../components/StickerCost'
 import type { ListSchool, Scholarship } from '../lib/types'
@@ -483,7 +484,7 @@ export default function AidPage() {
                         href={safeExternalUrl(s.url)!}
                         target="_blank"
                         rel="noreferrer noopener"
-                        aria-label="Open link"
+                        aria-label={SCHOLARSHIP_ROW_NAMES.link(s.name)}
                       >
                         <ExternalLink style={{ width: 13, height: 13 }} />
                       </a>
@@ -503,6 +504,7 @@ export default function AidPage() {
               <select
                 className="select"
                 style={{ width: 130, height: 32 }}
+                aria-label={SCHOLARSHIP_ROW_NAMES.status(s.name)}
                 value={s.status}
                 disabled={!canComment('finance')}
                 onChange={(e) => setSchStatus(s, e.target.value as Scholarship['status'])}
@@ -528,7 +530,7 @@ export default function AidPage() {
               {canEdit('finance') && (
                 <button
                   className="btn-icon"
-                  aria-label="Delete"
+                  aria-label={SCHOLARSHIP_ROW_NAMES.remove(s.name)}
                   onClick={() => supabase.from('scholarships').delete().eq('id', s.id).then(() => load())}
                 >
                   <Trash2 />
