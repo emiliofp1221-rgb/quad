@@ -22,6 +22,17 @@ export const COUNSELOR_INVITE_NAME = {
   copyLinkFor: (name: string) => `Copy link for ${name}`,
 } as const
 
+/**
+ * Student onboarding step 1: the grade select (#87). Nothing is pre-selected;
+ * each option names the grade and the class year it maps to.
+ */
+export const GRADE_COPY = {
+  label: 'What grade are you in?',
+  placeholder: 'Choose your grade',
+  option: (grade: number, classYear: number) => `${grade}th grade · Class of ${classYear}`,
+  error: 'Choose your grade so we can set your deadlines.',
+} as const
+
 /** Browser tab titles for the auth and onboarding screens. */
 export const PAGE_TITLES = {
   login: 'Sign in · Quad',

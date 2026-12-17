@@ -14,6 +14,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { GRADE_COPY } from '../src/lib/auth-copy'
 import { loadEnv } from 'vite'
 import { ROLE_LABELS, roleWithArticle } from '../src/lib/permissions'
 
@@ -107,6 +108,7 @@ async function stub(page: Page, opts: { onboarded: boolean }) {
 async function reachInviteStep(page: Page) {
   await page.goto('/onboarding')
   await page.getByRole('button', { name: /Student/ }).click()
+  await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
   await page.getByRole('button', { name: 'Create workspace' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Invite your people' })).toBeVisible()
 }
