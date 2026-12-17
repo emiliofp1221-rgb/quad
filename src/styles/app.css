@@ -3019,11 +3019,11 @@ button.review-ask-version.is-link:hover {
   position: absolute;
   bottom: 14px;
   /* Centred with AUTO MARGINS, not `left: 50%; transform: translateX(-50%)`.
-     The element carries `.rise-in`, whose animation is `both`-filled and ends on
-     `transform: none` — an animated value beats a normal declaration, so the
-     translate was silently discarded the moment the animation finished and the
-     bar has never actually been centred. Barely visible on a wide desktop card;
-     at 390px it put "Suggest edit" off the right edge of the screen. */
+     The element carries `.rise-in`, which animates `transform` — an animated
+     value beats a normal declaration, so a centring translate is discarded
+     while the entrance runs (and, when rise-in was `both`-filled, for good
+     after it: the bar was never centred, and at 390px "Suggest edit" sat off
+     the right edge of the screen). Auto margins don't touch transform. */
   left: 0;
   right: 0;
   width: fit-content;

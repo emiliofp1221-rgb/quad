@@ -319,6 +319,29 @@ test('1024x800: a tooltip away from the edges is centred above its control and l
   })
 })
 
+// Design review #621: a page sheet (.psheet.page.rise-in) that keeps a transform
+// after its entrance becomes the containing block of the fixed tooltip, so a
+// control near the sheet's side (not the screen's) had its tooltip pushed 16px
+// off-centre on a wide screen. With plenty of screen, it stays centred.
+test('1360x800: a control near the page sheet\'s side, far from the screen edge, keeps its tooltip centred', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1360, height: 800 })
+  await signIn(page)
+  await open(page, SCHOOL_PAGE)
+  const btn = removeSchool(page)
+  await expect(btn).toBeVisible()
+  const sheet = page.locator('.rise-in').first()
+  await expect.poll(() => sheet.evaluate((el) => getComputedStyle(el).transform), 'entrance leaves no transform').toBe('none')
+  const b = (await btn.boundingBox())!
+  expect(1360 - (b.x + b.width), 'button is well away from the screen edge').toBeGreaterThan(100)
+  for (const how of ['hover', 'focus'] as const) {
+    const t = await showTip(page, btn, how)
+    expect(Math.abs((t.left + t.right) / 2 - t.controlCentre), `${how}: centred on its control within 1px (${JSON.stringify(t)})`).toBeLessThanOrEqual(1)
+    await expectInside(page, btn, t, how)
+  }
+})
+
 for (const vp of [
   { width: 320, height: 800 },
   { width: 375, height: 812 },
