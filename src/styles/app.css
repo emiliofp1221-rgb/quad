@@ -4978,7 +4978,8 @@ a.aw-box:hover {
   gap: 6px;
   margin-top: 1px;
 }
-.chat-convo-sub span {
+/* The preview only: a bare `span` here also caught the unread badge (#90). */
+.chat-convo-sub > .u-truncate {
   flex: 1;
   min-width: 0;
   font-size: var(--text-xs);
