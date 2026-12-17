@@ -44,6 +44,55 @@ describe('open_change', () => {
   });
 });
 
+describe('the engine lane', () => {
+  const changes = (...paths: string[]) => {
+    const files = paths.map(path => ({ path, additions: 2, deletions: 1 }));
+    return fakeGitHub({ currentBranch: async () => 'w/2-engine', localChanges: async () => ({ files, diff: '+ok', dirty: false, messages: 'fix' }),
+      prInfo: async () => ({ headSha: 'sha1', state: 'open' as const, files }) });
+  };
+  const engineItem = async () => sql.q("insert into work_items (kind, title, stage, author, owner, branch, engine) values ('bug','Engine bug','build','product-manager','mechanic','w/2-engine',true)");
+
+  it('the mechanic publishes non-core engine files, and they owe the engine check', async () => {
+    await engineItem();
+    const g = changes('company/harness/src/dispatch.ts', 'company/harness/test/dispatch.test.ts');
+    expect(await A.openChange(await as('mechanic', g), { work_item: 2, title: 'Engine bug', summary: 'Fix.' })).toMatch(/PR #7/);
+    expect((await queued()).map(j => j.split(':check:')[1]).sort()).toEqual(['ceo-approval', 'code-review', 'engine', 'security']);
+  });
+
+  it('refuses the core, Quad code, the wrong builder, and engine files on an ordinary item', async () => {
+    await engineItem();
+    for (const p of ['company/harness/src/guards.ts', 'company/harness/package.json', 'src/app/PlannerPage.tsx'])
+      await expect(A.openChange(await as('mechanic', changes(p)), { work_item: 2, title: 't', summary: 's' }), p).rejects.toThrow(/non-core/);
+    await expect(A.openChange(await as('engineer-1', changes('company/harness/src/dispatch.ts')), { work_item: 2, title: 't', summary: 's' })).rejects.toThrow(/only the mechanic/);
+    await expect(A.openChange(await as('mechanic', changes('src/a.ts')), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/not an engine item/);
+    await expect(A.openChange(await as('mechanic', changes('company/harness/src/dispatch.ts')), { title: 't', summary: 's' })).rejects.toThrow(/engine items only/);
+    const onW1 = fakeGitHub({ localChanges: async () => ({ files: [{ path: 'company/harness/src/dispatch.ts', additions: 1, deletions: 0 }], diff: '', dirty: false, messages: '' }) });
+    await expect(A.openChange(await as('engineer-1', onW1), { work_item: 1, title: 't', summary: 's' })).rejects.toThrow(/locked/);
+  });
+
+  it('a refused new change leaves nothing on the board', async () => {
+    const g = fakeGitHub({ currentBranch: async () => 'w/x-new',
+      localChanges: async () => ({ files: [{ path: '.github/workflows/ci.yml', additions: 1, deletions: 0 }], diff: '', dirty: false, messages: '' }) });
+    await expect(A.openChange(await as('chief-of-staff', g), { title: 'Handbook tweak', summary: 's' })).rejects.toThrow(/locked/);
+    expect((await sql.q('select id from work_items')).length).toBe(1);
+  });
+
+  it('route_to_engine sends a parked engine bug to the mechanic, once, and only from the right roles and stages', async () => {
+    await sql.q("insert into work_items (kind, title, stage, author, plan) values ('bug','open_change refuses after merging main','parked','engineer-2','p')");
+    await sql.q("insert into jobs (role, kind, priority, work_item) values ('product-manager','triage',30,2)");
+    await expect(A.routeToEngine(await as('engineer-1'), 2, 'x')).rejects.toThrow(/Only the product manager/);
+    await expect(A.routeToEngine(await as('product-manager'), 2, ' ')).rejects.toThrow(/reason/);
+    expect(await A.routeToEngine(await as('product-manager'), 2, 'The dirty check counts untracked locked files.')).toMatch(/mechanic/);
+    const [w] = await sql.q<{ stage: string; engine: boolean; owner: string | null }>('select stage, engine, owner from work_items where id = 2');
+    expect(w).toEqual({ stage: 'build', engine: true, owner: null });
+    expect(await queued()).toEqual(['mechanic:build']);
+    await expect(A.routeToEngine(await as('ceo'), 2, 'again')).rejects.toThrow(/already an engine item/);
+    await expect(A.routeToEngine(await as('ceo'), 1, 'x')).resolves.toMatch(/mechanic/); // build, no PR yet
+    await sql.q("insert into work_items (kind, title, stage, author, pr) values ('bug','Has a PR','checks','x',9)");
+    await expect(A.routeToEngine(await as('ceo'), 3, 'x')).rejects.toThrow(/checks/);
+  });
+});
+
 describe('M2: the secret scan covers everything that goes public', () => {
   it('refuses a secret in the PR title, the summary or a commit message', async () => {
     const key = 'sk-ant-api03-abcdefghijklmnop';

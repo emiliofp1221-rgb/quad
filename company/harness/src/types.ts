@@ -15,6 +15,8 @@ export interface WorkItem {
   changes_screens?: boolean;
   /** What the approval required of the plan. */
   conditions?: string[];
+  /** An engine item: the mechanic builds it, and it may change only the engine's non-core files (checks.ts). */
+  engine?: boolean;
   /** Work items that must be released before this one is. */
   depends_on?: number[];
   /** The builder who owes this item's three-line look-back, and since when. */

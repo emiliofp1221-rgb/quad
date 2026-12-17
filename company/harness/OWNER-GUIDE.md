@@ -1,7 +1,7 @@
 # Quad Company: owner's guide
 
-This guide is for the owner and for any Claude chat he opens later to change the company. Employees can't edit it:
-`company/harness/**` is owner-only (see `LOCKED_GLOBS` in `src/checks.ts`). Last updated 2026-12-15.
+This guide is for the owner and for any Claude chat opened later to change the company. Employees can't edit it:
+it is part of the engine's owner-only core (`CORE_GLOBS` in `src/checks.ts`). Last updated 2026-12-17.
 
 ## What it is
 
@@ -32,6 +32,18 @@ Quad Company is 21 AI employees that keep improving Quad, the college-applicatio
 | The notebook: work items, jobs, shifts, reviews, messages, events, settings | Supabase project **quad-company**. Schema in `company/harness/sql/` | Engine; owner via the dashboard |
 | The design and why it is built this way | `docs/company/2026-12-10-company-design.md`, `docs/superpowers/plans/2026-12-10-company-*.md` | |
 | Every decision made on the owner's behalf on night one | `docs/company/2026-12-11-morning-summary.md` | |
+
+## The engine lane: the company fixes its own engine
+
+Added 2026-12-17, so the company stops waiting on the owner for engine bugs.
+
+- **Routing.** An engine bug is routed to the **mechanic** (`company/roles/mechanic.md`, Opus) with the `route_to_engine` office tool, instead of being parked. The product manager, the architect, the CEO and the chief of staff can route.
+- **What the mechanic may change.** Only the engine's non-core files: `ENGINE_GLOBS` minus `CORE_GLOBS` in `src/checks.ts`.
+  - **Core, owner-only for good:** the guards, sandbox and isolation, `github.ts`, `shift.ts`, `checks.ts`, `release.ts`, migrations and database code, the governor and boost, the watchdog, their tests and `test/helpers.ts`, `sql/`, `scripts/`, `package.json` and its lock, and the build and test config. Also `.github/`, `dashboard/` and `company/checks.json`.
+  - **Where it's enforced:** the guards open those files only on the mechanic's engine shifts. The hard line is `open_change`, saving a shift's work, and the release, which refuse any engine change outside the non-core files.
+- **Checks.** Every engine change owes code review, security (Fable), CEO approval, and a new `engine` check owned by the architect (Fable). CI must pass too; the engine's whole suite runs there.
+- **Watchdog.** `src/watchdog.ts` (core) runs in `dispatch.yml` after every dispatch, even a failed one, and uses only core code. For 48 hours after an engine release it watches for three failed dispatch runs in a row, or a breaker pause. If either happens it reverts the release on main, unpauses the company, and sends the item back to the mechanic.
+- **Still the owner's:** anything in the core. The mechanic posts which core file a fix needs, and the item stays parked.
 
 ## How to change things
 

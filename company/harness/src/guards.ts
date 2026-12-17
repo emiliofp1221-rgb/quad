@@ -4,7 +4,7 @@ import picomatch from 'picomatch';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { realpathSync } from 'node:fs';
 import type { Options } from '@anthropic-ai/claude-agent-sdk';
-import { LOCKED_GLOBS } from './checks.js';
+import { LOCKED_GLOBS, CORE_GLOBS, engineWritable } from './checks.js';
 
 const locked = picomatch([...LOCKED_GLOBS, '.git/**', '.claude/**'], { dot: true });
 const LOCKED_ROOTS = ['company/harness', '.github', 'dashboard', '.git', '.claude', 'company/checks.json'];
@@ -15,6 +15,43 @@ const PROC_ENV = /\/proc\/.*env/;
 // A .claude folder anywhere: Claude Code finds skills (and their hooks) in nested ones too, not only at the top.
 const PROT_REL = /^(company\/harness|\.github|dashboard|\.git|\.claude)(\/|$)|^company\/checks\.json$|(^|\/)\.claude(\/|$)/;
 const PROT_MENTION = /(?<![\w/.-])(company\/harness|\.github|\.git|\.claude|dashboard|company\/checks\.json)(?=\/|\b)|\/\.claude(?=\/|\b)/;
+
+/**
+ * What a shift may write. The default protects every locked path. The mechanic's shift on an engine item gets ENGINE:
+ * the engine's non-core files (checks.ts) open up, and everything else stays locked, core included. This is the first
+ * line only: the clone is the worker's own copy, nothing in it runs with the harness's secrets, and publishing and
+ * release refuse any change outside the engine's non-core files whatever a guard missed.
+ */
+export interface GuardPolicy {
+  /** A path (relative to the clone) that shell commands may not write. */
+  prot(rel: string): boolean;
+  /** A path the file tools may not write. */
+  file(rel: string): boolean;
+  /** Code or input that names a protected path. */
+  mention: RegExp;
+  /** Protected paths an archive must not be extracted above. */
+  roots: string[];
+}
+const DEFAULT_POLICY: GuardPolicy = {
+  prot: rel => PROT_REL.test(rel),
+  file: rel => locked(rel) || PROT_REL.test(rel),
+  mention: PROT_MENTION,
+  roots: LOCKED_ROOTS,
+};
+// The folders the mechanic works in, as folders: npm ci and the tests run from company/harness.
+const ENGINE_DIRS = new Set(['company/harness', 'company/harness/src', 'company/harness/test']);
+const engineOpen = (rel: string) => ENGINE_DIRS.has(rel.replace(/\/+$/, '')) || engineWritable(rel);
+const CORE_PLAIN = CORE_GLOBS.filter(g => !/[*?[{]/.test(g));
+const CORE_NAMES = CORE_GLOBS.map(g => /^company\/harness\/src\/([\w-]+)\.ts$/.exec(g)?.[1]).filter((n): n is string => !!n);
+export const ENGINE_POLICY: GuardPolicy = {
+  prot: rel => PROT_REL.test(rel) && !engineOpen(rel),
+  file: rel => (locked(rel) || PROT_REL.test(rel)) && !engineWritable(rel),
+  mention: new RegExp(
+    String.raw`(?<![\w/.-])(\.github|\.git|\.claude|dashboard|company\/checks\.json|company\/harness\/(sql|scripts|probe|package|tsconfig|vitest)\b)(?=\/|\b)|\/\.claude(?=\/|\b)`
+    + String.raw`|(?<![\w-])(${CORE_NAMES.join('|')})(\.test)?\.ts\b|(?<![\w-])helpers\.ts\b`),
+  roots: [...LOCKED_ROOTS.filter(r => r !== 'company/harness'), ...CORE_PLAIN, 'company/harness/sql', 'company/harness/scripts', 'company/harness/probe'],
+};
+
 const SECRET_MSG = 'That file holds secrets and is off limits.';
 const ENV_MSG = 'Reading the environment is not allowed.';
 const LOCKED_MSG = 'That command changes a locked path.';
@@ -212,16 +249,16 @@ const C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
 const PS_VALUE_OPTS = new Set(['-C', '-U', '-u', '-p', '-o', '-t', '-G', '-g', '-s', '-O']);
 const GLOB_ALL = /^(\*+\/)*\*+(\.\*+)?$/;
 
-function isProtected(tok: string, cwd: string, cur: string): boolean {
+function isProtected(tok: string, cwd: string, cur: string, pol: GuardPolicy = DEFAULT_POLICY): boolean {
   if (!tok || tok.startsWith('-')) return false;
   const rel = relative(cwd, resolve(cur, tok));
-  return !rel.startsWith('..') && PROT_REL.test(rel);
+  return !rel.startsWith('..') && pol.prot(rel);
 }
 
 /** True when `dir` is a locked path, inside one, or an ancestor of one (the repo root, `company`, `/`). */
-function reachesLocked(dir: string, cwd: string, cur: string): boolean {
+function reachesLocked(dir: string, cwd: string, cur: string, pol: GuardPolicy = DEFAULT_POLICY): boolean {
   const d = resolve(cur, dir);
-  return isProtected(d, cwd, cur) || LOCKED_ROOTS.some(l => resolve(cwd, l).startsWith(d === '/' ? '/' : d + '/'));
+  return isProtected(d, cwd, cur, pol) || pol.roots.some(l => resolve(cwd, l).startsWith(d === '/' ? '/' : d + '/'));
 }
 
 /** `-t DIR`, `-rt DIR`, `--target-directory[=]DIR` values. */
@@ -286,7 +323,7 @@ function effective(tokens: string[]): { name: string; args: string[] } {
   }
 }
 
-function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | null {
+function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd, pol: GuardPolicy = DEFAULT_POLICY): string | null {
   if (depth > MAX_DEPTH) return DEEP_MSG;
   const flat = cmd.replace(/\/+/g, '/');
   if (/\/proc\b/.test(flat) && /env/.test(flat)) return 'Reading process environments is not allowed.';
@@ -302,7 +339,7 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
   for (let k = 0; k < segs.length; k++) {
     const s = segs[k];
     for (const o of s.ops) { if (o === '(') subshells.push(cur); if (o === ')' && subshells.length) cur = subshells.pop()!; }
-    for (const sub of s.subs) { const r = bashDeny(sub, cwd, depth + 1, cur); if (r) return r; }
+    for (const sub of s.subs) { const r = bashDeny(sub, cwd, depth + 1, cur, pol); if (r) return r; }
 
     const pwd = (w: string) => w.replace(/\$\{PWD\}|\$PWD\b/g, cur);
     const words = s.words.map(pwd), reads = s.reads.map(pwd);
@@ -314,7 +351,7 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
 
     if (!piped(s)) pipe = { env: false, locked: false, echoes: [] };
     const fed = piped(s) || s.input !== '' || reads.length > 0;
-    const own = text + '\n' + s.input, ownEnv = ENVRE.test(own), ownLocked = PROT_MENTION.test(own);
+    const own = text + '\n' + s.input, ownEnv = ENVRE.test(own), ownLocked = pol.mention.test(own);
     const upEnv = pipe.env, upLocked = pipe.locked, echoed = SHELLS.has(name) ? pipe.echoes.splice(0) : [];
     pipe.env ||= ownEnv;
     pipe.locked ||= ownLocked;
@@ -324,11 +361,11 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
     let sawShell = false;
     for (let j = 0; j < words.length; j++) {
       if (SHELLS.has(base(words[j]))) sawShell = true;
-      else if (sawShell && C_FLAG.test(words[j]) && words[j + 1] !== undefined) { const r = bashDeny(words[j + 1], cwd, depth + 1, cur); if (r) return r; }
+      else if (sawShell && C_FLAG.test(words[j]) && words[j + 1] !== undefined) { const r = bashDeny(words[j + 1], cwd, depth + 1, cur, pol); if (r) return r; }
     }
-    if (name === 'eval') { const r = bashDeny(args.join(' '), cwd, depth + 1, cur); if (r) return r; }
+    if (name === 'eval') { const r = bashDeny(args.join(' '), cwd, depth + 1, cur, pol); if (r) return r; }
     if (SHELLS.has(name) && !args.some(a => C_FLAG.test(a)) && (operands.length === 0 || operands[0] === '-')) {
-      for (const code of [s.input, ...echoed]) { const r = code && bashDeny(code, cwd, depth + 1, cur); if (r) return r; }
+      for (const code of [s.input, ...echoed]) { const r = code && bashDeny(code, cwd, depth + 1, cur, pol); if (r) return r; }
     }
 
     if (name === 'cd' || name === 'pushd') {
@@ -387,7 +424,7 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
     if ((name === 'tar' || name === 'bsdtar') && args.some((a, i) => /^-[A-Za-z]*x|^--(extract|get)$/.test(a) || (i === 0 && /^[A-Za-z]*x[A-Za-z]*$/.test(a))))
       extractTo = flagValues(args, ['-C', '--directory']).pop() ?? '.';
     if (name === 'unzip' && !args.some(a => /^-[A-Za-z]*[lptvZ]/.test(a))) extractTo = flagValues(args, ['-d']).pop() ?? '.';
-    if (extractTo !== undefined && reachesLocked(extractTo, cwd, cur)) return 'Extract archives into /tmp or a folder without locked paths.';
+    if (extractTo !== undefined && reachesLocked(extractTo, cwd, cur, pol)) return 'Extract archives into /tmp or a folder without locked paths.';
 
     if (INTERP.has(name)) {
       const code = name === 'awk' || name === 'gawk' || args.some(isCode) || (name === 'deno' && args[0] === 'eval');
@@ -396,16 +433,16 @@ function bashDeny(cmd: string, cwd: string, depth = 0, start = cwd): string | nu
       if (code || stdinFed) {
         // Code: only its own words. Stdin: its own here-doc too, and everything piped into it.
         if (code ? ENVRE.test(text) : ownEnv || upEnv) return ENV_MSG;
-        if ((code ? PROT_MENTION.test(text) : ownLocked || upLocked) || isProtected('.', cwd, cur)) return LOCKED_MSG;
+        if ((code ? pol.mention.test(text) : ownLocked || upLocked) || isProtected('.', cwd, cur, pol)) return LOCKED_MSG;
       }
     }
     if (['npm', 'pnpm', 'yarn'].includes(name) && args.some(a => ['install', 'i', 'ci', 'add', 'update'].includes(a))) {
-      if (isProtected('.', cwd, cur) || PROT_MENTION.test(text)) return LOCKED_MSG;
+      if (isProtected('.', cwd, cur, pol) || pol.mention.test(text)) return LOCKED_MSG;
     }
     if (/^(prettier|eslint|biome|dprint|stylelint)$/.test(name) && args.some(a => /^(--write|--fix|-w|format|--apply)$/.test(a))) {
-      if (rest.some(a => ['.', './', '..', '/'].includes(a) || GLOB_ALL.test(a) || resolve(cur, a) === cwd || isProtected(a, cwd, cur)) || (rest.length === 0 && isProtected('.', cwd, cur))) return 'Formatters may not rewrite locked paths or the whole repository.';
+      if (rest.some(a => ['.', './', '..', '/'].includes(a) || GLOB_ALL.test(a) || resolve(cur, a) === cwd || isProtected(a, cwd, cur, pol)) || (rest.length === 0 && isProtected('.', cwd, cur, pol))) return 'Formatters may not rewrite locked paths or the whole repository.';
     }
-    if (targets.some(t => isProtected(t, cwd, cur))) return LOCKED_MSG;
+    if (targets.some(t => isProtected(t, cwd, cur, pol))) return LOCKED_MSG;
   }
   return null;
 }
@@ -430,7 +467,7 @@ function realish(p: string): string {
 }
 
 /** `alt`: the other spelling of the work dir (as given, when `cwd` is its real path). File writes are judged against both. */
-export function denyReason(tool: string, input: Record<string, unknown>, cwd: string, alt?: string): string | null {
+export function denyReason(tool: string, input: Record<string, unknown>, cwd: string, alt?: string, pol: GuardPolicy = DEFAULT_POLICY): string | null {
   if (WRITE_TOOLS.has(tool) || tool === 'Read' || tool === 'Grep' || tool === 'Glob') {
     for (const p of pathStrings(tool, input)) {
       const abs = resolve(cwd, p);
@@ -450,7 +487,7 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
       const rel = relative(root, x);
       if (rel.startsWith('..') || isAbsolute(rel)) continue;
       inside = true;
-      if (locked(rel) || PROT_REL.test(rel)) return `${rel} is locked: only the owner changes the engine, workflows and dashboard.`;
+      if (pol.file(rel)) return `${rel} is locked: only the owner changes ${pol === DEFAULT_POLICY ? 'the engine' : "the engine's core"}, workflows and dashboard.`;
     }
     // /tmp is open only for paths under neither spelling of the work dir.
     if (inside || abs.startsWith('/tmp/')) return null;
@@ -458,12 +495,13 @@ export function denyReason(tool: string, input: Record<string, unknown>, cwd: st
   }
   if (tool === 'Bash') {
     const cmd = String(input.command ?? '');
-    return cmd.length > MAX_CMD ? 'That command is too long to check.' : bashDeny(cmd, cwd);
+    return cmd.length > MAX_CMD ? 'That command is too long to check.' : bashDeny(cmd, cwd, 0, cwd, pol);
   }
   return null;
 }
 
-export function guardHooks(workDir: string, onDeny?: (tool: string, reason: string, input: Record<string, unknown>, toolUseId: string) => void): Options['hooks'] {
+export function guardHooks(workDir: string, onDeny?: (tool: string, reason: string, input: Record<string, unknown>, toolUseId: string) => void,
+  pol: GuardPolicy = DEFAULT_POLICY): Options['hooks'] {
   // The CLI runs in the real path of the work dir (on macOS /var/folders/… is /private/var/folders/…), and so do the paths the
   // model writes. Judge against that, or every write in the checkout reads as outside it. Both spellings are checked, for file tools
   // (denyReason's alt) and for shell commands alike.
@@ -478,8 +516,8 @@ export function guardHooks(workDir: string, onDeny?: (tool: string, reason: stri
         try {
           if (input.hook_event_name !== 'PreToolUse') return {};
           const toolInput = (input.tool_input ?? {}) as Record<string, unknown>;
-          const reason = denyReason(input.tool_name, toolInput, cwd, workDir)
-            ?? (input.tool_name === 'Bash' && cwd !== workDir ? denyReason('Bash', toolInput, workDir) : null);
+          const reason = denyReason(input.tool_name, toolInput, cwd, workDir, pol)
+            ?? (input.tool_name === 'Bash' && cwd !== workDir ? denyReason('Bash', toolInput, workDir, undefined, pol) : null);
           if (!reason) return {};
           onDeny?.(input.tool_name, reason, toolInput, input.tool_use_id);
           return deny(reason);

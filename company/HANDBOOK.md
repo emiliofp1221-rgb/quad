@@ -157,7 +157,7 @@ A reviewer only judges its own area. "Couldn't check" counts as a block, never a
 - Changes reach `main` only through the release tool: the engine's own release, or the release manager's.
 - Database changes ship as numbered files in `supabase/migrations/`. Each one only adds to the database and can't change rows that exist; only the release tool applies them.
 - `docs/quad/field-guide.md` is the map of Quad's code: keep it true. `.claude/skills/` holds how we test, migrate, review and pitch.
-- The company's own engine (`company/harness/`) and the GitHub workflows can't be changed by any employee. Only the owner changes them.
+- **Engine lane.** Engine bugs go to the mechanic (`route_to_engine`), not the owner; the architect checks its changes. The core and workflows stay the owner's.
 - Secrets are never read, printed, copied or committed. An employee who sees one stops and files a security problem.
 
 ## 8. Meetings and routines

@@ -8,7 +8,8 @@
     "words":         { "owner": "copywriter",             "when": ["src/**/*.tsx", "src/lib/*copy*.ts", "src/auth/authErrors.ts", "src/marketing/**", "index.html"] },
     "legal":         { "owner": "counsel",                "when": ["api/**", "supabase/migrations/**", "src/lib/account.ts", "src/lib/shares.ts", "src/lib/invites.ts", "src/lib/billing*.ts", "src/app/billing/**", "src/marketing/**", "package.json"] },
     "claims":        { "owner": "claims-checker",         "when": ["src/marketing/**", "index.html", "public/manifest.webmanifest"] },
-    "ceo-approval":  { "owner": "ceo",                    "when": ["company/**"] }
+    "ceo-approval":  { "owner": "ceo",                    "when": ["company/**"] },
+    "engine":        { "owner": "architect",              "when": ["company/harness/**"] }
   },
   "small_lane": {
     "max_files": 3,

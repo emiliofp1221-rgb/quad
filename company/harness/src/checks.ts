@@ -14,6 +14,39 @@ export const LOCKED_GLOBS = ['company/harness/**', '.github/**', 'dashboard/**',
   'CLAUDE.md', 'CLAUDE.local.md', '**/CLAUDE.md', '**/CLAUDE.local.md'];
 const DEFAULT_PATH = new URL('../../checks.json', import.meta.url);
 
+/**
+ * The engine lane. An engine work item (work_items.engine) may change ENGINE paths: the parts of the engine the company
+ * fixes itself, built by the mechanic and reviewed like any change. CORE stays owner-only for good: the guards, the
+ * sandbox and the worker's isolation, secrets and tokens, the release rules and these lists, the owner's usage share,
+ * the database schema, the engine's own dependencies and build setup, and the tests that hold all of those. A change
+ * that touches CORE can never be released, engine item or not; the watchdog (also CORE) reverts an engine release that
+ * breaks the dispatcher.
+ */
+const CORE_SRC = ['guards', 'isolate', 'sandbox', 'sandbox-supabase', 'shift', 'github', 'checks', 'release', 'migrations',
+  'apply', 'db', 'governor', 'boost', 'watchdog'];
+export const CORE_GLOBS = [
+  ...CORE_SRC.map(n => `company/harness/src/${n}.ts`),
+  ...CORE_SRC.map(n => `company/harness/test/${n}*`),
+  'company/harness/test/helpers.ts', 'company/harness/test/workflows.test.ts', 'company/harness/test/supabase-sql*', 'company/harness/test/*.json',
+  'company/harness/sql/**', 'company/harness/scripts/**', 'company/harness/probe/**',
+  'company/harness/package.json', 'company/harness/package-lock.json', 'company/harness/tsconfig.json',
+  'company/harness/vitest.config.ts', 'company/harness/*.md', 'company/harness/.*', 'company/harness/**/.*/**', 'company/harness/**/.*',
+];
+export const ENGINE_GLOBS = ['company/harness/src/**', 'company/harness/test/**'];
+const coreMatch = picomatch(CORE_GLOBS, { dot: true, nocase: true });
+const engineMatch = picomatch(ENGINE_GLOBS, { dot: true, nocase: true });
+/** True for a path an engine item may change: under ENGINE_GLOBS and not CORE. */
+export const engineWritable = (path: string) => engineMatch(path) && !coreMatch(path);
+export const isCore = (path: string) => coreMatch(path);
+
+/** The files a change may not carry: locked paths for an ordinary item; for an engine item, anything that is not an
+ *  engine-writable path (so an engine change carries no Quad code, and never CORE). */
+export function refusedFiles(files: ChangedFile[], engine: boolean): string[] {
+  if (!engine) return touchesLocked(files);
+  return files.map(f => f.path).filter(p => !engineWritable(p));
+}
+
+
 export async function loadChecks(path: string | URL = DEFAULT_PATH): Promise<ChecksConfig> {
   return JSON.parse(await readFile(path, 'utf8'));
 }

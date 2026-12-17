@@ -37,7 +37,8 @@ export interface GitHubPort {
   /** CI on `sha`: no run yet or still running is pending; any finished run that did not succeed is failure. */
   ciState(sha: string): Promise<'success' | 'pending' | 'failure'>;
   merge(pr: number, headSha: string): Promise<string>;
-  revert(sha: string): Promise<void>;
+  /** Reverts `sha` on main. `why` ends the commit's subject; default: the release failed. */
+  revert(sha: string, why?: string): Promise<void>;
   /** 'missing': no production deployment record for the commit at all (the integration is off, or not reporting). */
   productionStatus(sha: string, timeoutMs: number): Promise<'success' | 'failure' | 'timeout' | 'missing'>;
   /** Pushes an empty commit to main, so Vercel tries the deploy again: it never retries one it refused (its daily
@@ -444,7 +445,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
       const r = await api<{ sha: string }>(`${R}/pulls/${pr}/merge`, { method: 'PUT', body: JSON.stringify({ merge_method: 'squash', sha: headSha }) });
       return r.sha;
     },
-    async revert(sha) {
+    async revert(sha, why = 'the release failed') {
       if (!SHA.test(sha)) throw new Error(`Bad commit id: ${sha.slice(0, 50)}`);
       await fetchMain();
       await hgit(['checkout', '--quiet', '--force', '-B', 'company-revert', 'origin/main', '--']);
@@ -458,7 +459,7 @@ export function realGitHub(o: GitHubOptions): GitHubPort {
           .split('\0').filter(p => /^supabase\/migrations\/[^/]+\.sql$/.test(p));
         if (kept.length) await hgit(['--literal-pathspecs', 'checkout', sha, '--', ...kept]);
         await hgit([...who, 'commit', '--quiet', '--allow-empty', '--no-verify', '-m',
-          `Revert ${sha.slice(0, 7)}: the release failed${kept.length ? `\n\nKeeps its ${kept.length} applied migration file(s).` : ''}`]);
+          `Revert ${sha.slice(0, 7)}: ${why.replace(/[\r\n]+/g, ' ').slice(0, 200)}${kept.length ? `\n\nKeeps its ${kept.length} applied migration file(s).` : ''}`]);
       } catch (e) {
         await hgit(['revert', '--abort']).catch(() => {});
         await hgit(['reset', '--quiet', '--hard', 'origin/main']).catch(() => {});

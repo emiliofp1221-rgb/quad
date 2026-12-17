@@ -227,3 +227,5 @@ create table if not exists credits_ledger (
   stop_reason text
 );
 create index if not exists credits_ledger_day on credits_ledger(day);
+-- The engine lane: the mechanic builds engine items, which may change only the engine's non-core files.
+alter table work_items add column if not exists engine boolean not null default false;

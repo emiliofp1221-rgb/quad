@@ -2,7 +2,7 @@ import { readFile, readdir, lstat, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type { Sql } from './db.js';
 import type { GitHubPort } from './github.js';
-import { type ChecksConfig, owedChecks, checkStatus, allPassed, touchesLocked } from './checks.js';
+import { type ChecksConfig, owedChecks, checkStatus, allPassed, refusedFiles } from './checks.js';
 import { Refusal } from './actions.js';
 import { enqueue, PRIORITY, alertOnce as engineAlert } from './jobs.js';
 import { roleIdOf } from './roles.js';
@@ -271,8 +271,10 @@ export function makeRelease(d: ReleaseDeps) {
     }
     const [{ releases_paused: paused }] = await d.sql.q<{ releases_paused: boolean }>('select releases_paused from settings where id = 1');
     if (paused) throw new Handled('Releases are paused until a deploy is seen working (see the alert). Nothing was merged. End your shift.');
-    const locked = touchesLocked(info.files);
-    if (locked.length) return bounce(w, by, `This change touches locked files (${locked.join(', ')}). It can never be released.`);
+    const locked = refusedFiles(info.files, !!w.engine);
+    if (locked.length) return bounce(w, by, w.engine
+      ? `This engine change touches files outside the engine's non-core part (${locked.join(', ')}). It can never be released.`
+      : `This change touches locked files (${locked.join(', ')}). It can never be released.`);
     const odd = info.files.map(f => f.path).filter(p => isSupabase(p) && !p.startsWith('supabase'));
     if (odd.length) return bounce(w, by, `${odd.join(', ')} differs from supabase/ only in case. Use the lowercase supabase/ folder.`);
     // A builder's own review never counts, whatever got it into the table.
@@ -388,6 +390,9 @@ export function makeRelease(d: ReleaseDeps) {
         note: `Merge PR #${w.pr} again: its migrations are already applied (from ${info.headSha.slice(0, 7)}).` });
       return `The migrations were applied but the merge failed. #${w.id} is marked broken, an alert is posted${retryMerge ? '' : ', and a retry is queued'}. End your shift.`;
     }
+    // The engine watchdog (watchdog.ts) watches an engine release for two days and reverts it if the company breaks.
+    if (w.engine) await d.sql.q("update settings set chores = chores || jsonb_build_object('engine_release', $1::jsonb) where id = 1",
+      [JSON.stringify({ sha: mergeSha, item: w.id, at: new Date().toISOString() })]).catch(() => {});
     return afterMerge(w, by, mergeSha, migrations.length, beat);
   };
 }

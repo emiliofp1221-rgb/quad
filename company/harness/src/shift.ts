@@ -6,13 +6,13 @@ import { type Role, employeeIds, modelId } from './roles.js';
 import type { Job, WorkItem } from './types.js';
 import { getJob, alertOnce } from './jobs.js';
 import { readGate, getSettings, recordRateLimit, learnShiftEstimate, totalTokens, weightedTokens, tokensToday, nextUtcMidnight } from './governor.js';
-import { guardHooks } from './guards.js';
+import { guardHooks, ENGINE_POLICY } from './guards.js';
 import { EventSink, eventsFrom, describeTarget } from './events.js';
 import { officeTools, type OfficeTool } from './office.js';
 import { buildBriefing } from './briefing.js';
 import { claudeSpawn, type SpawnFn } from './isolate.js';
 import { findSecrets, findSecretsIn, type Ctx } from './actions.js';
-import { touchesLocked } from './checks.js';
+import { refusedFiles } from './checks.js';
 import { isEngineJob, runEngineJob } from './enginejobs.js';
 import { readdirSync, lstatSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -172,7 +172,7 @@ async function saveWork(gh: GitHubPort, w: WorkItem, checkedOutSha: string): Pro
     const lost = local.dirty ? ' Uncommitted changes were lost.' : '';
     if (local.head && local.head === checkedOutSha) return { text: `No new commits to save.${lost}`, files };
     if (!files.length) return { text: `No commits to save.${lost}`, files };
-    const locked = [...touchesLocked(local.files), ...files.filter(p => /(^|\/)\.claude(\/|$)/.test(p))];
+    const locked = [...refusedFiles(local.files, !!w.engine), ...files.filter(p => /(^|\/)\.claude(\/|$)/.test(p))];
     if (locked.length) return notSaved(`the commits change locked files (${[...new Set(locked)].slice(0, 5).join(', ')}).${lost}`, files);
     const secrets = [...findSecrets(local.diff), ...findSecretsIn(local.messages, 'a commit message')];
     if (secrets.length) return notSaved(`something in the commits looks like a secret (${secrets.slice(0, 3).join('; ')}).${lost}`, files);
@@ -361,8 +361,11 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
   const settled = new Promise<void>(res => abort.signal.addEventListener('abort', () => { settleTimer = setTimeout(res, lim.abortWaitMs); }, { once: true }));
 
   try {
+    // The engine lane: only the mechanic, and only on an engine item, may write the engine's non-core files.
+    let engineShift = false;
     if (job.work_item != null) {
       const [w] = await d.sql.q<WorkItem>('select * from work_items where id = $1', [job.work_item]);
+      engineShift = role.id === 'mechanic' && w?.engine === true;
       if (w?.branch) checkedOutSha = await d.gh.checkout(w.branch, false);
       else if (w && job.kind === 'build') {
         const branch = `w/${w.id}-${slug(w.title)}`;
@@ -403,7 +406,7 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
     const hooks: NonNullable<Options['hooks']> = { ...guardHooks(d.workDir, (tool, reason, input, id) => {
       guardDenied.add(id);
       sink.push({ kind: 'deny', tool, target: describeTarget(input), text: reason });
-    }) };
+    }, engineShift ? ENGINE_POLICY : undefined) };
     hooks.PostToolUse = [{ hooks: [async (input) => {
       if (input.hook_event_name !== 'PostToolUse' || input.tool_name !== 'Bash') return {};
       try {

@@ -11,7 +11,7 @@ export const RELEASE_ROLES = ['release-manager'];
 /** Every role the engine names in code: it enqueues jobs for them or grants them office tools. A roster that lacks one
  *  leaves work queued for nobody, so roleProblems reports it. */
 export const ENGINE_ROLES = ['ceo', 'chief-of-staff', 'product-manager', 'architect', 'product-designer', 'engineer', 'hr-lead',
-  'devils-advocate', 'counsel', 'release-manager', 'site-watcher', 'security-reviewer'];
+  'devils-advocate', 'counsel', 'release-manager', 'site-watcher', 'security-reviewer', 'mechanic'];
 
 /** I10: what is wrong between the roster, the engine and checks.json. Empty while the roster has no engine role at all
  *  (a test roster, or a company not hired yet). */

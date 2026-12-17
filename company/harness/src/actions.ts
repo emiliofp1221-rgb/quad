@@ -5,7 +5,7 @@ import type { Role } from './roles.js';
 import { roleIdOf, employeeIds } from './roles.js';
 import { enqueue, PRIORITY } from './jobs.js';
 import type { WorkItem } from './types.js';
-import { owedChecks, checkStatus, allPassed, checkOwner, touchesLocked, type CheckState } from './checks.js';
+import { owedChecks, checkStatus, allPassed, checkOwner, refusedFiles, type CheckState } from './checks.js';
 import type { Review, Finding } from './types.js';
 
 export interface Ctx {
@@ -37,6 +37,29 @@ export async function setStage(ctx: Ctx, id: number, stage: WorkItem['stage'], e
   const cols = Object.keys(extra);
   const sets = cols.map((c, i) => `${c} = $${i + 3}`).join(', ');
   await ctx.sql.q(`update work_items set stage = $2, updated_at = now()${sets ? ', ' + sets : ''} where id = $1`, [id, stage, ...cols.map(c => extra[c])]);
+}
+
+/** Who builds an item: the mechanic for an engine item, otherwise an engineer. */
+export const builderOf = (w: Pick<WorkItem, 'engine'>) => (w.engine ? 'mechanic' : 'engineer');
+
+/**
+ * The engine lane: send an item that needs the engine changed to the mechanic, instead of parking it for the owner.
+ * The mechanic may change only the engine's non-core files; a fix that needs the core (guards, sandbox, secrets, release
+ * rules, the owner's usage share, the schema, the workflows) can't be released, and stays the owner's.
+ */
+export async function routeToEngine(ctx: Ctx, workItem: number, reason: string) {
+  if (!is(ctx, 'product-manager', 'architect', 'ceo', 'chief-of-staff')) refuse('Only the product manager, the architect, the CEO or the chief of staff route work to the engine.');
+  const w = await getItem(ctx, workItem);
+  if (!reason.trim()) refuse('Give a reason: what in the engine has to change.');
+  if (w.engine) refuse(`#${w.id} is already an engine item.`);
+  if (!['decided', 'plan', 'design', 'build', 'parked'].includes(w.stage)) refuse(`#${w.id} is ${w.stage}: only decided, planned, designed, building or parked work can go to the engine.`);
+  if (w.pr) refuse(`#${w.id} already has PR #${w.pr} for Quad's code. Withdraw it and file the engine part as its own bug.`);
+  await ctx.sql.q("update jobs set state = 'done', note = $2 where work_item = $1 and state = 'queued'", [w.id, `Routed to the engine by ${ctx.employee}.`]);
+  await setStage(ctx, w.id, 'build', { engine: true, owner: null, branch: null, needs_design: false });
+  await ctx.sql.q('insert into decisions (work_item, decided_by, what, why) values ($1,$2,$3,$4)', [w.id, ctx.employee, `route #${w.id} to the engine`, reason]);
+  await post(ctx, w.id, `Routed to the engine lane: ${reason.trim()} The mechanic builds it; it may change only the engine's non-core files.`, 'summary');
+  await enqueueFor(ctx, 'mechanic', { kind: 'build', priority: PRIORITY.work, work_item: w.id });
+  return `#${w.id} goes to the mechanic.`;
 }
 
 export async function setStatus(ctx: Ctx, text: string) {
@@ -160,7 +183,7 @@ export async function advance(ctx: Ctx, w: WorkItem) {
     return 'Plan complete. It goes to design next.';
   }
   await setStage(ctx, w.id, 'build');
-  await enqueueFor(ctx, 'engineer', { kind: 'build', priority: PRIORITY.work, work_item: w.id });
+  await enqueueFor(ctx, builderOf(w), { kind: 'build', priority: PRIORITY.work, work_item: w.id });
   return 'Plan complete. It goes to an engineer next.';
 }
 
@@ -312,30 +335,39 @@ export async function evaluate(ctx: Ctx, w: WorkItem): Promise<Record<string, Ch
 }
 
 export async function openChange(ctx: Ctx, a: { work_item?: number; title: string; summary: string }) {
-  if (!is(ctx, 'engineer', 'hr-lead', 'chief-of-staff')) refuse('Only builders open changes.');
+  if (!is(ctx, 'engineer', 'hr-lead', 'chief-of-staff', 'mechanic')) refuse('Only builders open changes.');
   const branch = await ctx.gh.currentBranch();
   if (branch === 'main' || branch === 'HEAD') refuse('Work on a branch, not main.');
   const local = await ctx.gh.localChanges();
   if (local.dirty) refuse('Commit your work first (git add, then git commit).');
   if (!local.files.length) refuse('There are no committed changes to publish.');
-  const locked = touchesLocked(local.files);
-  if (locked.length) refuse(`These files are locked: ${locked.join(', ')}. Undo those changes.`);
   // The diff, and everything else that goes to the public repository with it.
   const secrets = [...findSecrets(local.diff), ...findSecretsIn(a.title, 'the title'), ...findSecretsIn(a.summary, 'the summary'),
     ...findSecretsIn(local.messages, 'a commit message')];
   if (secrets.length) refuse(`This looks like a secret: ${secrets.join('; ')}. Remove it and rewrite your commits so it never reaches GitHub.`);
   let w: WorkItem;
+  if (a.work_item == null && is(ctx, 'mechanic')) refuse('The mechanic builds engine items only: give the work item.');
   if (a.work_item != null) {
     w = await getItem(ctx, a.work_item);
+    if (w.engine && !is(ctx, 'mechanic')) refuse(`#${w.id} is an engine item: only the mechanic builds it.`);
+    if (!w.engine && is(ctx, 'mechanic')) refuse(`#${w.id} is not an engine item. The mechanic builds engine items only.`);
     if (!['build', 'checks'].includes(w.stage)) refuse(`#${w.id} is not being built (stage: ${w.stage}).`);
     if (w.owner && w.owner !== ctx.employee) refuse(`#${w.id} belongs to ${w.owner}.`);
     if (w.branch && w.branch !== branch) refuse(`#${w.id} is built on ${w.branch}, but ${branch} is checked out.`);
-  } else {
+  }
+  // Checked before a new change item is recorded, so a refused change leaves nothing on the board.
+  const engine = !!(a.work_item != null && w!.engine);
+  const locked = refusedFiles(local.files, engine);
+  if (locked.length) refuse(engine
+    ? `An engine change may only touch the engine's non-core files (company/harness/src and test, outside the owner-only core). Undo: ${locked.join(', ')}.`
+    : `These files are locked: ${locked.join(', ')}. Undo those changes.`);
+  if (a.work_item == null) {
     [w] = await ctx.sql.q<WorkItem>(
       "insert into work_items (kind, title, body, stage, author, owner, size) values ('change',$1,$2,'build',$3,$3,'small') returning *",
       [a.title, a.summary, ctx.employee]);
   }
   // A fix round keeps what the pull request already says and adds a section for this round.
+  w = w!;
   const before = w.pr ? (w.change_summary ?? '') : '';
   const rounds = (before.match(/^## Fix round \d+$/gm) ?? []).length;
   const summary = before.trim() ? `${before}\n\n## Fix round ${rounds + 1}\n${a.summary}` : a.summary;
@@ -374,7 +406,7 @@ export async function submitReview(ctx: Ctx, workItem: number, check: string, ve
     const id = await insert('design');
     if (verdict === 'pass') {
       await setStage(ctx, w.id, 'build');
-      await enqueueFor(ctx, 'engineer', { kind: 'build', priority: PRIORITY.work, work_item: w.id });
+      await enqueueFor(ctx, builderOf(w), { kind: 'build', priority: PRIORITY.work, work_item: w.id });
       return 'Design approved. It goes to an engineer.';
     }
     if ((await blockCount(ctx, w.id, check)) >= 3) { await arbitrate(ctx, w, check, id); return 'Third block on this design: it goes to the CEO.'; }
@@ -431,7 +463,7 @@ export async function ruleOnFinding(ctx: Ctx, reviewId: number, finding: number,
     [w.id, ctx.employee, `${ruling} finding ${finding + 1} of review #${r.id}`, note]);
   const allRefuted = r.findings.every(f => f.ruling === 'refuted');
   if (w.stage === 'design' && r.commit_sha === 'design') {
-    if (allRefuted) { await setStage(ctx, w.id, 'build'); await enqueueFor(ctx, 'engineer', { kind: 'build', priority: PRIORITY.work, work_item: w.id }); }
+    if (allRefuted) { await setStage(ctx, w.id, 'build'); await enqueueFor(ctx, builderOf(w), { kind: 'build', priority: PRIORITY.work, work_item: w.id }); }
     else if (ruling !== 'refuted') await enqueueFor(ctx, 'product-designer', { kind: 'redesign', priority: PRIORITY.fix, work_item: w.id });
   } else if (w.stage === 'checks' && w.pr) {
     if (ruling !== 'refuted' && w.owner)
@@ -507,7 +539,7 @@ export async function reopen(ctx: Ctx, workItem: number, reason: string) {
   await setStage(ctx, w.id, 'build');
   await post(ctx, w.id, `Reopened for building: ${reason}`, 'summary');
   if (w.owner) await enqueueFor(ctx, roleIdOf(w.owner), { kind: 'fix', priority: PRIORITY.fix, work_item: w.id, employee: w.owner, note: `Reopened: ${reason}` });
-  else await enqueueFor(ctx, 'engineer', { kind: 'build', priority: PRIORITY.work, work_item: w.id, note: `Reopened: ${reason}` });
+  else await enqueueFor(ctx, builderOf(w), { kind: 'build', priority: PRIORITY.work, work_item: w.id, note: `Reopened: ${reason}` });
   return `#${w.id} is back in build.`;
 }
 

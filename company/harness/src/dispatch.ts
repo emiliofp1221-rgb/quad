@@ -175,7 +175,7 @@ async function failOrphans(d: Deps) {
 
 /** The job that moves an item on from a stage, when nothing is queued for it. */
 function stageJob(w: WorkItem): { role: string; kind: string; employee?: string; priority: number } | null {
-  if (w.stage === 'build') return w.owner ? { role: roleIdOf(w.owner), kind: 'fix', employee: w.owner, priority: PRIORITY.fix } : { role: 'engineer', kind: 'build', priority: PRIORITY.work };
+  if (w.stage === 'build') return w.owner ? { role: roleIdOf(w.owner), kind: 'fix', employee: w.owner, priority: PRIORITY.fix } : { role: w.engine ? 'mechanic' : 'engineer', kind: 'build', priority: PRIORITY.work };
   if (w.stage === 'plan') return w.plan && w.size !== 'small' && !w.tech_plan ? { role: 'architect', kind: 'tech-plan', priority: PRIORITY.work } : { role: 'product-manager', kind: 'plan', priority: PRIORITY.work };
   if (w.stage === 'design') return { role: 'product-designer', kind: 'design', priority: PRIORITY.work };
   // A bug whose triage failed for good would otherwise wait in 'decided' for ever.

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { denyReason, guardHooks } from '../src/guards.js';
+import { denyReason, guardHooks, ENGINE_POLICY } from '../src/guards.js';
 
 const cwd = '/work/quad';
 const bash = (command: string) => denyReason('Bash', { command }, cwd);
@@ -312,5 +312,42 @@ describe('guards fix round 5', () => {
       '((cd company && echo {} > checks.json))', 'echo $(( $(env) ))']);
     allow(['x=$((1<<2)); echo $x', 'for ((i=0; i<3; i++)); do echo $i; done', '(( n > 0 )) && echo yes', 'echo "$((1 + 2))"',
       'git commit -m "$(cat <<\'EOF\'\nFix env handling in .github/workflows\nEOF\n)"']);
+  });
+});
+
+describe('guards in the engine lane (the mechanic on an engine item)', () => {
+  const eng = (tool: string, input: Record<string, unknown>) => denyReason(tool, input, cwd, undefined, ENGINE_POLICY);
+  const ebash = (command: string) => eng('Bash', { command });
+
+  it('opens the non-core engine to the file tools, and only that', () => {
+    expect(eng('Edit', { file_path: '/work/quad/company/harness/src/dispatch.ts' })).toBeNull();
+    expect(eng('Write', { file_path: 'company/harness/test/dispatch-engine.test.ts' })).toBeNull();
+    for (const p of ['company/harness/src/guards.ts', 'company/harness/src/shift.ts', 'company/harness/src/checks.ts', 'company/harness/src/release.ts',
+      'company/harness/test/guards.test.ts', 'company/harness/test/helpers.ts', 'company/harness/package.json', 'company/harness/sql/schema.sql',
+      'company/harness/.npmrc', '.github/workflows/ci.yml', 'dashboard/src/App.tsx', 'company/checks.json', '.claude/settings.json', '.git/config'])
+      expect(eng('Write', { file_path: p }), p).toMatch(/locked/);
+    // The default stays as it was.
+    expect(denyReason('Edit', { file_path: '/work/quad/company/harness/src/dispatch.ts' }, cwd)).toMatch(/locked/);
+  });
+
+  it('lets the mechanic install and test the engine, and edit its non-core files from the shell', () => {
+    for (const c of ['cd company/harness && npm ci', 'cd company/harness && npx vitest run test/dispatch.test.ts',
+      "sed -i 's/a/b/' company/harness/src/dispatch.ts", 'cd company/harness && npm run typecheck'])
+      expect(ebash(c), c).toBeNull();
+    expect(bash('cd company/harness && npm ci')).toMatch(/locked/);
+    expect(bash("sed -i 's/a/b/' company/harness/src/dispatch.ts")).toMatch(/locked/);
+  });
+
+  it('still refuses the core, the workflows and the git folder from the shell', () => {
+    for (const c of ["sed -i 's/a/b/' company/harness/src/guards.ts", 'rm company/harness/src/checks.ts', 'cd company/harness && rm src/release.ts',
+      'echo x > company/harness/package.json', 'cp /tmp/x company/harness/sql/schema.sql', "cd company/harness && node -e \"require('fs').writeFileSync('src/guards.ts','')\"",
+      'tar -xf /tmp/a.tar -C company/harness/src', 'rm -rf .github', 'echo x > .git/config', "cd company/harness && sed -i 's/a/b/' test/helpers.ts"])
+      expect(ebash(c), c).toMatch(/locked|Extract/);
+  });
+
+  it('keeps every other rule: secrets, the environment, git push', () => {
+    expect(ebash('cat .env.local')).toMatch(/secret/);
+    expect(ebash('printenv')).toMatch(/environment/);
+    expect(ebash('git push origin HEAD')).toMatch(/open_change/);
   });
 });

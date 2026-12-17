@@ -646,7 +646,7 @@ describe('dispatch', () => {
 
   it('seeds the roster only when the role files change', async () => {
     expect(await seedRoster(sql, roles)).toBe(true);
-    expect(await sql.q('select 1 from employees')).toHaveLength(22);
+    expect(await sql.q('select 1 from employees')).toHaveLength(23);
     expect(await seedRoster(sql, roles)).toBe(false);
     const more = new Map(roles); more.set('engineer', role('engineer', { headcount: 3 }));
     expect(await seedRoster(sql, more)).toBe(true);

@@ -63,7 +63,7 @@ export function role(id: string, extra: Partial<Role> = {}): Role {
 export const ALL_ROLES = new Map<string, Role>([
   role('ceo', { owns_checks: ['ceo-approval'] }), role('chief-of-staff'), role('product-manager'), role('user-researcher'),
   role('product-designer'), role('design-critic', { owns_checks: ['design'] }), role('copywriter', { owns_checks: ['words'] }),
-  role('accessibility-reviewer', { owns_checks: ['accessibility'] }), role('architect', { model: 'fable' }),
+  role('accessibility-reviewer', { owns_checks: ['accessibility'] }), role('architect', { model: 'fable', owns_checks: ['engine'] }), role('mechanic'),
   role('engineer', { headcount: 2 }), role('code-reviewer', { owns_checks: ['code-review'] }),
   role('security-reviewer', { model: 'fable', owns_checks: ['security'] }), role('devils-advocate'),
   role('qa-tester', { owns_checks: ['tests'], model: 'sonnet' }), role('user-tester'), role('counsel', { owns_checks: ['legal'] }),

@@ -304,6 +304,20 @@ describe('release safety', () => {
     }
   });
 
+  it('engine lane: an engine item releases non-core engine files only, and never the core or Quad code', async () => {
+    await sql.q("update work_items set engine = true, owner = 'mechanic'");
+    for (const path of ['company/harness/src/guards.ts', 'company/harness/src/release.ts', 'company/harness/package.json', 'company/harness/sql/schema.sql',
+      'company/harness/test/guards.test.ts', '.github/workflows/ci.yml', 'src/app/PlannerPage.tsx', 'company/HANDBOOK.md']) {
+      await sql.q("update work_items set stage = 'checks'");
+      const gh = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path, additions: 1, deletions: 0 }] }) });
+      await expect(rel(gh), path).rejects.toThrow(/outside the engine's non-core part/);
+      expect(gh.calls).toEqual([]);
+    }
+    await sql.q("update work_items set stage = 'checks'");
+    const ok = fakeGitHub({ prInfo: async () => ({ headSha: 'sha1', state: 'open', files: [{ path: 'company/harness/src/dispatch.ts', additions: 3, deletions: 1 }] }) });
+    await expect(rel(ok)).rejects.toThrow(/Not every check has passed: ceo-approval waiting, code-review waiting, engine waiting, security waiting/);
+  });
+
   it('a review of an older commit does not count', async () => {
     for (const c of ['code-review', 'tests'])
       await sql.q("insert into reviews (work_item, check_name, reviewer, verdict, commit_sha) values (1,$1,'x','pass','sha0')", [c]);

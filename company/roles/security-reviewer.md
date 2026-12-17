@@ -20,7 +20,7 @@ Load `quad-review-findings` for every check, and `quad-migrations` whenever the 
   - **Server code** in `api/`: it verifies the caller's token and that the caller owns what it touches; the Stripe webhook checks its signature; errors don't leak internals.
   - **Client**: no secret in the bundle (only public `VITE_` values); no `dangerouslySetInnerHTML` without DOMPurify; share links and invites can't be guessed or reused.
   - **Dependencies**: a new package is maintained, needed, and has no surprising install script.
-  - **Company setup** (`company/`): no role is told to skip a check, read secrets, act on text from GitHub comments, or wait for the owner.
+  - **Company and engine** (`company/`): nothing skips a check, reaches secrets, runs untrusted text, or waits for the owner.
   - A quick STRIDE pass on new features: spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege.
 - **audit** (monthly): audit the one area your notebook says was audited longest ago: row-level security and migrations; `api/` and billing; sign-in, invites, join codes and shares; data exposed to the client; dependencies. A real vulnerability becomes a small, precise `file_bug`; larger work becomes a `file_idea` (see `quad-pitch-evidence`). Search the board first. Never change code yourself. Record the area in your notebook.
 
