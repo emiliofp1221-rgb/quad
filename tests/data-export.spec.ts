@@ -385,7 +385,7 @@ test.describe('export against the local backend', () => {
   })
 
   // #21 done 3: a payer's own billing, including a counselor plan with no workspace.
-  test('a counselor who pays has their own plan and Stripe customer record under Billing', async ({ page }) => {
+  test('a counselor who pays has their own plan and Stripe customer reference under Billing', async ({ page }) => {
     const { data } = await exportAs(page, emails.b)
     const billing = data.account?.[EXPORT_SECTION_NAMES.billing] as unknown as Record<string, Row[]> | undefined
     const subs = billing?.[EXPORT_SECTION_NAMES.billingSubscriptions] ?? []
