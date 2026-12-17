@@ -6,6 +6,7 @@ import { extractMentions, logActivity, notifyUsers } from '../lib/activity'
 import { fmtAgo } from '../lib/utils'
 import { Avatar, ConfirmDialog, useToast } from './ui'
 import type { Comment, CommentEntity, Module } from '../lib/types'
+import { COMMENT_ROW_NAMES } from '../app/row-actions-copy'
 
 const ENTITY_MODULE: Record<CommentEntity, Module> = {
   essay: 'essays',
@@ -262,7 +263,7 @@ export function CommentThread({
             <time className="u-faint u-xs">{fmtAgo(c.created_at)}</time>
             <span className="comment-tools">
               {depth === 0 && canComment(module) && !resolved && (
-                <button className="btn-icon" data-tip="Reply" aria-label="Reply" onClick={() => setReplyTo(replyTo === c.id ? null : c.id)}>
+                <button className="btn-icon" data-tip="Reply" aria-label={COMMENT_ROW_NAMES.reply(name)} onClick={() => setReplyTo(replyTo === c.id ? null : c.id)}>
                   <CornerDownRight />
                 </button>
               )}
@@ -270,14 +271,14 @@ export function CommentThread({
                 <button
                   className="btn-icon"
                   data-tip={resolved ? 'Reopen' : 'Resolve'}
-                  aria-label={resolved ? 'Reopen' : 'Resolve'}
+                  aria-label={resolved ? COMMENT_ROW_NAMES.reopen(name) : COMMENT_ROW_NAMES.resolve(name)}
                   onClick={() => setStatus(c, resolved ? 'open' : 'resolved')}
                 >
                   {resolved ? <RotateCcw /> : <Check />}
                 </button>
               )}
               {(mine || isOwner) && (
-                <button className="btn-icon" data-tip="Delete" aria-label="Delete" onClick={() => remove(c)}>
+                <button className="btn-icon" data-tip="Delete" aria-label={COMMENT_ROW_NAMES.remove(name)} onClick={() => remove(c)}>
                   <Trash2 />
                 </button>
               )}

@@ -94,6 +94,7 @@ import ShareDialog from './ShareDialog'
 import RequestReviewDialog from './RequestReviewDialog'
 import { DueDateDialog } from './DueDateDialog'
 import { revealFocusedTab } from '../../../lib/tabs'
+import { COMMENT_ROW_NAMES } from '../../row-actions-copy'
 
 type FeedbackFilter = 'all' | 'comments' | 'suggestions' | 'praise' | 'questions' | 'unread'
 
@@ -2026,7 +2027,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                         {(editable || c.author_id === userId) && (
                           <button
                             className="btn-icon comment-del"
-                            aria-label="Delete"
+                            aria-label={COMMENT_ROW_NAMES.remove(name)}
                             data-tip="Delete"
                             onClick={(e) => {
                               e.stopPropagation()
@@ -2103,7 +2104,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                         {(editable || c.author_id === userId) && (
                           <button
                             className="btn-icon comment-del"
-                            aria-label="Delete"
+                            aria-label={COMMENT_ROW_NAMES.remove(name)}
                             data-tip="Delete"
                             onClick={(e) => {
                               e.stopPropagation()
@@ -2168,7 +2169,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                     {(editable || c.author_id === userId) && (
                       <button
                         className="btn-icon comment-del"
-                        aria-label="Delete"
+                        aria-label={COMMENT_ROW_NAMES.remove(name)}
                         data-tip="Delete"
                         onClick={() => deleteComment(c)}
                       >
