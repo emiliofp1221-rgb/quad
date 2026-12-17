@@ -36,6 +36,7 @@ import {
 } from '../lib/uc'
 import { spell } from '../lib/brief-copy'
 import { Dialog, EmptyState, useToast } from '../components/ui'
+import { ENTRY_ROW_NAMES, SCORE_ROW_NAMES } from './row-actions-copy'
 import type {
   AcademicProfile,
   ActivityEntry,
@@ -629,16 +630,16 @@ export default function ProfilePage() {
               </div>
               {editable && (
                 <span className="u-row" style={{ gap: 2 }}>
-                  <button className="btn-icon" aria-label="Move up" disabled={i === 0} onClick={() => moveEntry(e, -1)}>
+                  <button className="btn-icon" aria-label={ENTRY_ROW_NAMES.moveUp(e.title, kind)} disabled={i === 0} onClick={() => moveEntry(e, -1)}>
                     <ArrowUp />
                   </button>
-                  <button className="btn-icon" aria-label="Move down" disabled={i === list.length - 1} onClick={() => moveEntry(e, 1)}>
+                  <button className="btn-icon" aria-label={ENTRY_ROW_NAMES.moveDown(e.title, kind)} disabled={i === list.length - 1} onClick={() => moveEntry(e, 1)}>
                     <ArrowDown />
                   </button>
-                  <button className="btn-icon" aria-label="Edit" onClick={() => setEntryDialog({ entry: e, kind })}>
+                  <button className="btn-icon" aria-label={ENTRY_ROW_NAMES.edit(e.title, kind)} onClick={() => setEntryDialog({ entry: e, kind })}>
                     <Pencil />
                   </button>
-                  <button className="btn-icon" aria-label="Delete" onClick={() => removeEntry(e)}>
+                  <button className="btn-icon" aria-label={ENTRY_ROW_NAMES.remove(e.title, kind)} onClick={() => removeEntry(e)}>
                     <Trash2 />
                   </button>
                 </span>
@@ -665,12 +666,13 @@ export default function ProfilePage() {
         </div>
         {editable && (
           <span className="u-row" style={{ gap: 2 }}>
-            <button className="btn-icon" aria-label="Edit" onClick={() => setScoreDialog({ score: s })}>
+            <button className="btn-icon" aria-label={SCORE_ROW_NAMES.edit(TEST_KIND_LABELS[s.kind], s.kind === 'ap' ? s.subject : null, formatScoreValue(s))}
+              onClick={() => setScoreDialog({ score: s })}>
               <Pencil />
             </button>
             <button
               className="btn-icon"
-              aria-label="Delete"
+              aria-label={SCORE_ROW_NAMES.remove(TEST_KIND_LABELS[s.kind], s.kind === 'ap' ? s.subject : null, formatScoreValue(s))}
               onClick={() => supabase.from('test_scores').delete().eq('id', s.id)}
             >
               <Trash2 />
