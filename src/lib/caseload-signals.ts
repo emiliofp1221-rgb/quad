@@ -86,6 +86,14 @@ export interface ReviewQueueRow {
   due_date: string | null
 }
 
+/** Where one review-queue row opens: the essay's review screen, on the draft
+    that is waiting when there is one. The one source for this URL: QueueItem
+    ("Waiting on you") and the counselor brief's "Read in order" both use it,
+    so the brief's first essay and the list's first row can't disagree (#75). */
+export function queueItemPath(row: Pick<ReviewQueueRow, 'workspace_id' | 'essay_id' | 'draft_id'>): string {
+  return `/app/students/${row.workspace_id}/essay/${row.essay_id}${row.draft_id ? `?v=${row.draft_id}` : ''}`
+}
+
 /* ---------- derived signals ---------- */
 
 export function readinessPct(r: CaseloadRow): number {
@@ -118,6 +126,17 @@ export function overdueCount(r: Pick<CaseloadRow, 'reqs_overdue' | 'overdue_tota
   return r.overdue_total ?? r.reqs_overdue
 }
 
+/** Which empty wording the roster's "Next deadline" cell shows, or null when
+    there is an upcoming date to show instead. `next_deadline` only ever holds
+    a date from today on, so a null on a row that counts as late means
+    "nothing upcoming", not "never dated" (#77). Keys ROSTER_NEXT_DEADLINE. */
+export function nextDeadlineEmpty(
+  r: Pick<CaseloadRow, 'next_deadline' | 'reqs_overdue' | 'overdue_total'>,
+): 'noDate' | 'noneUpcoming' | null {
+  if (r.next_deadline) return null
+  return overdueCount(r) > 0 ? 'noneUpcoming' : 'noDate'
+}
+
 /** Days since the OLDEST overdue commitment — how stale the worst of it is. */
 export function overdueDaysLate(
   r: Pick<CaseloadRow, 'overdue_oldest'>,
@@ -135,6 +154,25 @@ export function daysUntil(date: string | null, now = new Date()): number | null 
   const ms =
     new Date(`${date}T00:00:00`).getTime() - new Date(now).setHours(0, 0, 0, 0)
   return Math.round(ms / 86_400_000)
+}
+
+/** Counselor Today's "Next fourteen days" window, in days from today. */
+export const HORIZON_DAYS = 14
+
+/** The single nearest roster next_deadline beyond the 14-day window, for the
+    "After that" line under counselor Today's list (#79). Past-due and null
+    deadlines can't pass `d > HORIZON_DAYS`; a tie goes to the first row. */
+export function nextBeyondHorizon<R extends Pick<CaseloadRow, 'next_deadline'>>(
+  rows: R[],
+  now = new Date(),
+): { row: R; d: number } | null {
+  let best: { row: R; d: number } | null = null
+  for (const row of rows) {
+    const d = daysUntil(row.next_deadline, now)
+    if (d === null || d <= HORIZON_DAYS) continue
+    if (best === null || d < best.d) best = { row, d }
+  }
+  return best
 }
 
 export function daysSince(ts: string | null, now = new Date()): number | null {

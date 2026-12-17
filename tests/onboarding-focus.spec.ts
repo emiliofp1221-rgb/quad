@@ -11,6 +11,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { GRADE_COPY } from '../src/lib/auth-copy'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -119,6 +120,8 @@ test('student: role and create-workspace land focus on the new heading', async (
   // Tab from the heading reaches the step's first control, not the page top.
   await page.keyboard.press('Tab')
   await expect(page.getByRole('textbox', { name: 'Workspace name' })).toBeFocused()
+
+  await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
 
   await page.getByRole('button', { name: 'Create workspace' }).focus()
   await page.keyboard.press('Enter')

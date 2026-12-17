@@ -17,13 +17,16 @@ import {
   essayProgress,
   overdueCount,
   overdueDaysLate,
+  nextDeadlineEmpty,
   triageFor,
   daysUntil,
   daysSince,
   type CaseloadRow,
+  queueItemPath,
   type ReviewQueueRow,
   type RiskLevel,
 } from '../../lib/caseload'
+import { ROSTER_NEXT_DEADLINE } from '../../lib/brief-copy'
 import { cls, fmtDate } from '../../lib/utils'
 import { Avatar } from '../../components/ui'
 
@@ -120,9 +123,15 @@ export function RiskChip({ level, label }: { level: RiskLevel; label: string }) 
   )
 }
 
-/** A due date with its urgency made legible at a glance. */
-export function DeadlineCell({ date, title }: { date: string | null; title: string | null }) {
-  if (!date) return <span className="u-faint u-xs">No date set</span>
+/** A due date with its urgency made legible at a glance. With no upcoming
+    date it says whether nothing was ever dated or everything has passed (#77). */
+export function DeadlineCell({ row }: { row: CaseloadRow }) {
+  const empty = nextDeadlineEmpty(row)
+  const date = row.next_deadline
+  const title = row.next_deadline_title
+  if (empty || !date) {
+    return <span className="u-faint u-xs">{ROSTER_NEXT_DEADLINE[empty ?? 'noDate']}</span>
+  }
   const d = daysUntil(date)
   const late = d !== null && d < 0
   const soon = d !== null && d >= 0 && d <= 7
@@ -261,7 +270,7 @@ export function RosterTable({
                     </span>
                   )}
                 </td>
-                <td><DeadlineCell date={r.next_deadline} title={r.next_deadline_title} /></td>
+                <td><DeadlineCell row={r} /></td>
                 {!compact && <td><LastActive ts={r.last_activity_at} /></td>}
                 <td><RiskChip level={risk.level} label={risk.label} /></td>
               </tr>
@@ -278,7 +287,7 @@ export function QueueItem({ row }: { row: ReviewQueueRow }) {
   const over = row.word_limit !== null && row.word_count > row.word_limit
   return (
     <Link
-      to={`/app/students/${row.workspace_id}/essay/${row.essay_id}${row.draft_id ? `?v=${row.draft_id}` : ''}`}
+      to={queueItemPath(row)}
       className="queue-item"
     >
       <div className="queue-main">

@@ -8,6 +8,7 @@ import { cls, fmtMoney } from '../lib/utils'
 import { PLANNER_LINKS } from '../lib/deadlines-shape'
 import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
 import { confettiBurst } from '../components/confetti'
+import { MoneyInput } from '../components/MoneyInput'
 import type { Decision, ListSchool } from '../lib/types'
 
 const OUTCOMES: Array<{ value: NonNullable<Decision['outcome']>; label: string }> = [
@@ -304,16 +305,12 @@ export default function DecisionsPage() {
                     ).map(([key, label]) => (
                       <label className="field" key={key}>
                         <span className="field-label">{label}</span>
-                        <input
-                          className="input cost-input u-tabular"
-                          type="number"
-                          min={0}
+                        <MoneyInput
+                          className="cost-input u-tabular"
                           disabled={!editable}
-                          value={(d?.[key] as number | null) ?? ''}
+                          value={d?.[key] as number | null | undefined}
                           placeholder="—"
-                          onChange={(e) =>
-                            upsert(s, { [key]: e.target.value === '' ? null : Number(e.target.value) } as Partial<Decision>)
-                          }
+                          onValue={(n) => upsert(s, { [key]: n } as Partial<Decision>)}
                         />
                       </label>
                     ))}
@@ -324,7 +321,11 @@ export default function DecisionsPage() {
                   </div>
                 )}
                 {outcome === 'accepted' && editable && !d?.committed && (
-                  <button className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => commit(s)}>
+                  <button
+                    className="btn btn-primary btn-sm decision-commit"
+                    style={{ alignSelf: 'flex-start' }}
+                    onClick={() => commit(s)}
+                  >
                     <Flag /> Commit to {s.name}
                   </button>
                 )}

@@ -357,6 +357,19 @@
   background: var(--surface-2);
 }
 
+/* A counselor's name for the link (#78): it keeps up to half the row and
+   truncates, so the url and copy button stay on the line at 320 px. */
+.invite-link-row .invite-link-name {
+  display: block; /* .chip is inline-flex; the ellipsis needs a block box */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .invite-link-row code {
   flex: 1;
   font-size: var(--text-xs);
@@ -1403,6 +1416,16 @@
   color: var(--ink-3);
 }
 
+/* School page: "+ Add a requirement" and, when the list is empty, the checklist
+   button. Two separate actions, so they need space between them (#70). */
+.req-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+
 .req-add svg {
   width: 15px;
   height: 15px;
@@ -1531,13 +1554,25 @@
 
 .comment-tools {
   margin-left: auto;
-  display: none;
+  display: inline-flex;
   gap: 2px;
 }
 
-.comment:hover > .comment-main > .comment-head .comment-tools,
-.comment:focus-within > .comment-main > .comment-head .comment-tools {
-  display: inline-flex;
+/* On a pointer device the row tools stay out of sight until the row is
+   hovered or holds focus. They are clipped, not display:none, so Tab still
+   reaches them and screen readers list them (#88); the first Tab into the row
+   gives it :focus-within, which brings them back before the ring is drawn.
+   Clipped and absolute, they take no room in the head, as before. */
+@media (hover: hover) {
+  .comment:not(:hover):not(:focus-within) > .comment-main > .comment-head .comment-tools {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .comment-tools .btn-icon {
@@ -1546,11 +1581,8 @@
 }
 
 @media (hover: none) {
-  /* Hover-revealed controls don't exist for touch — keep them visible. */
-  .comment-tools {
-    display: inline-flex;
-  }
-
+  /* Hover-revealed controls don't exist for touch — keep them visible.
+     (.comment-tools only hide under (hover: hover), above.) */
   .essay-copy {
     opacity: 1;
   }
@@ -3660,11 +3692,64 @@ a.aw-box:hover {
   background: var(--surface);
 }
 
+/* A money field: the "$" sits inside the field, before the figure (#74). */
+.money-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.money-prefix {
+  position: absolute;
+  left: 9px; /* the input's 1px border + 8px padding */
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+/* An empty field at rest shows only the "—" placeholder. */
+.money-prefix.is-empty {
+  visibility: hidden;
+}
+
+.money-field .money-input {
+  padding-left: 18px;
+}
+
 .sch-row {
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 13px 16px;
+}
+
+.sch-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sch-link {
+  margin-left: 6px;
+}
+
+.sch-link svg {
+  display: inline-block;
+  vertical-align: -1.5px;
+}
+
+/* Phones (#71): the name, amount and due date take the full width; the
+   status select and the edit and delete buttons wrap to one line under it. */
+@media (max-width: 520px) {
+  .sch-row {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .sch-text {
+    flex-basis: 100%;
+  }
 }
 
 /* ---------------- Decisions ---------------- */
@@ -3709,6 +3794,34 @@ a.aw-box:hover {
   flex-direction: column;
   gap: 12px;
   border-left: 4px solid var(--line);
+}
+
+/* "Commit to {school}" (#69): a long school name wraps inside the card
+   instead of running past it. Scoped here so no other .btn changes.
+   One line stays 30px (34px on touch), like .btn-sm; the Flag sits on
+   the first line when the label wraps. */
+.decision-commit.btn {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 4px; /* + 1px border + 20px line = 30px */
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.decision-commit.btn svg {
+  margin-top: 2.5px; /* (20px line - 15px icon) / 2 */
+}
+
+@media (pointer: coarse) {
+  .decision-commit.btn {
+    min-height: 34px;
+    padding-block: 6px;
+  }
 }
 
 .decision-card.dec-accepted {
@@ -4756,6 +4869,13 @@ a.aw-box:hover {
 .roster { min-width: 720px; }
 .roster th:last-child,
 .roster td:last-child { white-space: nowrap; }
+
+/* The Aid costs table (/app/aid) gets the same floor, for the same reason:
+   squeezed to a phone, its Yearly cost notes wrapped one word at a time
+   ("out- / of- / state") and Net price est. slid off-screen. With a floor it
+   scrolls inside .table-scroll, whose edge shadow then says so (#72). */
+.aid-costs { min-width: 720px; }
+
 .roster .chip { white-space: nowrap; }
 
 /* ============================================================
@@ -4858,7 +4978,8 @@ a.aw-box:hover {
   gap: 6px;
   margin-top: 1px;
 }
-.chat-convo-sub span {
+/* The preview only: a bare `span` here also caught the unread badge (#90). */
+.chat-convo-sub > .u-truncate {
   flex: 1;
   min-width: 0;
   font-size: var(--text-xs);
@@ -6113,6 +6234,25 @@ a.aw-box:hover {
   transform: none;
   box-shadow: none;
   background: var(--surface-sunken);
+}
+
+/* A table card keeps its scroll shadows. The `background: none` above is more
+   specific than .table-scroll (ui.css), so without this every `card
+   table-scroll` in a sheet lost its shadow layers and an overflowing table
+   (Aid costs, the Materials vault) gave no sign that it scrolled (#72, #83).
+   Same layers as .table-scroll, but the covers are --paper, the colour the
+   sheet paints behind a de-carded card. Placed after the de-carding rules so it
+   also wins the (0,3,0) ties with `.psheet > section > .card` and
+   `.psheet .card .card`. */
+.psheet .card.table-scroll,
+.psheet .card.table-scroll:hover {
+  background:
+    linear-gradient(to right, var(--paper) 30%, transparent) left center / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--paper) 30%, transparent) right center / 24px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.11), transparent) left center / 11px 100%
+      no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.11), transparent) right center / 11px
+      100% no-repeat scroll;
 }
 
 /* The one exception: the pile is a tray, not a card — it is the page's single

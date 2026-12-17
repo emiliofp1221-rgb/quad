@@ -32,6 +32,7 @@ import { spell } from '../../lib/brief-copy'
 import { ESSAY_STATUS_LABELS } from '../../lib/essays'
 import { logActivity } from '../../lib/activity'
 import { cls, debounce, fmtAgo, fmtDate, fmtDaysUntil, fmtMoney, fmtPct, wordCount } from '../../lib/utils'
+import { EDIT_REQUIREMENT_TIP, editRequirementLabel } from '../../lib/school-copy'
 import { ConfirmDialog, Dialog, Spinner, useToast } from '../../components/ui'
 import { CommentThread } from '../../components/CommentThread'
 import { CategoryChip } from './SchoolsPage'
@@ -607,7 +608,8 @@ export default function SchoolDetailPage() {
                   {editable ? (
                     <button
                       className="req-title req-title-edit"
-                      data-tip="Edit this requirement"
+                      data-tip={EDIT_REQUIREMENT_TIP}
+                      aria-label={editRequirementLabel(r.title)}
                       onClick={() => setReqDialog({ req: r })}
                     >
                       {r.title}
@@ -628,7 +630,7 @@ export default function SchoolDetailPage() {
           </div>
         )}
         {editable && (
-          <div className="act" style={{ marginTop: 12 }}>
+          <div className="req-actions">
             <button className="linkish" onClick={() => setReqDialog({ req: null })}>
               + Add a requirement
             </button>

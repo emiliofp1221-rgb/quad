@@ -83,6 +83,7 @@ export function spell(n: number): string {
 }
 
 export const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+export const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
 
 /** "one note" / "three notes", spelled — for prose. */
 export const plural = (n: number, one: string, many?: string): string =>
@@ -281,6 +282,14 @@ export const COUNSELOR_DECK = {
   othersMoving: (calm: number) => `the other ${plural(calm, 'student')} ${calm === 1 ? 'is' : 'are'} moving without you`,
 } as const
 
+/* "The quiet" item on the counselor's Today (#76). `allTouched` is a claim
+   about EVERY student, so it may only appear when every row has activity;
+   a student who has never been active is named by `notStarted` instead. */
+export const COUNSELOR_QUIET = {
+  allTouched: 'Nobody has gone dark. Everyone has touched their application in the last fortnight.',
+  notStarted: (names: string, n: number) => `${names} ${n === 1 ? "hasn't" : "haven't"} started yet.`,
+} as const
+
 export const PEOPLE_CLEAR = {
   body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
   action: 'Open messages',
@@ -310,4 +319,31 @@ export const NEXT_UNDATED = {
 
 export const NEXT_ALL_DONE = {
   body: 'Everything with a date is done, and nothing is late.',
+} as const
+
+/* ------------------------------------------------------------------
+ * Counselor Today: the one line under "Next fourteen days" naming the
+ * nearest student deadline beyond the fourteen days (#79).
+ * ------------------------------------------------------------------ */
+export const HORIZON_AFTER = {
+  /** Lead line above the title; the date is fmtDayDate(), e.g. "Fri Jan 1". */
+  lead: (date: string) => `After that · ${date}`,
+  /** The days column, matching the list's "15d". */
+  days: (d: number) => `${d}d`,
+  /** Read instead of the days column by screen readers. d is always ≥ 15. */
+  daysSr: (d: number) => `, in ${d} days`,
+} as const
+
+/* ------------------------------------------------------------------
+ * The roster's "Next deadline" cell when there is no upcoming date
+ * (Today, /app/students, and the public counselors page's replica).
+ * Pick the key with nextDeadlineEmpty() in caseload-signals.ts:
+ *   · noDate       nothing dated and nothing late — no round chosen yet.
+ *   · noneUpcoming everything dated has passed and the row is late; the
+ *                  Late column already says how late (#77).
+ * Sentence case; Today's ledger lowercases its first letter.
+ * ------------------------------------------------------------------ */
+export const ROSTER_NEXT_DEADLINE = {
+  noDate: 'No date set',
+  noneUpcoming: 'None upcoming',
 } as const

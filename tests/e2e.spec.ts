@@ -7,6 +7,7 @@ import { createClient } from '@supabase/supabase-js'
 import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { GRADE_COPY } from '../src/lib/auth-copy'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -103,6 +104,7 @@ test.describe('sign-up journeys (need the local test database)', () => {
     await expect(page.getByRole('heading', { name: 'Welcome to Quad' })).toBeVisible()
     await page.getByRole('button', { name: /Student/ }).first().click()
     await expect(page.getByRole('heading', { name: 'Name your workspace' })).toBeVisible()
+    await page.getByRole('combobox', { name: GRADE_COPY.label }).selectOption({ index: 1 })
     await page.getByRole('button', { name: 'Create workspace' }).click()
     await expect(page.getByRole('heading', { name: 'Invite your people' })).toBeVisible()
     await page.getByRole('button', { name: /Skip for now/ }).click()
