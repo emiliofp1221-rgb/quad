@@ -3670,6 +3670,32 @@ a.aw-box:hover {
   background: var(--surface);
 }
 
+/* A money field: the "$" sits inside the field, before the figure (#74). */
+.money-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.money-prefix {
+  position: absolute;
+  left: 9px; /* the input's 1px border + 8px padding */
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+/* An empty field at rest shows only the "—" placeholder. */
+.money-prefix.is-empty {
+  visibility: hidden;
+}
+
+.money-field .money-input {
+  padding-left: 18px;
+}
+
 .sch-row {
   display: flex;
   align-items: center;
