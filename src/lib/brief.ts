@@ -28,7 +28,7 @@ import {
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
    ONE definition of "behind"; see A3 in that file's header. */
-import { overdueCount, triageFor, type CaseloadRow } from './caseload-signals'
+import { overdueCount, queueItemPath, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import type { Essay, ListSchool, Requirement, Task } from './types'
 import type { DatedItem } from './deadlines'
 
@@ -658,6 +658,9 @@ export interface CounselorBriefInput {
   queueLength: number
   /** Review requests addressed to this counselor — ESSAYS, not students. */
   askedOfMe: number
+  /** queue[0] from useReviewQueue(): the first row "Waiting on you" lists.
+      "Read in order" opens it, through the same queueItemPath() (#75). */
+  firstInQueue?: Pick<ReviewQueueRow, 'workspace_id' | 'essay_id' | 'draft_id'> | null
   userId: string
   now?: Date
   lastFlourishOn?: string | null
@@ -745,7 +748,9 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       ],
       action: {
         label: 'Read in order',
-        to: '/app/students',
+        // The first essay waiting, not the roster (#75). The roster is only a
+        // fallback for a caller that knows the count but not the rows.
+        to: input.firstInQueue ? queueItemPath(input.firstInQueue) : '/app/students',
         spotlight: !spotUsed && (spotUsed = true),
       },
     })
