@@ -281,6 +281,14 @@ export const COUNSELOR_DECK = {
   othersMoving: (calm: number) => `the other ${plural(calm, 'student')} ${calm === 1 ? 'is' : 'are'} moving without you`,
 } as const
 
+/* "The quiet" item on the counselor's Today (#76). `allTouched` is a claim
+   about EVERY student, so it may only appear when every row has activity;
+   a student who has never been active is named by `notStarted` instead. */
+export const COUNSELOR_QUIET = {
+  allTouched: 'Nobody has gone dark. Everyone has touched their application in the last fortnight.',
+  notStarted: (names: string, n: number) => `${names} ${n === 1 ? "hasn't" : "haven't"} started yet.`,
+} as const
+
 export const PEOPLE_CLEAR = {
   body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
   action: 'Open messages',
