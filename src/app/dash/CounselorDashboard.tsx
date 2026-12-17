@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { UserPlus, Users } from 'lucide-react'
+import { MessageSquare, UserPlus, Users } from 'lucide-react'
 import { useWorkspace } from '../../lib/workspace-context'
 import { AddStudentDialog } from '../billing/AddStudentDialog'
 import {
@@ -20,6 +20,8 @@ import {
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
+import { studentChatPath } from '../../lib/caseload-signals'
+import { CHAT_COPY } from '../../lib/chat-copy'
 import { HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
 import { cls, fmtDate, fmtDayDate } from '../../lib/utils'
 import { EmptyState, Spinner } from '../../components/ui'
@@ -256,6 +258,9 @@ export default function CounselorDashboard() {
             {item.action?.to && !item.action.spotlight && (
               <Link className="golink" to={item.action.to}>{item.action.label}</Link>
             )}
+            {item.alt?.to && (
+              <Link className="golink" to={item.alt.to}>{item.alt.label}</Link>
+            )}
           </section>
         ))}
       </div>
@@ -285,23 +290,25 @@ export default function CounselorDashboard() {
               const n = overdueCount(r)
               const age = overdueDaysLate(r)
               return (
-                <Link
-                  key={r.workspace_id}
-                  to={`/app/students/${r.workspace_id}`}
-                  className="row hoverable"
-                  style={{ gridTemplateColumns: '180px minmax(0,1fr) 120px' }}
-                >
-                  <strong>{r.student_name}</strong>
-                  <span className="u-truncate">
-                    {r.overdue_title ?? count(n, 'item')} past its date
-                    {n > 1 && <span className="rsub">+{n - 1} more</span>}
-                  </span>
-                  <span className="meta req-overdue" style={{ textAlign: 'right' }}>
-                    {/* No age before migration 000048 — say "past due" rather
-                        than inventing a date we do not have. */}
-                    {age !== null ? `${age}d late` : 'past due'}
-                  </span>
-                </Link>
+                <div key={r.workspace_id} className="row-line armed">
+                  <Link
+                    to={`/app/students/${r.workspace_id}`}
+                    className="row hoverable"
+                    style={{ gridTemplateColumns: 'minmax(0,180px) minmax(0,1fr) minmax(0,120px)' }}
+                  >
+                    <strong>{r.student_name}</strong>
+                    <span className="u-truncate">
+                      {r.overdue_title ?? count(n, 'item')} past its date
+                      {n > 1 && <span className="rsub">+{n - 1} more</span>}
+                    </span>
+                    <span className="meta req-overdue" style={{ textAlign: 'right' }}>
+                      {/* No age before migration 000048 — say "past due" rather
+                          than inventing a date we do not have. */}
+                      {age !== null ? `${age}d late` : 'past due'}
+                    </span>
+                  </Link>
+                  <MessageLink wsId={r.workspace_id} name={r.student_name} />
+                </div>
               )
             })}
           </div>
@@ -354,7 +361,12 @@ export default function CounselorDashboard() {
                 const to = `/app/students/${r.workspace_id}`
                 return (
                   <tr key={r.workspace_id} onClick={() => nav(to)}>
-                    <td><StudentCell row={r} /></td>
+                    <td>
+                      <span className="roster-who-line">
+                        <StudentCell row={r} />
+                        <MessageLink wsId={r.workspace_id} name={r.student_name} inTable />
+                      </span>
+                    </td>
                     <td>
                       <span className="lstat">
                         <strong className={cls('rstat', tone)}>{word}</strong>
@@ -424,7 +436,10 @@ export default function CounselorDashboard() {
           ) : (
             <div className="queue-list">
               {queue.slice(0, 8).map((q) => (
-                <QueueItem key={q.essay_id} row={q} />
+                <div key={q.essay_id} className="row-line armed">
+                  <QueueItem row={q} />
+                  <MessageLink wsId={q.workspace_id} name={q.student_name} />
+                </div>
               ))}
             </div>
           )}
@@ -438,39 +453,44 @@ export default function CounselorDashboard() {
           {(horizon.length > 0 || after) && (
             <div className="rows plain">
               {horizon.map(({ row, d }) => (
-                <Link
-                  key={row.workspace_id}
-                  to={`/app/students/${row.workspace_id}`}
-                  className="row hoverable"
-                  style={{ gridTemplateColumns: '56px minmax(0,1fr)' }}
-                >
-                  <span className="meta strong">{d === 0 ? 'today' : `${d}d`}</span>
-                  <span className="u-truncate">
-                    {row.next_deadline_title}
-                    <span className="rsub">{row.student_name}</span>
-                  </span>
-                </Link>
+                <div key={row.workspace_id} className="row-line armed">
+                  <Link
+                    to={`/app/students/${row.workspace_id}`}
+                    className="row hoverable"
+                    style={{ gridTemplateColumns: '56px minmax(0,1fr)' }}
+                  >
+                    <span className="meta strong">{d === 0 ? 'today' : `${d}d`}</span>
+                    <span className="u-truncate">
+                      {row.next_deadline_title}
+                      <span className="rsub">{row.student_name}</span>
+                    </span>
+                  </Link>
+                  <MessageLink wsId={row.workspace_id} name={row.student_name} />
+                </div>
               ))}
               {after && (
                 // The nearest deadline beyond the fourteen days (#79). It wraps
                 // instead of truncating: the student's name must stay visible.
-                <Link
-                  to={`/app/students/${after.row.workspace_id}`}
-                  className="row hoverable"
-                  style={{ gridTemplateColumns: '56px minmax(0,1fr)' }}
-                >
-                  <span className="meta strong" aria-hidden="true">
-                    {HORIZON_AFTER.days(after.d)}
-                  </span>
-                  <span className="row-wrap">
-                    <span className="meta strong row-lead">
-                      {HORIZON_AFTER.lead(fmtDayDate(after.row.next_deadline!))}
+                <div className="row-line armed">
+                  <Link
+                    to={`/app/students/${after.row.workspace_id}`}
+                    className="row hoverable"
+                    style={{ gridTemplateColumns: '56px minmax(0,1fr)' }}
+                  >
+                    <span className="meta strong" aria-hidden="true">
+                      {HORIZON_AFTER.days(after.d)}
                     </span>
-                    {after.row.next_deadline_title}
-                    <span className="rsub">{after.row.student_name}</span>
-                    <span className="visually-hidden">{HORIZON_AFTER.daysSr(after.d)}</span>
-                  </span>
-                </Link>
+                    <span className="row-wrap">
+                      <span className="meta strong row-lead">
+                        {HORIZON_AFTER.lead(fmtDayDate(after.row.next_deadline!))}
+                      </span>
+                      {after.row.next_deadline_title}
+                      <span className="rsub">{after.row.student_name}</span>
+                      <span className="visually-hidden">{HORIZON_AFTER.daysSr(after.d)}</span>
+                    </span>
+                  </Link>
+                  <MessageLink wsId={after.row.workspace_id} name={after.row.student_name} />
+                </div>
               )}
             </div>
           )}
@@ -497,5 +517,23 @@ export default function CounselorDashboard() {
 
       {showAdd && <AddStudentDialog onClose={() => setShowAdd(false)} />}
     </main>
+  )
+}
+
+/* "Message {Name}" beside a row that names one student (#91). A sibling of the
+   row's link, never inside it. In the roster the <tr> navigates on click, so
+   the link stops the click there or the student page would open instead. */
+function MessageLink({ wsId, name, inTable }: { wsId: string; name: string | null; inTable?: boolean }) {
+  const label = CHAT_COPY.message(name)
+  return (
+    <Link
+      className={cls('btn-icon', !inTable && 'row-act')}
+      to={studentChatPath(wsId)}
+      aria-label={label}
+      data-tip={label}
+      onClick={inTable ? (e) => e.stopPropagation() : undefined}
+    >
+      <MessageSquare aria-hidden />
+    </Link>
   )
 }

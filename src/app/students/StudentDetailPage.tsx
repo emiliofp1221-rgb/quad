@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CalendarDays,
   ListChecks,
+  MessageSquare,
   PenLine,
   School as SchoolIcon,
 } from 'lucide-react'
@@ -15,6 +16,9 @@ import { DRAFT_STATUS_LABELS, ESSAY_STATUS_LABELS } from '../../lib/essays'
 import { cls, fmtAgo, fmtDate, fmtDaysUntil, toDateOnly } from '../../lib/utils'
 import { Avatar, EmptyState, Spinner } from '../../components/ui'
 import { SectionHead } from '../dash/parts'
+import { firstNameOf } from '../../lib/brief'
+import { studentChatPath } from '../../lib/caseload-signals'
+import { CHAT_COPY } from '../../lib/chat-copy'
 import type {
   ActivityRow,
   Essay,
@@ -35,7 +39,7 @@ import type {
 export default function StudentDetailPage() {
   const { wsId: routeWs } = useParams<{ wsId: string }>()
   const navigate = useNavigate()
-  const { wsId, setWsId, memberships, membershipsReady, canView, perm } = useWorkspace()
+  const { wsId, setWsId, memberships, membershipsReady, canView, perm, members } = useWorkspace()
   const version = useTableVersion('essays', 'list_schools', 'requirements', 'tasks', 'activity', 'essay_drafts')
 
   const membership = useMemo(
@@ -153,6 +157,12 @@ export default function StudentDetailPage() {
   if (!synced || loading) return <Spinner label="Loading this student…" />
 
   const name = membership.workspace.name
+  // #91: the student's first name. `members` can still hold the previous
+  // workspace's people for a moment, so match the owner by this workspace.
+  const ownerProfileName = members
+    .find((m) => m.role === 'owner' && m.workspace_id === routeWs)
+    ?.profile?.name?.trim()
+  const messageWho = ownerProfileName ? firstNameOf(ownerProfileName) : name
   const openTasks = tasks.filter((t) => t.status !== 'done').length
 
   return (
@@ -173,6 +183,9 @@ export default function StudentDetailPage() {
           </div>
         </div>
         <div className="detail-actions">
+          <Link to={studentChatPath(membership.workspace_id)} className="btn btn-secondary">
+            <MessageSquare aria-hidden /> {CHAT_COPY.message(messageWho)}
+          </Link>
           {canView('essays') && (
             <Link to="/app/essays" className="btn btn-secondary">
               <PenLine /> Essays
