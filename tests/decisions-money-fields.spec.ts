@@ -194,8 +194,7 @@ test.describe('offer fields on an accepted card', () => {
         const textStart = el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft)
         return textStart - p.getBoundingClientRect().right
       })
-      expect(gap).toBeGreaterThanOrEqual(0)
-    })
+      expect(gap).toBeGreaterThanOrEqual(0)    })
   }
 
   test('typing saves the number typed, reads "$57,000" after blur, and clearing saves null', async ({ page }) => {
