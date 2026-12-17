@@ -1283,6 +1283,11 @@ button.row:hover,
   margin-left: 8px;
 }
 
+/* Counselor Today's "After that" line (#79): a row that wraps instead of
+   truncating, with its lead on a line of its own above the title. */
+.row-lead { display: block; margin-bottom: 2px; }
+.row-wrap { min-width: 0; overflow-wrap: anywhere; }
+
 .meta {
   font-family: var(--font-meta);
   font-size: var(--text-xs);

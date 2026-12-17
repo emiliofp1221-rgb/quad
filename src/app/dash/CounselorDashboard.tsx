@@ -13,13 +13,15 @@ import {
   overdueCount,
   overdueDaysLate,
   nextDeadlineEmpty,
+  nextBeyondHorizon,
+  HORIZON_DAYS,
   type CaseloadFilter,
   type RiskLevel,
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
-import { ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
-import { cls, fmtDate } from '../../lib/utils'
+import { HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
+import { cls, fmtDate, fmtDayDate } from '../../lib/utils'
 import { EmptyState, Spinner } from '../../components/ui'
 import { BriefIndex, Dateline, Prose, lastFlourishOn } from './BriefParts'
 import { EssayMeter, LateCell, QueueItem, StudentCell, useCaseload, useReviewQueue } from './parts'
@@ -134,10 +136,15 @@ export default function CounselorDashboard() {
     () =>
       rows
         .map((r) => ({ row: r, d: daysUntil(r.next_deadline) }))
-        .filter((x) => x.d !== null && x.d >= 0 && x.d <= 14)
+        .filter((x) => x.d !== null && x.d >= 0 && x.d <= HORIZON_DAYS)
         .sort((a, b) => (a.d ?? 0) - (b.d ?? 0)),
     [rows],
   )
+
+  // The one nearest deadline beyond that fortnight, shown under the list
+  // whether the list is empty or not (#79): a full December list must not hide
+  // a Jan 1 date. Same rows, so no new query.
+  const after = useMemo(() => nextBeyondHorizon(rows), [rows])
 
   // What is actually past due, oldest first. The one thing the brief could not
   // say at all: it had no lane for it and no column to read it from.
@@ -427,9 +434,8 @@ export default function CounselorDashboard() {
           <div className="rule-head">
             <span>Next fourteen days</span>
           </div>
-          {horizon.length === 0 ? (
-            <p className="brief-empty">No deadlines in the next two weeks.</p>
-          ) : (
+          {horizon.length === 0 && <p className="brief-empty">No deadlines in the next two weeks.</p>}
+          {(horizon.length > 0 || after) && (
             <div className="rows plain">
               {horizon.map(({ row, d }) => (
                 <Link
@@ -445,6 +451,27 @@ export default function CounselorDashboard() {
                   </span>
                 </Link>
               ))}
+              {after && (
+                // The nearest deadline beyond the fourteen days (#79). It wraps
+                // instead of truncating: the student's name must stay visible.
+                <Link
+                  to={`/app/students/${after.row.workspace_id}`}
+                  className="row hoverable"
+                  style={{ gridTemplateColumns: '56px minmax(0,1fr)' }}
+                >
+                  <span className="meta strong" aria-hidden="true">
+                    {HORIZON_AFTER.days(after.d)}
+                  </span>
+                  <span className="row-wrap">
+                    <span className="meta strong row-lead">
+                      {HORIZON_AFTER.lead(fmtDayDate(after.row.next_deadline!))}
+                    </span>
+                    {after.row.next_deadline_title}
+                    <span className="rsub">{after.row.student_name}</span>
+                    <span className="visually-hidden">{HORIZON_AFTER.daysSr(after.d)}</span>
+                  </span>
+                </Link>
+              )}
             </div>
           )}
         </section>
