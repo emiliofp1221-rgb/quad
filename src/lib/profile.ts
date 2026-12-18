@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import { SAT_SECTION_LABELS } from './sat-copy'
 import type {
   ActivityEntry,
   CourseLevel,
@@ -136,7 +137,10 @@ export function satSittingTotal(s: TestScore): number | null {
 export function formatScoreValue(s: TestScore): string {
   if (s.kind === 'sat') {
     const total = satSittingTotal(s)
-    const parts = [s.section1 != null && `EBRW ${s.section1}`, s.section2 != null && `Math ${s.section2}`]
+    const parts = [
+      s.section1 != null && `${SAT_SECTION_LABELS.readingWriting} ${s.section1}`,
+      s.section2 != null && `${SAT_SECTION_LABELS.math} ${s.section2}`,
+    ]
       .filter(Boolean)
       .join(' · ')
     return total != null ? `${total}${parts ? ` (${parts})` : ''}` : parts || '—'

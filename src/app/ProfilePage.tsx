@@ -29,6 +29,7 @@ import {
   formatTotalTime,
   satSuperscore,
 } from '../lib/profile'
+import { SAT_SECTION_LABELS } from '../lib/sat-copy'
 import {
   AG_AREAS, COMMON_APP_ACTIVITY_SLOTS, UC_ACTIVITY_CATEGORIES, UC_ACTIVITY_SLOTS,
   UC_HONORS_CAP_TOTAL, UC_MIN_GPA_NONRESIDENT, UC_MIN_GPA_RESIDENT,
@@ -259,7 +260,7 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
   }
 
   const s1Label =
-    kind === 'sat' ? 'EBRW' : kind === 'act' ? 'Composite' : kind === 'psat' ? 'Total' : 'Score (1–5)'
+    kind === 'sat' ? SAT_SECTION_LABELS.readingWriting : kind === 'act' ? 'Composite' : kind === 'psat' ? 'Total' : 'Score (1–5)'
   const s1Max = kind === 'sat' ? 800 : kind === 'act' ? 36 : kind === 'psat' ? 1520 : 5
 
   return (
@@ -312,7 +313,7 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
         </label>
         {kind === 'sat' && (
           <label className="field" style={{ width: 130 }}>
-            <span className="field-label">Math</span>
+            <span className="field-label">{SAT_SECTION_LABELS.math}</span>
             <input
               className="input u-tabular"
               type="number"
@@ -334,8 +335,8 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
       </label>
       {kind === 'sat' && (
         <p className="u-xs u-faint" style={{ marginTop: 8 }}>
-          Log every SAT sitting — Quad superscores them automatically (your best EBRW + best Math
-          across all dates).
+          Log every SAT sitting — Quad superscores them automatically (your best{' '}
+          {SAT_SECTION_LABELS.readingWriting} + best {SAT_SECTION_LABELS.math} across all dates).
         </p>
       )}
     </Dialog>
@@ -765,7 +766,8 @@ export default function ProfilePage() {
                 <span className="stat-cap">SAT superscore</span>
                 <span className="stat-val u-tabular">{superscore.total}</span>
                 <span className="stat-sub u-tabular">
-                  EBRW {superscore.ebrw} · Math {superscore.math}
+                  {SAT_SECTION_LABELS.readingWriting} {superscore.ebrw} · {SAT_SECTION_LABELS.math}{' '}
+                  {superscore.math}
                   {superscore.sittings > 1 ? ` · ${superscore.sittings} sittings` : ''}
                 </span>
               </div>
