@@ -44,6 +44,8 @@ export default function Dashboard() {
   const version = useTableVersion(
     'list_schools', 'requirements', 'tasks', 'events', 'essays', 'comments',
     'essay_review_requests', 'school_suggestions',
+    // fetchDatedItems reads scholarships too (#124).
+    'scholarships',
   )
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [reqs, setReqs] = useState<Requirement[]>([])
