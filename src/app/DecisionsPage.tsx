@@ -28,6 +28,9 @@ export default function DecisionsPage() {
   const [decisions, setDecisions] = useState<Map<string, Decision>>(new Map())
   const [uncommitting, setUncommitting] = useState<ListSchool | null>(null)
   const editable = canEdit('decisions')
+  // The bell names the workspace's student, never whoever pressed the button
+  // (#131): the owner's full name, like other bell lines, else ownerName.
+  const studentName = members.find((m) => m.role === 'owner')?.profile?.name?.trim() || ownerName
   const seeMoney = canView('finance')
 
   const load = useCallback(async () => {
@@ -141,7 +144,7 @@ export default function DecisionsPage() {
         actorId: session.user.id,
         userIds: members.map((m) => m.user_id),
         kind: 'decision',
-        title: `Accepted at ${school.name} 🎉`,
+        title: DECISION_COPY.notice('accepted', studentName, school.name),
         link: '/app/decisions',
       })
     }
@@ -206,7 +209,7 @@ export default function DecisionsPage() {
       actorId: session.user.id,
       userIds: members.map((m) => m.user_id),
       kind: 'decision',
-      title: `Committed to ${school.name} 🎓`,
+      title: DECISION_COPY.notice('committed', studentName, school.name),
       body: 'Enrollment tasks were added to the board.',
       link: '/app/decisions',
     })
