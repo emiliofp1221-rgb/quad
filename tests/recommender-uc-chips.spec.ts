@@ -236,3 +236,38 @@ test.describe('at 375px', () => {
     await expect(card.getByText(UCSD.name, { exact: true })).toHaveCount(0)
   })
 })
+
+/**
+ * Work item #105: the recommender card's Edit button drew a Plus rotated 45°,
+ * which reads as × beside the Delete trash can. It now draws lucide's Pencil,
+ * like the format card's Edit. Checked at phone width and on desktop.
+ */
+for (const width of [375, 1280]) {
+  test.describe(`recommender row icons at ${width}px`, () => {
+    test.use({ viewport: { width, height: 800 } })
+
+    test('Edit draws a pencil (no plus or x, nothing rotated); Delete is still the trash can', async ({ page }) => {
+      await openMaterials(page, [SDSU], [rec([SDSU.id])])
+      const edit = page.getByRole('button', { name: RECOMMENDER_ROW_NAMES.edit('Ms. Quadtest'), exact: true })
+      const remove = page.getByRole('button', { name: RECOMMENDER_ROW_NAMES.remove('Ms. Quadtest'), exact: true })
+      await expect(edit).toBeVisible()
+
+      await expect(edit.locator('svg')).toHaveCount(1)
+      await expect(edit.locator('svg.lucide-pencil')).toHaveCount(1)
+      await expect(edit.locator('svg.lucide-plus, svg.lucide-x')).toHaveCount(0)
+      expect(await edit.locator('svg').evaluate((el) => getComputedStyle(el).transform)).toBe('none')
+
+      await expect(remove.locator('svg')).toHaveCount(1)
+      await expect(remove.locator('svg.lucide-trash-2')).toHaveCount(1)
+
+      // No other rotated plus or x in the row's actions.
+      const card = page.locator('.rec-card').filter({ hasText: 'Ms. Quadtest' })
+      await expect(card.locator('svg.lucide-plus, svg.lucide-x')).toHaveCount(0)
+
+      // Edit still opens the dialog with this recommender filled in.
+      await edit.click()
+      await expect(dialog(page).getByLabel('Name')).toHaveValue('Ms. Quadtest')
+      await expect(chip(page, SDSU.name)).toHaveAttribute('aria-pressed', 'true')
+    })
+  })
+}
