@@ -120,6 +120,40 @@ async function followPrompt(page: Page) {
   await page.waitForURL(/\/app\/settings/)
 }
 
+// The tab-strip fit check moves with the page, so it can't see a page that
+// opens scrolled sideways. Measure against the viewport too (review #634/#636).
+async function expectPageNotShifted(page: Page) {
+  const box = await page.evaluate(() => {
+    const t = document.querySelector('[role="tab"][aria-selected="true"]')!.getBoundingClientRect()
+    const s = document.activeElement!.getBoundingClientRect()
+    return {
+      scrollX: window.scrollX,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      tab: { left: t.left, right: t.right },
+      field: { left: s.left, right: s.right },
+      vw: window.innerWidth,
+    }
+  })
+  expect(box.scrollX).toBe(0)
+  expect(box.overflow).toBeLessThanOrEqual(0)
+  expect(box.tab.left).toBeGreaterThanOrEqual(0)
+  expect(box.tab.right).toBeLessThanOrEqual(box.vw)
+  expect(box.field.left).toBeGreaterThanOrEqual(0)
+  expect(box.field.right).toBeLessThanOrEqual(box.vw)
+}
+
+test.describe('at 320 px', () => {
+  test.use({ viewport: { width: 320, height: 700 } })
+
+  test('the prompt lands on Workspace with nothing cut off at the side', async ({ page }) => {
+    await signIn(page)
+    await followPrompt(page)
+    await expect(tab(page, 'Workspace')).toHaveAttribute('aria-selected', 'true')
+    await expect(homeState(page)).toBeFocused()
+    await expectPageNotShifted(page)
+  })
+})
+
 test.describe('at 375 px', () => {
   test.use({ viewport: { width: 375, height: 800 } })
 
@@ -142,6 +176,8 @@ test.describe('at 375 px', () => {
     })
     expect(fit.left).toBeGreaterThanOrEqual(-1)
     expect(fit.right).toBeGreaterThanOrEqual(-1)
+
+    await expectPageNotShifted(page)
   })
 
   test('setting the state there makes Aid & costs lead with the in-state cost', async ({ page }) => {

@@ -4359,6 +4359,11 @@ a.aw-box:hover {
   gap: 12px;
 }
 
+/* Button rows wrap on phones, or two buttons (Workspace) push the page wider than the screen. */
+.set-section > .u-row {
+  flex-wrap: wrap;
+}
+
 .set-fields {
   display: flex;
   flex-direction: column;
