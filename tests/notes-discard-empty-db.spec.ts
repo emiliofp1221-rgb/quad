@@ -228,7 +228,7 @@ test('Done 2: a note with only a checklist item with text is kept', async ({ pag
   await signIn(page, 'student')
   const before = await count()
   await newNote(page, before)
-  const id = (await titled('')).map((n) => n.id).find((x) => x !== oldBlankId)!
+  const id = (await titled('')).map((n) => n.id).find((x) => x !== oldBlankId && x !== counselorBlankId)!
   await page.getByRole('button', { name: 'Add item' }).click()
   await page.keyboard.type('Email Tufts')
   await back(page)
