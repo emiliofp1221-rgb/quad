@@ -197,3 +197,31 @@ test('1280px: the Access row is as before (one line, link first) and other butto
   expect(others.length).toBeGreaterThan(0)
   expect(new Set(others)).toEqual(new Set(['nowrap']))
 })
+
+test.describe('touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  test('375px: the Access buttons are as tall as other Settings buttons (finger-sized, 40px)', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await signIn(page, 'owner')
+    const card = await openWorkspace(page)
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'pointer: coarse emulated').toBe(true)
+
+    // The plain .btn height ui.css gives a coarse pointer, read from the page's
+    // other Settings buttons rather than hard-coded.
+    const otherHeights = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('.btn')]
+        .filter((el) => !el.closest('.set-access-actions') && el.offsetParent !== null)
+        .filter((el) => !/\bbtn-(sm|lg)\b/.test(el.className))
+        .map((el) => Math.round(el.getBoundingClientRect().height)),
+    )
+    expect(otherHeights.length).toBeGreaterThan(0)
+    const target = Math.max(...otherHeights)
+    expect(target).toBeGreaterThanOrEqual(40)
+
+    for (const btn of await card.locator('.btn').all()) {
+      const h = (await btn.boundingBox())!.height
+      expect(Math.round(h), 'Access button height on touch').toBeGreaterThanOrEqual(target)
+    }
+  })
+})

@@ -3820,7 +3820,7 @@ a.aw-box:hover {
 @media (pointer: coarse) {
   .decision-commit.btn {
     min-height: 34px;
-    padding-block: 4px;
+    padding-block: 6px;
   }
 }
 
@@ -4392,6 +4392,13 @@ a.aw-box:hover {
   min-height: 36px;
   padding-block: 4px;
   text-align: center;
+}
+
+/* Keep finger-sized targets (ui.css coarse .btn is 40px tall). */
+@media (pointer: coarse) {
+  .set-access-actions > .btn {
+    min-height: 40px;
+  }
 }
 
 /* Owner-only: a title per collaborator (workspace_members.title). */
