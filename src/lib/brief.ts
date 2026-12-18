@@ -31,6 +31,7 @@ import {
 import { overdueCount, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import { CHAT_COPY } from './chat-copy'
 import type { Essay, ListSchool, Requirement, Task } from './types'
+import { ucCampusFor } from './uc-facts'
 import type { DatedItem } from './deadlines'
 
 /** #29: the longest task or deadline title that may appear in a headline.
@@ -612,8 +613,12 @@ export function seasonMarker(now: Date, gradYear?: number | null): string {
   return next ? `${next.label} ${relDay(next.days)}` : ''
 }
 
-/** "University of Vermont" → "Vermont"; keeps prose from reading like a form. */
+/** "University of Vermont" → "Vermont"; keeps prose from reading like a form.
+    A UC campus gets the label the UC chips use ("UC San Diego", "UCLA"),
+    never "California San Diego". */
 export function shortName(name: string): string {
+  const uc = ucCampusFor({ name })
+  if (uc) return uc.short
   return name
     .replace(/^The\s+/i, '')
     .replace(/\s+(University|College|Institute of Technology|State University)$/i, '')
