@@ -5,17 +5,18 @@
  *
  * Real local database and realtime. One student (owner) and two counselors
  * (advisors): COUNSELOR with default rights, READER with essays set to 'none'.
- * One school on the list, so a decisions row can be written for it.
+ * One school on the list. The student writes shared notes to raise realtime
+ * events on a table the student file does not list.
  *
  * Identity is read from React itself: an init script installs a minimal
  * devtools hook that, after every commit, finds the WorkspaceContext provider
  * and logs its value when it changes. So "bump versions" and "bump me" are the
  * real app's own state changes, driven by real realtime events.
  *
- * - done 1: a decisions event bumps `versions` and keeps canView/canComment/
+ * - done 1: a notes event bumps `versions` and keeps canView/canComment/
  *   canEdit identical (===); a workspace_members change (new `me`) changes them.
- * - done 2: that decisions event (decisions is not on the file's version list)
- *   fires none of the file's loader requests.
+ * - done 2: that notes event (notes is not on the file's version list, and no
+ *   child of the file subscribes to it) fires none of the file's loader requests.
  * - done 4: the student's new dated event shows in the file's Up next without
  *   a reload (needs 'events' on the file's version list).
  * - done 5: READER never asks for essays or essay_drafts, before or after a
@@ -47,13 +48,13 @@ const WS_NAME = `Refetch ${stamp}`
 /** Every table the student file's loader reads, fetchDatedItems included. */
 const LOADER_TABLES = [
   'list_schools', 'requirements', 'tasks', 'events', 'scholarships', 'essays', 'essay_drafts', 'activity',
+  'decisions',
 ]
 
 let admin: SupabaseClient
 let wsId = ''
 let studentId = ''
 let counselorId = ''
-let schoolId = ''
 const userIds: string[] = []
 
 test.beforeAll(async () => {
@@ -90,10 +91,9 @@ test.beforeAll(async () => {
       { workspace_id: wsId, user_id: readerId, role: 'advisor', perms: { essays: 'none' } },
     ]),
   )
-  const school = must(
+  must(
     await admin.from('list_schools').insert({ workspace_id: wsId, name: `Refetch College ${stamp}` }).select().single(),
-  ) as { id: string }
-  schoolId = school.id
+  )
 })
 
 test.afterAll(async () => {
@@ -157,7 +157,7 @@ async function ctxSince(page: Page, from: number) {
     const ids = (k: 'canView' | 'canComment' | 'canEdit') => new Set([base, ...tail].map((v) => v[k])).size
     return {
       length: log.length,
-      decisionsVersion: log[log.length - 1]?.versions.decisions ?? 0,
+      notesVersion: log[log.length - 1]?.versions.notes ?? 0,
       meChanged: tail.some((v) => v.me !== base.me),
       canViewIds: ids('canView'),
       canCommentIds: ids('canComment'),
@@ -195,27 +195,29 @@ async function openFile(page: Page, email: string, role: string) {
   return seen
 }
 
-let outcomeFlip = 0
-/** A realtime UPDATE/INSERT on decisions, a table NOT on the file's version list. */
-async function touchDecisions() {
-  outcomeFlip++
-  const r = await admin.from('decisions').upsert({
-    list_school_id: schoolId,
+let noteCount = 0
+/** A realtime INSERT on notes (a shared note by the student, so the counselor's
+ *  socket receives it): a workspace table NOT on the file's version list. */
+async function touchNotes() {
+  noteCount++
+  const r = await admin.from('notes').insert({
     workspace_id: wsId,
-    outcome: outcomeFlip % 2 ? 'accepted' : 'waitlisted',
+    author_id: studentId,
+    title: `Refetch note ${noteCount} ${stamp}`,
+    shared: true,
   })
   if (r.error) throw new Error(r.error.message)
 }
 
-test('done 1 + 2: a decisions event keeps canView/canComment/canEdit identical and fires no loader request', async ({ page }) => {
+test('done 1 + 2: a notes event keeps canView/canComment/canEdit identical and fires no loader request', async ({ page }) => {
   const seen = await openFile(page, counselorEmail, 'counselor')
   const from = await ctxLength(page)
   expect(from, 'the hook saw the WorkspaceContext value').toBeGreaterThan(0)
   seen.length = 0
 
-  await touchDecisions()
-  // The event really arrived: versions.decisions went up in the context.
-  await expect.poll(async () => (await ctxSince(page, from)).decisionsVersion, { timeout: 15_000 }).toBeGreaterThan(0)
+  await touchNotes()
+  // The event really arrived: versions.notes went up in the context.
+  await expect.poll(async () => (await ctxSince(page, from)).notesVersion, { timeout: 15_000 }).toBeGreaterThan(0)
   await page.waitForTimeout(1500)
 
   const after = await ctxSince(page, from)
@@ -265,7 +267,7 @@ test('done 5: with essays set to none, the file never asks for essays or essay_d
   const r = await admin.from('tasks').insert({ workspace_id: wsId, title: `Ask for transcript ${stamp}` })
   if (r.error) throw new Error(r.error.message)
   await expect.poll(() => seen.includes('tasks'), { timeout: 15_000, message: 'the file reloaded' }).toBe(true)
-  await touchDecisions()
+  await touchNotes()
   await page.waitForTimeout(2000)
   expect(seen.filter((t) => t === 'essays' || t === 'essay_drafts'), 'after realtime events').toEqual([])
 })
