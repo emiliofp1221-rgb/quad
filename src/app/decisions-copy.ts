@@ -8,6 +8,7 @@
  * fix as app_status 'decided' still read correctly.
  */
 import type { Decision, ListSchool } from '../lib/types'
+import { spell } from '../lib/brief-copy'
 
 export type Outcome = NonNullable<Decision['outcome']>
 
@@ -39,12 +40,29 @@ export function decisionRowStatus(outcome: Decision['outcome'], appStatus: ListS
 /** Order of the student file's decisions line: outcomes that need the counselor come first (#121). */
 export const FILE_LINE_ORDER: Outcome[] = ['deferred', 'waitlisted', 'denied', 'accepted']
 
-/** Counts per outcome, in FILE_LINE_ORDER, leaving out zero counts and rows with no outcome. */
-export function countOutcomes(rows: Array<{ outcome: Decision['outcome'] }>): Array<{ outcome: Outcome; n: number }> {
-  return FILE_LINE_ORDER.map((outcome) => ({ outcome, n: rows.filter((r) => r.outcome === outcome).length })).filter(
+/** Order of the Decisions fact on the student's Today desk: good news first (#127). */
+export const DESK_ORDER: Outcome[] = ['accepted', 'deferred', 'waitlisted', 'denied']
+
+/** Counts per outcome, in `order` (FILE_LINE_ORDER by default), leaving out zero counts and rows with no outcome. */
+export function countOutcomes(
+  rows: Array<{ outcome: Decision['outcome'] }>,
+  order: Outcome[] = FILE_LINE_ORDER,
+): Array<{ outcome: Outcome; n: number }> {
+  return order.map((outcome) => ({ outcome, n: rows.filter((r) => r.outcome === outcome).length })).filter(
     (p) => p.n > 0,
   )
 }
+
+/** The Decisions fact in Today's "The rest of the desk" (#127). The copywriter owns these. */
+export const DESK_DECISIONS = {
+  /** Outcomes recorded, e.g. "one accepted · one deferred". Numbers spelled, as the desk's other facts. */
+  counted: (parts: Array<{ outcome: Outcome; n: number }>) =>
+    parts.map((p) => `${spell(p.n)} ${outcomeLabel(p.outcome).toLowerCase()}`).join(' · '),
+  /** No outcome yet, and a round date still ahead. */
+  quietSoon: 'quiet until answers arrive',
+  /** No outcome yet, and no round date ahead. */
+  quietSpring: 'quiet until spring',
+} as const
 
 /** Words for outcomes outside the Decisions page (#121). The copywriter owns these. */
 export const DECISION_COPY = {

@@ -6,12 +6,13 @@ import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
 import {
   composeBrief, daysBetween, isOpenWriting, listBalance, onDeckToday, waves, weekAhead,
 } from '../../lib/brief'
-import { plural, todayKey } from '../../lib/brief-copy'
+import { DESK_PLANNER, plural, todayKey } from '../../lib/brief-copy'
+import { DESK_DECISIONS, DESK_ORDER, countOutcomes } from '../decisions-copy'
 import { fmtAgo, fmtDate } from '../../lib/utils'
 import {
   BriefBlock, BriefHead, BriefIndex, BriefItemBlock, lastFlourishOn, rememberFlourish,
 } from './BriefParts'
-import type { Comment, Essay, ListSchool, Requirement, Task } from '../../lib/types'
+import type { Comment, Decision, Essay, ListSchool, Requirement, Task } from '../../lib/types'
 
 /* The student's edition.
 
@@ -46,6 +47,8 @@ export default function Dashboard() {
     'essay_review_requests', 'school_suggestions',
     // fetchDatedItems reads scholarships too (#124).
     'scholarships',
+    // The Decisions fact counts outcomes (#127).
+    'decisions',
   )
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [reqs, setReqs] = useState<Requirement[]>([])
@@ -55,6 +58,7 @@ export default function Dashboard() {
   const [comments, setComments] = useState<Comment[]>([])
   const [asks, setAsks] = useState<AskRow[]>([])
   const [suggestions, setSuggestions] = useState(0)
+  const [outcomes, setOutcomes] = useState<Array<Pick<Decision, 'outcome'>>>([])
   const [loaded, setLoaded] = useState(false)
 
   const uid = session?.user.id
@@ -62,7 +66,7 @@ export default function Dashboard() {
   const load = useCallback(async () => {
     if (!wsId) return
     const seeEssays = canView('essays')
-    const [ls, rq, tk, es, cm, rr, sg, dt] = await Promise.all([
+    const [ls, rq, tk, es, cm, rr, sg, dt, dc] = await Promise.all([
       supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
       supabase.from('requirements').select('*').eq('workspace_id', wsId),
       supabase.from('tasks').select('*').eq('workspace_id', wsId),
@@ -93,6 +97,11 @@ export default function Dashboard() {
         .eq('workspace_id', wsId)
         .eq('status', 'pending'),
       fetchDatedItems(wsId, canView('finance'), canView('essays')),
+      // #127: outcomes for the Decisions fact. Same guard as the student file:
+      // no decisions view, no request, and the fact stays a quiet line.
+      canView('decisions')
+        ? supabase.from('decisions').select('outcome').eq('workspace_id', wsId)
+        : Promise.resolve({ data: [] }),
     ])
     setSchools((ls.data as ListSchool[]) ?? [])
     setReqs((rq.data as Requirement[]) ?? [])
@@ -102,6 +111,7 @@ export default function Dashboard() {
     setAsks((rr.data as AskRow[]) ?? [])
     setSuggestions(sg.count ?? 0)
     setDated(dt)
+    setOutcomes((dc.data as Array<Pick<Decision, 'outcome'>>) ?? [])
     setLoaded(true)
   }, [wsId, canView])
 
@@ -194,6 +204,8 @@ export default function Dashboard() {
   const balance = listBalance(schools)
   const nextWave = waves(schools, new Date())[0]
   const done = reqs.filter((r) => r.status === 'done' || r.status === 'na').length
+  const openDated = dated.filter((d) => !d.done).length
+  const outcomeParts = countOutcomes(outcomes, DESK_ORDER)
 
   if (!loaded) {
     return (
@@ -316,8 +328,10 @@ export default function Dashboard() {
             fact: reqs.length
               ? `${done} of ${reqs.length} requirements done`
               : dated.length
-                ? `${plural(dated.filter((d) => !d.done).length, 'thing')} with a date`
-                : 'nothing dated',
+                ? /* #127: all done read "zero things with a date" beside
+                     "Everything with a date is done". */
+                  openDated ? DESK_PLANNER.open(openDated) : DESK_PLANNER.noneLeft
+                : DESK_PLANNER.none,
             to: '/app/planner',
           },
           { mod: 'Materials', fact: 'recommenders and the vault', to: '/app/materials' },
@@ -326,7 +340,10 @@ export default function Dashboard() {
           { mod: 'Notes', fact: 'your board', to: '/app/notes' },
           {
             mod: 'Decisions',
-            fact: nextWave ? 'quiet until answers arrive' : 'quiet until spring',
+            // #127: a recorded outcome is news; "quiet" only while none is.
+            fact: outcomeParts.length
+              ? DESK_DECISIONS.counted(outcomeParts)
+              : nextWave ? DESK_DECISIONS.quietSoon : DESK_DECISIONS.quietSpring,
             to: '/app/decisions',
           },
           {
