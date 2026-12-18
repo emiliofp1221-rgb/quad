@@ -2358,7 +2358,7 @@
   font-size: var(--text-2xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--stone-400);
+  color: var(--text-muted);
 }
 
 /* ---------------- section rhythm ---------------- */
