@@ -28,7 +28,7 @@ import {
   RESIDENCY_LABELS, hasTwoRates, isResidencyOverride, residencyFor, stateName, stickerCost,
 } from '../../lib/tuition'
 import { COST_BASIS_UNKNOWN_LABEL, asCostBasis, costBasisNote } from '../../lib/cost-basis'
-import { spell } from '../../lib/brief-copy'
+import { UC_COUNT_COPY } from '../../lib/brief-copy'
 import { ESSAY_STATUS_LABELS } from '../../lib/essays'
 import { logActivity } from '../../lib/activity'
 import { cls, debounce, fmtAgo, fmtDate, fmtDaysUntil, fmtMoney, fmtPct, wordCount } from '../../lib/utils'
@@ -520,7 +520,7 @@ export default function SchoolDetailPage() {
               <span className="field-help">
                 <button className="linkish" onClick={setUCDeadlineEverywhere}>
                   Set {fmtDate(ucDeadline, false)} on{' '}
-                  {ucDeadlineGap === 1 ? 'this campus' : `all ${spell(ucDeadlineGap)} UC campuses`}
+                  {UC_COUNT_COPY.campusGap(ucDeadlineGap)}
                 </button>{' '}
                 — UC's filing deadline is the same for all of them.
               </span>
