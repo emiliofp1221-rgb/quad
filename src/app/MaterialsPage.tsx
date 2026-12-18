@@ -29,6 +29,7 @@ import {
 import { DOCUMENT_ROW_NAMES, RECOMMENDER_ROW_NAMES } from './row-actions-copy'
 import { RECOMMENDER_UC_NO_LETTERS } from './materials-copy'
 import { isUCSchool, ucSchools } from '../lib/uc'
+import { recSubmittedSummary } from '../lib/activity-actor'
 import type {
   BragField,
   BragSheet,
@@ -468,7 +469,7 @@ export default function MaterialsPage() {
         workspaceId: wsId,
         actorId: session.user.id,
         verb: 'rec_submitted',
-        summary: `${rec.name} submitted their recommendation`,
+        summary: recSubmittedSummary(rec.name),
         // docs module — so the feed row is hidden from docs-denied roles (LOW-1).
         entityType: 'document',
         entityId: rec.id,

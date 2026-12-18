@@ -12,6 +12,7 @@
  * no backend. Asserts ACTIVITY_ACTOR_COPY, never literal copy.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
@@ -155,6 +156,25 @@ test.describe('activityActorLabel', () => {
   })
   test('the copy constants are one non-blank word each', () => {
     for (const w of Object.values(ACTIVITY_ACTOR_COPY)) expect(w).toMatch(/^\S+$/)
+  })
+})
+
+test.describe('rec_submitted summary (words #722)', () => {
+  // The actor is whoever marked it, so the summary must start with a verb,
+  // not the recommender's name ("You Ms. Lee submitted …" had two subjects).
+  test('starts with a lowercase verb and still names the recommender', async () => {
+    const mod = await import('../src/lib/activity-actor')
+    const fn = (mod as Record<string, unknown>).recSubmittedSummary as ((n: string) => string) | undefined
+    expect(typeof fn).toBe('function')
+    const s = fn!('Ms. Lee')
+    expect(s).toMatch(/^[a-z]/)
+    expect(s.startsWith('Ms. Lee')).toBe(false)
+    expect(s).toContain('Ms. Lee')
+  })
+  test('MaterialsPage logs rec_submitted with that helper', () => {
+    const src = readFileSync(resolve(root, 'src/app/MaterialsPage.tsx'), 'utf8')
+    const call = src.slice(src.indexOf("verb: 'rec_submitted'"), src.indexOf("verb: 'rec_submitted'") + 200)
+    expect(call).toMatch(/summary:\s*recSubmittedSummary\(rec\.name\)/)
   })
 })
 

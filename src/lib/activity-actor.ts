@@ -9,6 +9,14 @@ export const ACTIVITY_ACTOR_COPY = {
   unknown: 'Someone',
 } as const
 
+/**
+ * Summary for a recommender marked as submitted. The row's actor is whoever
+ * marked it, so this starts with a verb like every other summary (words #722).
+ */
+export function recSubmittedSummary(recommenderName: string): string {
+  return `marked ${recommenderName}’s recommendation as submitted`
+}
+
 interface MemberLike {
   workspace_id: string
   user_id: string
