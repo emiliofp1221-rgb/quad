@@ -353,6 +353,17 @@ export const NEXT_ALL_DONE = {
   body: 'Everything with a date is done, and nothing is late.',
 } as const
 
+/**
+ * The Planner fact in the student's "The rest of the desk" when no
+ * requirements are tracked (#127). With every dated item done it said
+ * "zero things with a date" beside NEXT_ALL_DONE.
+ */
+export const DESK_PLANNER = {
+  open: (n: number) => `${plural(n, 'thing')} with a date`,
+  noneLeft: 'nothing left with a date',
+  none: 'nothing dated',
+} as const
+
 /* ------------------------------------------------------------------
  * Counselor Today: the one line under "Next fourteen days" naming the
  * nearest student deadline beyond the fourteen days (#79).
