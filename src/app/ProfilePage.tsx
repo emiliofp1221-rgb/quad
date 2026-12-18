@@ -37,6 +37,7 @@ import {
 import { spell } from '../lib/brief-copy'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { ENTRY_ROW_NAMES, SCORE_ROW_NAMES } from './row-actions-copy'
+import { ucGpaBasisNote } from './uc-view-copy'
 import { CA_LIMITS, ENTRY_OVER_LIMIT, overLimitFields } from './entry-limits'
 import type {
   AcademicProfile,
@@ -902,14 +903,7 @@ export default function ProfilePage() {
                   twenty classes must never be shown as if it were the whole
                   transcript — the "not tracked" rule, in a different shape. */}
               <p className="u-xs u-faint" style={{ marginTop: 12 }}>
-                From {spell(ucgpa.semesters)} semester{ucgpa.semesters === 1 ? '' : 's'} of
-                grades.
-                {ucgpa.unclassified > 0 &&
-                  ` ${ucgpa.unclassified} class${ucgpa.unclassified === 1 ? '' : 'es'} in grades 10–11 have no a–g area set and are left out.`}
-                {ucgpa.unreadable > 0 &&
-                  ` ${ucgpa.unreadable} grade${ucgpa.unreadable === 1 ? '' : 's'} could not be read.`}
-                {ucgpa.honorsDropped > 0 &&
-                  ` ${ucgpa.honorsDropped} honors semester${ucgpa.honorsDropped === 1 ? '' : 's'} fell outside UC's cap.`}
+                {ucGpaBasisNote(ucgpa)}
               </p>
               <p className="u-xs u-faint" style={{ marginTop: 6 }}>
                 Assumes California residency — for nonresidents only AP and IB courses earn the
