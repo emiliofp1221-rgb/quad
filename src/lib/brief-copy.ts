@@ -111,6 +111,13 @@ export function andList(parts: string[]): string {
   return `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}`
 }
 
+/** The first names shown, then "and N others" for the rest: "Ana, Cara and
+    one other". One "and" per list (#109: it read "Ana and Cara and one other"). */
+export function namesAndOthers(names: string[], total: number): string {
+  const rest = total - names.length
+  return rest > 0 ? andList([...names, plural(rest, 'other')]) : andList(names)
+}
+
 /* ------------------------------------------------------------------ *
  * The conditions line — the day's weather, in three words.
  * The playful anti-KPI. It describes THE DAY, never the student, and it
@@ -294,7 +301,17 @@ export const COUNSELOR_DECK = {
   nobodyElseBehind: 'Nobody else is behind.',
   queueSits: (n: number) => `${cap(plural(n, 'essay'))} ${n === 1 ? 'sits' : 'sit'} in your queue`,
   queueClear: 'Your queue is clear',
-  othersMoving: (calm: number) => `the other ${plural(calm, 'student')} ${calm === 1 ? 'is' : 'are'} moving without you`,
+  // #109: one calm student is "the other student", never "the other one student".
+  othersMoving: (calm: number) =>
+    calm === 1 ? 'the other student is moving without you' : `the other ${plural(calm, 'student')} are moving without you`,
+} as const
+
+/* The counselor headline when a student leads (#109). The deadline title keeps
+   its own casing: it is a school name ("NYU deadline") or the user's own words
+   ("Submit FAFSA"). Only a school round, "<School> deadline", takes "the". */
+export const COUNSELOR_HEADLINE = {
+  deadlineSubject: (title: string) => (title.endsWith(' deadline') ? `the ${title}` : title),
+  startWith: (name: string, subject: string, when: string) => `Start with ${name} — ${subject} is ${when}.`,
 } as const
 
 /* "The quiet" item on the counselor's Today (#76). `allTouched` is a claim
