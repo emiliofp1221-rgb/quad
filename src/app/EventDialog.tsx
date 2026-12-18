@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useWorkspace } from '../lib/workspace-context'
 import { logActivity } from '../lib/activity'
 import { fmtDate } from '../lib/utils'
+import { EVENT_KIND_LABEL } from '../lib/deadlines-shape'
 import { Dialog, useToast } from '../components/ui'
 import type { ListSchool, WsEvent } from '../lib/types'
 
@@ -173,11 +174,11 @@ export function EventDialog({
         <label className="field" style={{ flex: 1 }}>
           <span className="field-label">Type</span>
           <select className="select" value={kind} onChange={(e) => setKind(e.target.value as WsEvent['kind'])}>
-            <option value="other">General</option>
-            <option value="deadline">Deadline</option>
-            <option value="test">Test date</option>
-            <option value="visit">Campus visit</option>
-            <option value="aid">Financial aid</option>
+            {(Object.keys(EVENT_KIND_LABEL) as WsEvent['kind'][]).map((k) => (
+              <option key={k} value={k}>
+                {EVENT_KIND_LABEL[k]}
+              </option>
+            ))}
           </select>
         </label>
       </div>
