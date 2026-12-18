@@ -20,7 +20,8 @@ import {
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
-import { studentChatPath } from '../../lib/caseload-signals'
+import { studentChatPath, studentLastSeenAt } from '../../lib/caseload-signals'
+import { lastSeenText } from '../../lib/roster-copy'
 import { CHAT_COPY } from '../../lib/chat-copy'
 import { HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
 import { cls, fmtDate, fmtDayDate } from '../../lib/utils'
@@ -92,11 +93,11 @@ function statusOf(level: RiskLevel): [string, string] {
   return ['moving', 'st-move']
 }
 
+/* The student's own last action (#101), in the same words as /app/students. */
 function LastSeen({ ts }: { ts: string | null }) {
   const d = daysSince(ts)
-  if (d === null) return <span className="u-xs u-faint">never</span>
-  const text = d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d}d ago`
-  return <span className={cls('meta', d >= 14 && 'is-stale')}>{text}</span>
+  if (d === null) return <span className="u-xs u-faint">{lastSeenText(d)}</span>
+  return <span className={cls('meta', d >= 14 && 'is-stale')}>{lastSeenText(d)}</span>
 }
 
 export default function CounselorDashboard() {
@@ -406,7 +407,7 @@ export default function CounselorDashboard() {
                         </span>
                       )}
                     </td>
-                    <td><LastSeen ts={r.last_activity_at} /></td>
+                    <td><LastSeen ts={studentLastSeenAt(r)} /></td>
                   </tr>
                 )
               })}

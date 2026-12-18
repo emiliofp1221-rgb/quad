@@ -21,12 +21,14 @@ import {
   triageFor,
   daysUntil,
   daysSince,
+  studentLastSeenAt,
   type CaseloadRow,
   queueItemPath,
   type ReviewQueueRow,
   type RiskLevel,
 } from '../../lib/caseload'
 import { ROSTER_NEXT_DEADLINE } from '../../lib/brief-copy'
+import { lastSeenText } from '../../lib/roster-copy'
 import { cls, fmtDate } from '../../lib/utils'
 import { Avatar } from '../../components/ui'
 
@@ -145,11 +147,11 @@ export function DeadlineCell({ row }: { row: CaseloadRow }) {
   )
 }
 
+/* The student's own last action (#101), in the same words as Today's Last seen. */
 export function LastActive({ ts }: { ts: string | null }) {
   const d = daysSince(ts)
-  if (d === null) return <span className="u-faint u-xs">—</span>
-  const text = d === 0 ? 'Today' : d === 1 ? 'Yesterday' : `${d}d ago`
-  return <span className={cls('u-xs', d >= 14 ? 'u-faint' : 'u-muted')}>{text}</span>
+  if (d === null) return <span className="u-faint u-xs">{lastSeenText(d)}</span>
+  return <span className={cls('u-xs', d >= 14 ? 'u-faint' : 'u-muted')}>{lastSeenText(d)}</span>
 }
 
 /** Name + avatar, linking into the student's detail page. */
@@ -271,7 +273,7 @@ export function RosterTable({
                   )}
                 </td>
                 <td><DeadlineCell row={r} /></td>
-                {!compact && <td><LastActive ts={r.last_activity_at} /></td>}
+                {!compact && <td><LastActive ts={studentLastSeenAt(r)} /></td>}
                 <td><RiskChip level={risk.level} label={risk.label} /></td>
               </tr>
             )

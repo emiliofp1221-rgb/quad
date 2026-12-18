@@ -28,7 +28,7 @@ import {
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
    ONE definition of "behind"; see A3 in that file's header. */
-import { overdueCount, queueItemPath, studentChatPath, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
+import { overdueCount, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import { CHAT_COPY } from './chat-copy'
 import type { Essay, ListSchool, Requirement, Task } from './types'
 import type { DatedItem } from './deadlines'
@@ -682,7 +682,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
 
   const scored = input.rows.map((r) => {
     const due = r.next_deadline ? daysBetween(now, r.next_deadline) : null
-    const quiet = daysSinceISO(r.last_activity_at, now)
+    const quiet = daysSinceISO(studentLastSeenAt(r), now)
     const late = overdueCount(r)
     const triage = triageFor(r, now)
     // Rank inside the urgent band: how late, then how soon, then how silent.
