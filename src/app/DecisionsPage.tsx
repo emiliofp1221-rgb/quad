@@ -10,13 +10,7 @@ import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
 import { confettiBurst } from '../components/confetti'
 import { MoneyInput } from '../components/MoneyInput'
 import type { Decision, ListSchool } from '../lib/types'
-
-const OUTCOMES: Array<{ value: NonNullable<Decision['outcome']>; label: string }> = [
-  { value: 'accepted', label: 'Accepted' },
-  { value: 'waitlisted', label: 'Waitlisted' },
-  { value: 'deferred', label: 'Deferred' },
-  { value: 'denied', label: 'Denied' },
-]
+import { OUTCOMES, appStatusForOutcome, decisionRowStatus } from './decisions-copy'
 
 const ENROLL_TASKS = [
   'Pay the enrollment deposit',
@@ -116,8 +110,13 @@ export default function DecisionsPage() {
       outcome,
       decided_on: outcome ? new Date().toISOString().slice(0, 10) : null,
     })
-    if (school.app_status !== 'decided' && outcome) {
-      await supabase.from('list_schools').update({ app_status: 'decided' }).eq('id', school.id)
+    // Only Accepted/Denied make a school 'decided'; Deferred/Waitlisted mean it
+    // decides later (#117). Keep local state in step with the write, so
+    // Accepted then Deferred sees 'decided' and puts 'submitted' back.
+    const nextStatus = appStatusForOutcome(outcome, school.app_status)
+    if (nextStatus) {
+      const { error } = await supabase.from('list_schools').update({ app_status: nextStatus }).eq('id', school.id)
+      if (!error) setSchools((prev) => prev.map((s) => (s.id === school.id ? { ...s, app_status: nextStatus } : s)))
     }
     if (outcome === 'accepted' && wsId && session) {
       confettiBurst()
@@ -278,7 +277,7 @@ export default function DecisionsPage() {
                 <div className="u-spread" style={{ flexWrap: 'wrap', gap: 10 }}>
                   <div>
                     <strong style={{ fontSize: 'var(--text-md)' }}>{s.name}</strong>
-                    <span className="u-sm u-muted"> · {s.app_status === 'submitted' ? 'submitted' : 'decided'}</span>
+                    <span className="u-sm u-muted"> · {decisionRowStatus(outcome, s.app_status)}</span>
                   </div>
                   <div className="u-row" style={{ flexWrap: 'wrap' }}>
                     {OUTCOMES.map((o) => (
