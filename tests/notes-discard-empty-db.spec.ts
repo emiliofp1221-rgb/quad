@@ -172,7 +172,8 @@ for (const who of ['counselor', 'student'] as const) {
     test.setTimeout(120_000)
     await signIn(page, who)
     const before = await count()
-    const cardsBefore = await page.locator('.postit').count()
+    await expect(page.locator('.postit')).toHaveCount(before) // the board has loaded
+    const cardsBefore = before
 
     await newNote(page, before)
     await back(page)
