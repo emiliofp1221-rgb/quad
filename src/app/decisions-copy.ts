@@ -84,6 +84,24 @@ export const DECISION_COPY = {
   linkSchool: (school: string) => `, ${school}`,
   /** Field help under the locked Status select. */
   statusLocked: 'Set by your decision in Decisions.',
+  /**
+   * Bell titles for a decision (#131). `student` is always the workspace's
+   * student, never the person who pressed the button, so the line reads the
+   * same for an adult and for the student. A missing name falls back to
+   * `noticeNoName`. #121 slice 2 adds deferred/waitlisted/denied here.
+   */
+  notice: (event: DecisionNotice, student: string | null | undefined, school: string) =>
+    NOTICE_WORDS[event](student?.trim() || DECISION_NOTICE_NO_NAME, school),
+}
+
+export type DecisionNotice = 'accepted' | 'committed'
+
+/** Who the bell line names when the student's name is unknown. */
+export const DECISION_NOTICE_NO_NAME = 'A student'
+
+const NOTICE_WORDS: Record<DecisionNotice, (who: string, school: string) => string> = {
+  accepted: (who, school) => `${who} was accepted at ${school} 🎉`,
+  committed: (who, school) => `${who} committed to ${school} 🎓`,
 }
 
 /**
