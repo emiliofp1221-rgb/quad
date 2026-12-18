@@ -306,9 +306,6 @@ export const COUNSELOR_DECK = {
     calm === 1 ? 'the other student is moving without you' : `the other ${plural(calm, 'student')} are moving without you`,
 } as const
 
-/* "The quiet" item on the counselor's Today (#76). `allTouched` is a claim
-   about EVERY student, so it may only appear when every row has activity;
-   a student who has never been active is named by `notStarted` instead. */
 /* The counselor headline when a student leads (#109). The deadline title keeps
    its own casing: it is a school name ("NYU deadline") or the user's own words
    ("Submit FAFSA"). Only a school round, "<School> deadline", takes "the". */
@@ -317,6 +314,9 @@ export const COUNSELOR_HEADLINE = {
   startWith: (name: string, subject: string, when: string) => `Start with ${name} — ${subject} is ${when}.`,
 } as const
 
+/* "The quiet" item on the counselor's Today (#76). `allTouched` is a claim
+   about EVERY student, so it may only appear when every row has activity;
+   a student who has never been active is named by `notStarted` instead. */
 export const COUNSELOR_QUIET = {
   allTouched: 'Nobody has gone dark. Everyone has touched their application in the last fortnight.',
   notStarted: (names: string, n: number) => `${names} ${n === 1 ? "hasn't" : "haven't"} started yet.`,
