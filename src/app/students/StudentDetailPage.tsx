@@ -46,7 +46,11 @@ export default function StudentDetailPage() {
   const navigate = useNavigate()
   const { wsId, setWsId, memberships, membershipsReady, canView, perm, members, session } = useWorkspace()
   const viewerId = session?.user.id ?? null
-  const version = useTableVersion('essays', 'list_schools', 'requirements', 'tasks', 'activity', 'essay_drafts', 'decisions')
+  const version = useTableVersion(
+    'essays', 'list_schools', 'requirements', 'tasks', 'activity', 'essay_drafts', 'decisions',
+    // fetchDatedItems reads these two as well (#124).
+    'events', 'scholarships',
+  )
 
   const membership = useMemo(
     () => memberships.find((m) => m.workspace_id === routeWs) ?? null,
