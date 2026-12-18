@@ -20,7 +20,7 @@
  * selected by arithmetic. See that file for the voice rules.
  */
 import {
-  andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_QUIET, decayed, FLOURISH, flourishAllowed, pick, plural,
+  andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO,
   spell, todayKey, TURNS,
 } from './brief-copy'
@@ -787,7 +787,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       lane: 'shape',
       eyebrow: 'The quiet',
       body: [
-        `${andList(names)}${quietOnes.length > 2 ? ` and ${plural(quietOnes.length - 2, 'other')}` : ''} `,
+        `${namesAndOthers(names, quietOnes.length)} `,
         `${quietOnes.length === 1 ? 'has' : 'have'} gone quiet for a fortnight or more.`,
       ],
       action: { label: 'See the roster', to: '/app/students' },
@@ -795,7 +795,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     })
   } else if (neverActive.length > 0) {
     const names = neverActive.slice(0, 2).map((q) => firstNameOf(q.row.student_name))
-    const who = `${andList(names)}${neverActive.length > 2 ? ` and ${plural(neverActive.length - 2, 'other')}` : ''}`
+    const who = namesAndOthers(names, neverActive.length)
     items.push({
       lane: 'shape',
       eyebrow: 'The quiet',
@@ -822,7 +822,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     const name = headlineName(lead.row.student_name)
     const title = lead.row.next_deadline_title
     headline = title && title.length <= HEADLINE_TITLE_MAX && when
-      ? `Start with ${name} — ${title.toLowerCase()} is ${when}.`
+      ? COUNSELOR_HEADLINE.startWith(name, COUNSELOR_HEADLINE.deadlineSubject(title), when)
       : `Start with ${name}.`
     const others = Math.max(0, needy.length - 1)
     const queue = input.queueLength ? COUNSELOR_DECK.queueSits(input.queueLength) : COUNSELOR_DECK.queueClear
