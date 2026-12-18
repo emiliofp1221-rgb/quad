@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { MessageSquare, UserPlus, Users } from 'lucide-react'
 import { useWorkspace } from '../../lib/workspace-context'
@@ -20,14 +20,14 @@ import {
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
-import { studentChatPath, studentLastSeenAt } from '../../lib/caseload-signals'
+import { studentChatPath, studentLastSeenAt, unreadStudents } from '../../lib/caseload-signals'
 import { lastSeenText } from '../../lib/roster-copy'
-import { CHAT_COPY } from '../../lib/chat-copy'
+import { CHAT_COPY, messageName } from '../../lib/chat-copy'
 import { HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
 import { cls, fmtDate, fmtDayDate } from '../../lib/utils'
 import { EmptyState, Spinner } from '../../components/ui'
 import { BriefIndex, Dateline, Prose, lastFlourishOn } from './BriefParts'
-import { EssayMeter, LateCell, QueueItem, StudentCell, useCaseload, useReviewQueue } from './parts'
+import { EssayMeter, LateCell, QueueItem, StudentCell, useCaseload, useReviewQueue, useStudentUnread } from './parts'
 
 /* THE COUNSELOR'S LEDGER (v0.28.0)
 
@@ -104,6 +104,9 @@ export default function CounselorDashboard() {
   const { profile, session } = useWorkspace()
   const { rows, loading, error } = useCaseload()
   const { rows: queue } = useReviewQueue()
+  const { counts: unreadCounts, loading: unreadLoading, failed: unreadFailed } = useStudentUnread()
+  const unreadHeadId = useId()
+  const unread = useMemo(() => unreadStudents(rows, unreadCounts), [rows, unreadCounts])
   const nav = useNavigate()
   const [sort, setSort] = useState<SortKey>('risk')
   const [filter, setFilter] = useState<CaseloadFilter>('all')
@@ -207,7 +210,9 @@ export default function CounselorDashboard() {
   // the lane that owns it drops its own link rather than saying it twice.
   const spotlight = brief.items.find((i) => i.action?.spotlight)?.action
 
-  if (loading) return <Spinner label="Loading your students…" />
+  // Wait for the unread counts too, so the section never pops in above the
+  // lanes after Today has drawn (#129).
+  if (loading || unreadLoading) return <Spinner label="Loading your students…" />
   if (error) return <p className="u-sm req-overdue" style={{ padding: 24 }}>{error}</p>
 
   if (rows.length === 0) {
@@ -249,6 +254,30 @@ export default function CounselorDashboard() {
         </button>
         <Link className="golink" to="/app/students">Search and filter the roster</Link>
       </div>
+
+      {/* Students who wrote to you (#129): only when someone did, or when we
+          couldn't check (a missing section would say nobody wrote). */}
+      {(unread.length > 0 || unreadFailed) && (
+        <section className="unread-sec" aria-labelledby={unreadHeadId}>
+          <h2 id={unreadHeadId} className="section-title rule-head-h">
+            <span>{CHAT_COPY.unreadHeading}</span>
+            {!unreadFailed && <span>{CHAT_COPY.unreadStudents(unread.length)}</span>}
+          </h2>
+          {unreadFailed ? (
+            <p className="brief-empty">{CHAT_COPY.unreadFailed}</p>
+          ) : (
+            <div className="rows">
+              {unread.map((u) => (
+                <Link key={u.workspace_id} to={studentChatPath(u.workspace_id)} className="row hoverable unread-row">
+                  <span className="row-wrap">
+                    <strong>{messageName(u.student_name)}</strong> {CHAT_COPY.unreadRow(u.unread)}
+                  </span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* The three lanes, still one per lane — a band, not three screens. */}
       <div className="clanes">
@@ -365,7 +394,7 @@ export default function CounselorDashboard() {
                     <td>
                       <span className="roster-who-line">
                         <StudentCell row={r} />
-                        <MessageLink wsId={r.workspace_id} name={r.student_name} inTable />
+                        <MessageLink wsId={r.workspace_id} name={r.student_name} inTable unread={unreadCounts.get(r.workspace_id) ?? 0} />
                       </span>
                     </td>
                     <td>
@@ -524,17 +553,20 @@ export default function CounselorDashboard() {
 /* "Message {Name}" beside a row that names one student (#91). A sibling of the
    row's link, never inside it. In the roster the <tr> navigates on click, so
    the link stops the click there or the student page would open instead. */
-function MessageLink({ wsId, name, inTable }: { wsId: string; name: string | null; inTable?: boolean }) {
-  const label = CHAT_COPY.message(name)
+function MessageLink({ wsId, name, inTable, unread = 0 }: { wsId: string; name: string | null; inTable?: boolean; unread?: number }) {
+  // The roster's link carries the student's unread count (#129): visible, and
+  // in the name. The number is aria-hidden because the label already says it.
+  const label = unread > 0 ? CHAT_COPY.messageUnread(name, unread) : CHAT_COPY.message(name)
   return (
     <Link
-      className={cls('btn-icon', !inTable && 'row-act')}
+      className={cls('btn-icon', !inTable && 'row-act', unread > 0 && 'has-count')}
       to={studentChatPath(wsId)}
       aria-label={label}
       data-tip={label}
       onClick={inTable ? (e) => e.stopPropagation() : undefined}
     >
       <MessageSquare aria-hidden />
+      {unread > 0 && <span className="msg-count" aria-hidden="true">{unread}</span>}
     </Link>
   )
 }

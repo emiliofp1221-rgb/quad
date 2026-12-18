@@ -13,7 +13,7 @@
    everywhere. */
 
 import { supabase } from './supabase'
-import { withStudentChat, type CaseloadRow, type ReviewQueueRow, type StudentChatRow } from './caseload-signals'
+import { withStudentChat, type CaseloadRow, type ReviewQueueRow, type StudentChatRow, type StudentUnreadRow } from './caseload-signals'
 
 export * from './caseload-signals'
 
@@ -32,6 +32,15 @@ export async function fetchCaseload(): Promise<CaseloadRow[]> {
   const rows = (summary.data as CaseloadRow[]) ?? []
   if (chat.error || !chat.data) return rows
   return withStudentChat(rows, chat.data as StudentChatRow[])
+}
+
+/* Each advised student's unread messages to the caller (#129), in ONE call
+   for every workspace. student_unread_dm_counts() is security invoker: it
+   counts only direct threads the caller is in, under their own RLS. */
+export async function fetchStudentUnread(): Promise<Map<string, number>> {
+  const { data, error } = await supabase.rpc('student_unread_dm_counts')
+  if (error) throw error
+  return new Map(((data as StudentUnreadRow[]) ?? []).map((r) => [r.workspace_id, r.unread]))
 }
 
 export async function fetchReviewQueue(): Promise<ReviewQueueRow[]> {
