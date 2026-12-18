@@ -139,6 +139,39 @@ test('#119 click Add item, then type: the text lands in the new row and nothing 
   await expect.poll(() => checklistOf(title2), { timeout: 10_000 }).toEqual([['Write down 3 schools']])
 })
 
+test('#119 a refetch while the new row is still saving keeps the row, its focus and the typing', async ({ page }) => {
+  // Every saved write comes back as a realtime event, and the page refetches
+  // its notes. Hold back the write that adds row 2 so the echo of the write
+  // before it (row 1's text) refetches a list that has only one row. The page
+  // must keep its newer local copy, not swap the row out from under the typist.
+  await page.route('**/rest/v1/notes?**', async (route) => {
+    const req = route.request()
+    const body = req.method() === 'PATCH' ? (req.postDataJSON() as { checklist?: unknown[] }) : null
+    if (body?.checklist?.length === 2) await new Promise((r) => setTimeout(r, 2500))
+    await route.fallback()
+  })
+  const title = `Slow save ${stamp}`
+  await newNote(page, title)
+
+  await page.getByRole('button', { name: 'Add item' }).click()
+  await expect(row(page, 1)).toBeFocused()
+  await page.keyboard.type('Write down 3 schools')
+  await page.keyboard.press('Enter')
+  await expect(row(page, 2)).toBeFocused()
+  const added = await row(page, 2).elementHandle()
+
+  await page.waitForTimeout(1500) // the row-1 echo and its refetch land now
+  await page.keyboard.type('Ask Ms Ortiz')
+  await expect(row(page, 2)).toBeFocused()
+  await expect(row(page, 2)).toHaveValue('Ask Ms Ortiz')
+  expect(await added!.evaluate((el) => el.isConnected)).toBe(true)
+  await expect(page.locator('.ns-check-text')).toHaveCount(2)
+
+  await expect
+    .poll(() => checklistOf(title), { timeout: 15_000 })
+    .toEqual([['Write down 3 schools', 'Ask Ms Ortiz']])
+})
+
 test('#119 keyboard: Add item by key, Enter adds one row only from a filled last row, moves otherwise', async ({ page }) => {
   const title = `Keys flow ${stamp}`
   await newNote(page, title)

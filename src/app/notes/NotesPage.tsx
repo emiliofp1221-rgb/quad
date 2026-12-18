@@ -122,10 +122,27 @@ export default function NotesPage() {
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [essays, setEssays] = useState<Essay[]>([])
 
+  // Local edits the server may not have yet (#119). A realtime echo of one
+  // write refetches the notes; if a newer write to the same note is still
+  // queued, in flight, or started after the fetch, the fetched row is stale.
+  // Taking it would undo the newer edit on screen and remount its checklist
+  // rows, dropping focus from the row the person is typing in.
+  const writeSeq = useRef(0)
+  const lastWriteSeq = useRef(new Map<string, number>())
+  const inFlight = useRef(new Map<string, number>())
+  const pending = useRef<{ id: string; patch: Partial<Note> } | null>(null)
+
   const load = useCallback(async () => {
     if (!wsId) return
+    const startedAt = writeSeq.current
     const [rows, cls] = await Promise.all([fetchNotes(wsId), fetchClusters(wsId)])
-    setNotes(rows)
+    const newerHere = (id: string) =>
+      pending.current?.id === id ||
+      (inFlight.current.get(id) ?? 0) > 0 ||
+      (lastWriteSeq.current.get(id) ?? 0) > startedAt
+    setNotes((prev) =>
+      rows.map((r) => (newerHere(r.id) ? (prev.find((p) => p.id === r.id) ?? r) : r)),
+    )
     setClusters(cls)
     setLoaded(true)
   }, [wsId])
@@ -165,14 +182,23 @@ export default function NotesPage() {
   }, [])
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pending = useRef<{ id: string; patch: Partial<Note> } | null>(null)
 
   // Writes go out one at a time, in the order they were made. Two PATCHes of the
   // same column sent together can reach the server in either order, and the
   // older one landing last undid the newer (a tick lost after a reload).
   const writeChain = useRef<Promise<void>>(Promise.resolve())
   const write = useCallback((id: string, patch: Partial<Note>) => {
-    writeChain.current = writeChain.current.then(() => updateNote(id, patch)).catch(() => {})
+    writeSeq.current += 1
+    lastWriteSeq.current.set(id, writeSeq.current)
+    inFlight.current.set(id, (inFlight.current.get(id) ?? 0) + 1)
+    writeChain.current = writeChain.current
+      .then(() => updateNote(id, patch))
+      .catch(() => {})
+      .then(() => {
+        const left = (inFlight.current.get(id) ?? 1) - 1
+        if (left > 0) inFlight.current.set(id, left)
+        else inFlight.current.delete(id)
+      })
   }, [])
 
   const flush = useCallback(() => {
