@@ -37,7 +37,7 @@ import {
 import { spell } from '../lib/brief-copy'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { ENTRY_ROW_NAMES, SCORE_ROW_NAMES } from './row-actions-copy'
-import { ucGpaBasisNote } from './uc-view-copy'
+import { ucGpaBasisNote, ucGpaEmptyNote } from './uc-view-copy'
 import { CA_LIMITS, ENTRY_OVER_LIMIT, overLimitFields } from './entry-limits'
 import type {
   AcademicProfile,
@@ -899,9 +899,7 @@ export default function ProfilePage() {
 
           {ucgpa.unweighted == null ? (
             <p className="u-sm u-muted" style={{ marginTop: 12 }}>
-              {courses.length === 0
-                ? 'Add classes above and set each one’s a–g subject area to see the GPA UC will calculate.'
-                : 'None of the classes above are marked with an a–g subject area yet, so there is nothing for UC to count. Open a class to set it.'}
+              {ucGpaEmptyNote(courses.length, ucgpa)}
             </p>
           ) : (
             <>
