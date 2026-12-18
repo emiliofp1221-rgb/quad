@@ -19,6 +19,7 @@ import { SectionHead } from '../dash/parts'
 import { firstNameOf } from '../../lib/brief'
 import { studentChatPath } from '../../lib/caseload-signals'
 import { CHAT_COPY } from '../../lib/chat-copy'
+import { studentDisplayName } from './student-name'
 import type {
   ActivityRow,
   Essay,
@@ -159,10 +160,11 @@ export default function StudentDetailPage() {
   const name = membership.workspace.name
   // #91: the student's first name. `members` can still hold the previous
   // workspace's people for a moment, so match the owner by this workspace.
-  const ownerProfileName = members
-    .find((m) => m.role === 'owner' && m.workspace_id === routeWs)
-    ?.profile?.name?.trim()
+  const ownerRawName = members.find((m) => m.role === 'owner' && m.workspace_id === routeWs)?.profile?.name
+  const ownerProfileName = ownerRawName?.trim()
   const messageWho = ownerProfileName ? firstNameOf(ownerProfileName) : name
+  // #111: the avatar is the student, drawn as the roster draws them, never the workspace name.
+  const avatarName = studentDisplayName(ownerRawName)
   const openTasks = tasks.filter((t) => t.status !== 'done').length
 
   return (
@@ -172,7 +174,7 @@ export default function StudentDetailPage() {
           <button className="btn-icon" onClick={() => navigate('/app/students')} aria-label="Back">
             <ArrowLeft />
           </button>
-          <Avatar name={name} size="lg" />
+          <Avatar name={avatarName} size="lg" />
           <div>
             <h1 className="page-title">{name}</h1>
             <p className="ph-sub">
