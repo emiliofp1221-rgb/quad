@@ -100,6 +100,8 @@ export interface BriefInput {
   now?: Date
   /** Last date a flourish was shown, so it never fires twice running. */
   lastFlourishOn?: string | null
+  /** The workspace's class year; picks which cycle the season line names. */
+  gradYear?: number | null
 }
 
 /* ------------------------------------------------------------------ *
@@ -545,7 +547,7 @@ export function composeBrief(input: BriefInput): Brief {
     // context, so it names the year's shape instead.
     season: wave
       ? `${wave.label} in ${plural(wave.daysAway, 'day')}`
-      : seasonMarker(now),
+      : seasonMarker(now, input.gradYear),
     headline,
     deck,
     items,
@@ -584,17 +586,20 @@ const wordCount = (text: string): number => {
  * cannot stand behind. See the audit follow-ups.
  * ------------------------------------------------------------------ */
 
-const SEASON_MARKERS: ReadonlyArray<{ month: number; day: number; label: string }> = [
+export const SEASON_MARKERS: ReadonlyArray<{ month: number; day: number; label: string }> = [
   { month: 8, day: 1, label: 'Common App opens' },
   { month: 11, day: 1, label: 'Most early deadlines' },
   { month: 1, day: 1, label: 'Most regular deadlines' },
 ]
 
-export function seasonMarker(now: Date): string {
+/** With a class year G, only G's own cycle counts (Aug 1 and Nov 1 of G-1,
+    Jan 1 of G), and only within a year: a junior is never counted down to the
+    seniors' deadlines, and a finished cycle shows nothing (#97). */
+export function seasonMarker(now: Date, gradYear?: number | null): string {
   const y = now.getFullYear()
   const next = SEASON_MARKERS
     .flatMap((m) =>
-      [y, y + 1].map((year) => ({
+      (gradYear ? [m.month === 1 ? gradYear : gradYear - 1] : [y, y + 1]).map((year) => ({
         label: m.label,
         days: daysBetween(
           now,
@@ -602,7 +607,7 @@ export function seasonMarker(now: Date): string {
         ),
       })),
     )
-    .filter((c) => c.days >= 0)
+    .filter((c) => c.days >= 0 && (!gradYear || c.days <= 365))
     .sort((a, b) => a.days - b.days)[0]
   return next ? `${next.label} ${relDay(next.days)}` : ''
 }

@@ -169,8 +169,9 @@ export default function Dashboard() {
         othersInWorkspace,
         userId: uid ?? 'anon',
         lastFlourishOn: uid ? lastFlourishOn(uid) : null,
+        gradYear: workspace?.grad_year ?? null,
       }),
-    [firstName, schools, reqs, tasks, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid],
+    [firstName, schools, reqs, tasks, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year],
   )
 
   // Record the day a flourish fired so the rare line never lands twice running.

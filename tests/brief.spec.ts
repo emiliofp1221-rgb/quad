@@ -15,7 +15,7 @@
 import { test, expect } from '@playwright/test'
 import {
   composeBrief, composeCounselorBrief, onDeckToday, shufflePick, suggestedBatch,
-  listBalance, shortName,
+  listBalance, shortName, seasonMarker, daysBetween, SEASON_MARKERS,
   type BriefInput, type CounselorBriefInput,
 } from '../src/lib/brief'
 import { queueItemPath, type CaseloadRow, type ReviewQueueRow } from '../src/lib/caseload-signals'
@@ -25,6 +25,7 @@ import {
   COUNSELOR_DECK, COUNSELOR_QUIET,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
+import { Dateline } from '../src/app/dash/BriefParts'
 
 /* ---------------- fixtures ---------------- */
 
@@ -946,4 +947,69 @@ test('#76 a caseload where everyone was active within 14 days keeps the done ite
   expect(q.body).toEqual([COUNSELOR_QUIET.allTouched])
   const d = composeCounselorBrief(cbase({ rows: [urgent('u', 'Uma Lee'), active('a', 'Ana Ruiz'), active('c', 'Cal Ng')] }))
   expect(d.deck.endsWith(`${COUNSELOR_DECK.queueClear}, and ${COUNSELOR_DECK.othersMoving(2)}.`)).toBe(true)
+})
+
+/* ---------------- season line follows the class year (#97) ---------------- */
+
+const DEC17 = new Date('2026-12-17T18:00:00')
+const [COMMON_APP, EARLY, REGULAR] = SEASON_MARKERS.map((m) => m.label)
+const season = (now: Date, gradYear?: number | null) =>
+  composeBrief(base({ schools: [school({ round_date: null })], now, gradYear })).season
+
+test('a junior is not counted down to the seniors’ deadlines (#97)', () => {
+  const s = season(DEC17, 2028)
+  expect(s).not.toContain(REGULAR)
+  expect(s).not.toContain(EARLY)
+  expect(s.startsWith(COMMON_APP)).toBe(true)
+})
+
+test('a senior and a student with no class year see the coming cycle, unchanged (#97)', () => {
+  expect(season(DEC17, 2027)).toBe(`${REGULAR} in ${plural(15, 'day')}`)
+  for (const now of [DEC17, new Date('2027-02-01T09:00:00'), new Date('2026-07-04T09:00:00')]) {
+    expect(season(now, null)).toBe(seasonMarker(now))
+    expect(season(now)).toBe(seasonMarker(now))
+  }
+})
+
+test('no class year ever sees a marker outside its own cycle, or one over a year away (#97)', () => {
+  expect(season(new Date('2027-02-01T09:00:00'), 2027)).toBe('')
+  expect(season(DEC17, 2029)).toBe('')
+  expect(season(DEC17, 2030)).toBe('')
+  const iso = (y: number, m: number, d: number) =>
+    `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+  for (let t = new Date('2025-06-01T12:00:00'); t < new Date('2029-06-01'); t = new Date(t.getTime() + 5 * 86_400_000)) {
+    for (let g = 2025; g <= 2031; g++) {
+      const s = season(t, g)
+      if (!s) continue
+      const m = SEASON_MARKERS.find((x) => s.startsWith(x.label))!
+      expect(m, s).toBeTruthy()
+      const own = m.month === 1 ? g : g - 1
+      const days = daysBetween(t, iso(own, m.month, m.day))
+      expect(days, `${s} on ${t.toDateString()} for ${g}`).toBeGreaterThanOrEqual(0)
+      expect(days, `${s} on ${t.toDateString()} for ${g}`).toBeLessThanOrEqual(365)
+    }
+  }
+})
+
+test('an empty season line leaves no empty season span (#97)', () => {
+  const brief = composeBrief(base({ schools: [school({ round_date: null })], now: DEC17, gradYear: 2030 }))
+  expect(brief.season).toBe('')
+  // Playwright compiles JSX into its own element objects, so walk the tree
+  // rather than render it. Only a truthy season may produce the span.
+  type El = { props?: { className?: string; children?: unknown } }
+  const spans = (node: unknown): number => Array.isArray(node)
+    ? node.reduce((n: number, c) => n + spans(c), 0)
+    : node && typeof node === 'object'
+      ? ((node as El).props?.className === 'season' ? 1 : 0) + spans((node as El).props?.children)
+      : 0
+  expect(spans(Dateline({ brief }))).toBe(0)
+  expect(spans(Dateline({ brief: { ...brief, season: 'x' } }))).toBe(1)
+})
+
+test('dated rounds still drive the wave line, whatever the class year (#97)', () => {
+  const dated = base({ schools: [school({ round_date: '2027-01-01', round: 'rd' })], now: DEC17 })
+  const without = composeBrief(dated).season
+  expect(composeBrief({ ...dated, gradYear: 2028 }).season).toBe(without)
+  expect(composeBrief({ ...dated, gradYear: 2030 }).season).toBe(without)
+  expect(without).not.toBe(seasonMarker(DEC17))
 })
