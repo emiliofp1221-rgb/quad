@@ -89,6 +89,21 @@ export const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.s
 export const plural = (n: number, one: string, many?: string): string =>
   `${spell(n)} ${n === 1 ? one : (many ?? `${one}s`)}`
 
+/** "the UC" / "both UCs" / "all three UCs" — a whole set, counted the way
+    English counts it: 1 and 2 have their own words. */
+export const allOf = (n: number, one: string, many?: string): string => {
+  const pl = many ?? `${one}s`
+  if (n === 1) return `the ${one}`
+  if (n === 2) return `both ${pl}`
+  return `all ${spell(n)} ${pl}`
+}
+
+/** UC count phrases on Essays (UC banner) and the school page (UC deadline button). */
+export const UC_COUNT_COPY = {
+  onYourList: (n: number): string => (n > 0 ? `${allOf(n, 'UC')} on your list` : 'every UC you add'),
+  campusGap: (n: number): string => (n === 1 ? 'this campus' : allOf(n, 'UC campus', 'UC campuses')),
+}
+
 /** "a, b and c" — a list that reads aloud. */
 export function andList(parts: string[]): string {
   const p = parts.filter(Boolean)
