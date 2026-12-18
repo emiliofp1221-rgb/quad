@@ -35,9 +35,11 @@ const counselorEmail = `notes132-counselor-${stamp}@quadtest.dev`
 const userIds: string[] = []
 let wsId = ''
 let studentId = ''
+let counselorId = ''
 const REAL_TITLE = `Tufts deferral plan ${stamp}`
 let realNoteId = ''
 let oldBlankId = ''
+let counselorBlankId = ''
 
 async function makeUser(email: string, name: string) {
   const { data, error } = await admin.auth.admin.createUser({
@@ -57,7 +59,7 @@ test.beforeAll(async () => {
     auth: { persistSession: false },
   })
   studentId = await makeUser(studentEmail, 'Ben Park')
-  const counselor = await makeUser(counselorEmail, 'Luis Ortiz')
+  counselorId = await makeUser(counselorEmail, 'Luis Ortiz')
   await admin.from('profiles').update({ onboarded: true }).in('id', userIds)
   const { data: ws, error: wsErr } = await admin
     .from('workspaces')
@@ -69,7 +71,7 @@ test.beforeAll(async () => {
   const { error: memErr } = await admin.from('workspace_members').insert([
     { workspace_id: wsId, user_id: studentId, role: 'owner', perms: {} },
     // Default advisor perms: notes 'edit'.
-    { workspace_id: wsId, user_id: counselor, role: 'advisor', perms: {} },
+    { workspace_id: wsId, user_id: counselorId, role: 'advisor', perms: {} },
   ])
   if (memErr) throw new Error(memErr.message)
   const { data: notes, error: nErr } = await admin
@@ -77,12 +79,14 @@ test.beforeAll(async () => {
     .insert([
       { workspace_id: wsId, author_id: studentId, title: REAL_TITLE, x: 400, y: 60, z: 1 },
       // A blank note from before this fix: opening and leaving it must not delete it.
-      { workspace_id: wsId, author_id: studentId, title: '', x: 700, y: 60, z: 2 },
+      { workspace_id: wsId, author_id: studentId, title: '', x: 400, y: 300, z: 2 },
+      { workspace_id: wsId, author_id: counselorId, title: '', x: 700, y: 300, z: 3 },
     ])
-    .select('id, title')
+    .select('id, title, author_id')
   if (nErr) throw new Error(nErr.message)
   realNoteId = notes!.find((n) => n.title === REAL_TITLE)!.id
-  oldBlankId = notes!.find((n) => n.title === '')!.id
+  oldBlankId = notes!.find((n) => n.title === '' && n.author_id === studentId)!.id
+  counselorBlankId = notes!.find((n) => n.author_id === counselorId)!.id
 })
 
 test.afterAll(async () => {
@@ -145,27 +149,31 @@ async function quiet(page: Page) {
   await expect(page.getByRole('dialog')).toHaveCount(0)
 }
 
-test("Done 5: opening an old blank note and someone else's note, changing nothing, keeps both", async ({ page }) => {
-  test.setTimeout(120_000)
-  await signIn(page, 'counselor')
-  const before = await count()
-  for (const id of [oldBlankId, realNoteId]) {
-    // Open by focus + Enter: post-its can overlap on the board.
-    const card = id === realNoteId
-      ? page.locator(".postit", { hasText: REAL_TITLE })
-      : page.locator(".postit", { hasNotText: REAL_TITLE })
-    await expect(card).toHaveCount(1)
-    await card.focus()
-    await page.keyboard.press("Enter")
-    await expect(page.locator('.ns-title')).toBeVisible()
-    await back(page)
-    await expect(page.getByRole('button', { name: /New note/ })).toBeVisible()
-  }
-  await page.waitForTimeout(1500)
-  expect(await count()).toBe(before)
-  expect(await exists(oldBlankId)).toBe(true)
-  expect(await exists(realNoteId)).toBe(true)
-})
+// Each person can delete the old blank notes they are opening here (their own,
+// or any note for the owner), so only the app's own rule keeps them, not RLS.
+for (const who of ['counselor', 'student'] as const) {
+  test(`Done 5: as the ${who}, opening old notes (blank, own, someone else's) and going back keeps them all`, async ({ page }) => {
+    test.setTimeout(120_000)
+    await signIn(page, who)
+    const before = await count()
+    await expect(page.locator('.postit')).toHaveCount(before)
+    const at = { [realNoteId]: [400, 60], [oldBlankId]: [400, 300], [counselorBlankId]: [700, 300] }
+    for (const id of [oldBlankId, counselorBlankId, realNoteId]) {
+      // Open by focus + Enter: post-its can overlap on the board.
+      const [x, y] = at[id]
+      const card = page.locator(`.postit[style*="left: ${x}px; top: ${y}px"]`)
+      await expect(card).toHaveCount(1)
+      await card.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.locator('.ns-title')).toBeVisible()
+      await back(page)
+      await expect(page.getByRole('button', { name: /New note/ })).toBeVisible()
+    }
+    await page.waitForTimeout(1500)
+    expect(await count()).toBe(before)
+    for (const id of [oldBlankId, counselorBlankId, realNoteId]) expect(await exists(id)).toBe(true)
+  })
+}
 
 for (const who of ['counselor', 'student'] as const) {
   test(`Done 1, 4: as the ${who}, New note then Back with nothing typed leaves no note behind`, async ({ page }) => {
