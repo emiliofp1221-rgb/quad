@@ -15,7 +15,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
-import { SCHEDULE_COPY } from '../src/lib/deadlines-shape'
+import { SCHEDULE_COPY, EVENT_KIND_LABEL, itemLabel, type DatedItem } from '../src/lib/deadlines-shape'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SUPABASE_URL = loadEnv('development', root, 'VITE_').VITE_SUPABASE_URL
@@ -218,3 +218,61 @@ for (const size of [{ width: 1360, height: 900 }, { width: 375, height: 740 }]) 
     })
   })
 }
+
+/* #114: the Type picker and the Planner use one word per events.kind. The
+   picker's options come from EVENT_KIND_LABEL, so the option a person picks is
+   the word the Schedule row and the Month day sheet show for the saved date. */
+test.describe('#114 Type picker words match the Planner', () => {
+  test.use({ viewport: { width: 375, height: 740 } })
+
+  const kinds = Object.keys(EVENT_KIND_LABEL) as (keyof typeof EVENT_KIND_LABEL)[]
+
+  test('each option equals itemLabel() for a saved row of that kind; order and default unchanged', async ({ page }) => {
+    await setup(page)
+    await page.goto('/app/planner')
+    await addIn(header(page)).click()
+    const select = page.getByRole('dialog').getByRole('combobox').first()
+    await expect(select).toHaveValue('other')
+    const options = await select.locator('option').evaluateAll((els) =>
+      els.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent })),
+    )
+    // Order as shipped before #114, default first.
+    expect(options.map((o) => o.value)).toEqual(['other', 'deadline', 'test', 'visit', 'aid'])
+    // Built from the record: same set of kinds, no second list.
+    expect(options.map((o) => o.value)).toEqual(kinds)
+    for (const o of options) {
+      const k = o.value as keyof typeof EVENT_KIND_LABEL
+      const saved: DatedItem = {
+        id: `event:${k}`, kind: 'event', eventKind: k, title: 'x', date: '2099-01-10', link: '/app/planner',
+      } as DatedItem
+      expect(o.text).toBe(itemLabel(saved))
+    }
+  })
+
+  for (const k of ['other', 'deadline', 'test', 'visit', 'aid'] as const) {
+    test(`a date added as ${k} shows the picked word on the Schedule row and the Month day sheet`, async ({ page }) => {
+      const { events } = await setup(page)
+      await page.goto('/app/planner')
+      await addIn(header(page)).click()
+      const dialog = page.getByRole('dialog')
+      const select = dialog.getByRole('combobox').first()
+      if (k !== 'other') await select.selectOption(k)
+      const picked = (await select.locator('option:checked').textContent())!
+      await dialog.getByRole('textbox').first().fill('Meet Mr. Ortiz')
+      await dialog.locator('.dialog-foot .btn-primary').click()
+      await expect(dialog).toBeHidden()
+      expect(events[0].kind).toBe(k)
+
+      const scheduleTag = page.locator('.rows .row', { hasText: 'Meet Mr. Ortiz' }).locator('.tag')
+      await expect(scheduleTag).toHaveText(picked.toLowerCase())
+      // The tag is lower-cased in markup and capitalised by CSS: same word, letter for letter.
+      expect((await scheduleTag.textContent())!.toUpperCase()).toBe(picked.toUpperCase())
+
+      await header(page).getByRole('button', { name: 'Month' }).click()
+      await page.locator('.cal-cell.today').click()
+      const sheet = page.getByRole('dialog')
+      const sheetTag = sheet.locator('.row', { hasText: 'Meet Mr. Ortiz' }).locator('.tag')
+      await expect(sheetTag).toHaveText(picked.toLowerCase())
+    })
+  }
+})

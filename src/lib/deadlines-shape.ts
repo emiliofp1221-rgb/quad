@@ -85,13 +85,18 @@ export const KIND_COLOR: Record<DeadlineKind, string> = {
   essay: 'var(--stone-600)',
 }
 
-/** `events.kind` — the calendar's own five flavours. */
+/**
+ * `events.kind` — the calendar's own five flavours, and the one word for each.
+ * The Add a date dialog's Type picker builds its options from this record, in
+ * this order (the default, `other`, first), so the word a person picks is the
+ * word the Planner shows (#114). Change a word here and both follow.
+ */
 export const EVENT_KIND_LABEL: Record<WsEvent['kind'], string> = {
+  other: 'Event',
   deadline: 'Deadline',
   test: 'Test date',
   visit: 'Campus visit',
   aid: 'Financial aid',
-  other: 'Event',
 }
 
 /** What this thing IS, in one phrase. An event says which flavour it is. */
