@@ -22,7 +22,7 @@ import { queueItemPath, type CaseloadRow, type ReviewQueueRow } from '../src/lib
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK,
-  COUNSELOR_DECK, COUNSELOR_QUIET,
+  COUNSELOR_DECK, COUNSELOR_QUIET, namesAndOthers,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 import { UC_CAMPUSES, ucCampusFor } from '../src/lib/uc-facts'
@@ -803,7 +803,8 @@ test('the counselor headline drops a long deadline title and a long name', async
     rows: [row({ student_name: 'Jordan Reyes', next_deadline_title: shortTitle, ...urgent })],
   }))
   expect(s.headline).toContain('Jordan Reyes')
-  expect(s.headline).toContain(shortTitle.toLowerCase())
+  // #109: the title keeps its own casing (it is the user's words or a school name).
+  expect(s.headline).toContain(` — ${shortTitle} is `)
 })
 
 /* #45: when every student on the caseload is behind (calm = 0), the deck said
@@ -945,7 +946,7 @@ test('#76 never-active names follow the quiet pattern: two names, then "and N ot
   const four = composeCounselorBrief(cbase({
     rows: [ben(), never('d', 'Dee Park'), never('e', 'Eli Moss'), never('f', 'Fay Lin')],
   }))
-  expect(quietItem(four).body.join('')).toBe(COUNSELOR_QUIET.notStarted(`${andList(['Ben', 'Dee'])} and ${plural(2, 'other')}`, 4))
+  expect(quietItem(four).body.join('')).toBe(COUNSELOR_QUIET.notStarted(namesAndOthers(['Ben', 'Dee'], 4), 4))
 })
 
 test('#76 invariant: "everyone has touched" never appears while a row has no activity', () => {
@@ -1048,4 +1049,50 @@ test('dated rounds still drive the wave line, whatever the class year (#97)', ()
   expect(composeBrief({ ...dated, gradYear: 2028 }).season).toBe(without)
   expect(composeBrief({ ...dated, gradYear: 2030 }).season).toBe(without)
   expect(without).not.toBe(seasonMarker(DEC17))
+})
+
+/* #109: three grammar faults on the counselor's Today. The headline lowercased
+   the deadline title ("university of texas at austin deadline"), the deck said
+   "the other one student", and The quiet joined names with two "and"s. */
+const dueSoon = (id: string, name: string, title: string) => row({
+  ...urgent(id, name), next_deadline: '2026-10-16', next_deadline_title: title,
+})
+
+test('#109 the headline keeps the deadline title as written; "the" only before school rounds', () => {
+  for (const title of ['University of Texas at Austin deadline', 'NYU deadline', 'MIT deadline']) {
+    const b = composeCounselorBrief(cbase({ rows: [dueSoon('t', 'Cara Nguyen', title)] }))
+    expect(b.headline).toContain(` — the ${title} is `)
+    expect(b.headline).not.toContain(title.toLowerCase())
+    expect(b.headline).toContain(spell(3))
+  }
+  const task = composeCounselorBrief(cbase({ rows: [dueSoon('t', 'Cara Nguyen', 'Submit FAFSA')] }))
+  expect(task.headline).toContain(' — Submit FAFSA is ')
+  expect(task.headline).not.toMatch(/\bthe Submit FAFSA\b/)
+  expect(task.headline).not.toContain('submit fafsa')
+})
+
+test('#109 the deck counts one calm student without "one"', () => {
+  expect(COUNSELOR_DECK.othersMoving(1)).not.toMatch(/\bone\b/)
+  expect(COUNSELOR_DECK.othersMoving(1)).toMatch(/\bstudent is\b/)
+  expect(COUNSELOR_DECK.othersMoving(2)).toContain(`${plural(2, 'student')} are`)
+  const b = composeCounselorBrief(cbase({ rows: [urgent('u', 'Uma Lee'), active('c', 'Cal Ng')] }))
+  expect(b.deck.endsWith(`${COUNSELOR_DECK.queueClear}, and ${COUNSELOR_DECK.othersMoving(1)}.`)).toBe(true)
+  expect(b.deck).not.toMatch(/\bother one\b/)
+})
+
+test('#109 The quiet joins one name list with a single "and", in both branches', () => {
+  const names = ['Ana', 'Cara', 'Eli', 'Fay']
+  const quietRow = (id: string, n: string) => row({ ...active(id, `${n} Z`), last_activity_at: '2026-09-01T09:00:00Z' })
+  const neverRow = (id: string, n: string) => never(id, `${n} Z`)
+  for (const make of [quietRow, neverRow]) {
+    for (let n = 1; n <= 4; n++) {
+      const rows = names.slice(0, n).map((nm, i) => make(`q${i}`, nm))
+      const body = quietItem(composeCounselorBrief(cbase({ rows }))).body.join('')
+      expect(body.match(/\band\b/g)?.length ?? 0).toBe(n === 1 ? 0 : 1)
+      if (n === 1) expect(body.startsWith('Ana ')).toBe(true)
+      if (n === 2) expect(body.startsWith(`${andList(['Ana', 'Cara'])} `)).toBe(true)
+      if (n > 2) expect(body.startsWith(`Ana, Cara and ${plural(n - 2, 'other')} `)).toBe(true)
+      expect(body).toMatch(n === 1 ? /\bhas(n't)? /: /\bhave(n't)? /)
+    }
+  }
 })

@@ -203,7 +203,7 @@ test('counselor Today at 375×740: a long name and a 110-character deadline keep
   await page.goto('/app')
   const h1 = page.locator('h1.brief-headline')
   await expect(h1).toBeVisible()
-  await expect(h1).not.toContainText(LONG_TITLE.toLowerCase())
+  await expect(h1).not.toContainText(LONG_TITLE, { ignoreCase: true })
   expect(await headlineLines(page, true)).toBeLessThanOrEqual(4)
   await expect(page.getByRole('link', { name: `Open ${firstNameOf(LONG_NAME)}'s file` }).first())
     .toBeInViewport({ ratio: 1 })
