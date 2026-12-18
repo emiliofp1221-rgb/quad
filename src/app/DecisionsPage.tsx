@@ -10,7 +10,7 @@ import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
 import { confettiBurst } from '../components/confetti'
 import { MoneyInput } from '../components/MoneyInput'
 import type { Decision, ListSchool } from '../lib/types'
-import { OUTCOMES, appStatusForOutcome, decisionRowStatus } from './decisions-copy'
+import { OUTCOMES, appStatusForOutcome, decisionGroupLabel, decisionRowStatus } from './decisions-copy'
 
 const ENROLL_TASKS = [
   'Pay the enrollment deposit',
@@ -279,11 +279,12 @@ export default function DecisionsPage() {
                     <strong style={{ fontSize: 'var(--text-md)' }}>{s.name}</strong>
                     <span className="u-sm u-muted"> · {decisionRowStatus(outcome, s.app_status)}</span>
                   </div>
-                  <div className="u-row" style={{ flexWrap: 'wrap' }}>
+                  <div className="u-row" style={{ flexWrap: 'wrap' }} role="group" aria-label={decisionGroupLabel(s.name)}>
                     {OUTCOMES.map((o) => (
                       <button
                         key={o.value}
                         className={cls('outcome-btn', outcome === o.value && `on ${o.value}`)}
+                        aria-pressed={outcome === o.value}
                         disabled={!editable}
                         onClick={() => setOutcome(s, outcome === o.value ? null : o.value)}
                       >
