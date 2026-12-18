@@ -335,7 +335,9 @@ export interface UCGpa {
   honorsDropped: number
   /** Courses in grades 10–11 with no a-g subject set — excluded, not zeroed. */
   unclassified: number
-  /** Courses skipped because their grade could not be read. */
+  /** Classified courses with a blank grade (a class in progress): skipped, not an error. */
+  ungraded: number
+  /** Courses skipped because a grade was typed but could not be read. */
   unreadable: number
 }
 
@@ -345,6 +347,7 @@ export function ucGpa(courses: Course[]): UCGpa {
 
   let points = 0
   let semesters = 0
+  let ungraded = 0
   let unreadable = 0
   // Honours semesters that qualify, split by grade so the 10th-grade cap applies.
   let honors10 = 0
@@ -352,6 +355,11 @@ export function ucGpa(courses: Course[]): UCGpa {
 
   for (const c of inWindow) {
     if (!c.subject) continue
+    // A blank grade is the normal state for a class in progress (#113).
+    if (!c.grade.trim()) {
+      ungraded++
+      continue
+    }
     const gp = gradePoints(c.grade)
     if (gp == null) {
       unreadable++
@@ -374,7 +382,7 @@ export function ucGpa(courses: Course[]): UCGpa {
   if (semesters === 0) {
     return {
       unweighted: null, cappedWeighted: null, semesters: 0,
-      honorsPoints: 0, honorsDropped: 0, unclassified, unreadable,
+      honorsPoints: 0, honorsDropped: 0, unclassified, ungraded, unreadable,
     }
   }
   const round2 = (n: number) => Math.round(n * 100) / 100
@@ -385,6 +393,7 @@ export function ucGpa(courses: Course[]): UCGpa {
     honorsPoints,
     honorsDropped,
     unclassified,
+    ungraded,
     unreadable,
   }
 }
