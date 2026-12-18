@@ -8,7 +8,8 @@ import { costBasesMixed, MIXED_BASIS_NOTE } from '../lib/cost-basis'
 import { fmtDate, fmtDaysUntil, fmtMoney, safeExternalUrl } from '../lib/utils'
 import { UC_FEE_WAIVER_CAMPUSES, ucFees, ucSchools } from '../lib/uc'
 import { hasTwoRates } from '../lib/tuition'
-import { SCHOLARSHIP_ROW_NAMES } from './aid-copy'
+import { HOME_STATE_PROMPT, SCHOLARSHIP_ROW_NAMES } from './aid-copy'
+import { HOME_STATE_SETTINGS_PATH } from '../lib/settings-tabs'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { StickerCost } from '../components/StickerCost'
 import type { ListSchool, Scholarship } from '../lib/types'
@@ -428,7 +429,7 @@ export default function AidPage() {
           different rate in-state.{' '}
           {isOwner ? (
             <>
-              <Link to="/app/settings">Say where you live</Link> and Quad will lead with the rate
+              <Link to={HOME_STATE_SETTINGS_PATH}>{HOME_STATE_PROMPT.link}</Link> and Quad will lead with the rate
               that applies.
             </>
           ) : (

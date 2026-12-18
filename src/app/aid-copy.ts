@@ -9,3 +9,12 @@ export const SCHOLARSHIP_ROW_NAMES = {
   link: (name: string) => `Open ${name} website (opens in a new tab)`,
   remove: (name: string) => `Delete ${name}`,
 } as const
+
+/**
+ * The owner's prompt under the Aid costs table when the list has a school with
+ * two published rates and no home state is set. The link opens Settings on the
+ * Workspace tab with focus on Home state (#95).
+ */
+export const HOME_STATE_PROMPT = {
+  link: 'Say where you live',
+} as const

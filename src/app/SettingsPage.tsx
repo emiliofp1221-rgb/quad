@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import {
   AlertTriangle,
   Bell,
@@ -28,6 +28,7 @@ import BillingSection from './billing/BillingSection'
 import JoinWorkspaceDialog from './JoinWorkspaceDialog'
 import type { NotificationKind, Profile, WorkspaceMember } from '../lib/types'
 import { revealFocusedTab } from '../lib/tabs'
+import { HOME_STATE_FIELD_ID, settingsTabFrom, type SettingsTab } from '../lib/settings-tabs'
 
 const ROLE_HINTS: Array<{ value: NonNullable<Profile['role_hint']>; label: string }> = [
   { value: 'student', label: 'Student' },
@@ -37,7 +38,7 @@ const ROLE_HINTS: Array<{ value: NonNullable<Profile['role_hint']>; label: strin
   { value: 'other', label: 'Other' },
 ]
 
-type Tab = 'profile' | 'workspace' | 'notifications' | 'security' | 'billing' | 'data'
+type Tab = SettingsTab
 
 /* ---------------- Profile ---------------- */
 
@@ -179,6 +180,22 @@ function WorkspaceSection() {
   const [homeState, setHomeState] = useState(workspace?.home_state ?? '')
   const [saving, setSaving] = useState(false)
   const [showJoin, setShowJoin] = useState(false)
+  const location = useLocation()
+  const homeStateRef = useRef<HTMLSelectElement>(null)
+  const focusedHomeState = useRef(false)
+  const homeStateLabelId = useId()
+  const homeStateHintId = useId()
+
+  // Aid & costs links here with #home-state (#95): put focus on the field so a
+  // screen reader announces it first. Once per arrival, and only when the field
+  // is on screen (an owner's workspace has loaded).
+  const showsHomeState = !!workspace && isOwner
+  useEffect(() => {
+    if (focusedHomeState.current || !showsHomeState) return
+    if (location.hash !== `#${HOME_STATE_FIELD_ID}`) return
+    focusedHomeState.current = true
+    homeStateRef.current?.focus()
+  }, [showsHomeState, location.hash])
 
   // Resync when the active workspace (or its stored values) change — switching
   // workspaces from the masthead leaves this page mounted, and after a save the
@@ -313,9 +330,19 @@ function WorkspaceSection() {
                   own page. Left blank, Quad shows both rates and claims
                   neither — it does not guess. */}
               <label className="field">
-                <span className="field-label">Home state</span>
+                {/* Named by its label alone, with the hint as its description:
+                    the wrapping <label> would otherwise fold the hint into the
+                    name, and a deep link that focuses this field (#95) should
+                    announce "Home state" first. */}
+                <span className="field-label" id={homeStateLabelId}>
+                  Home state
+                </span>
                 <select
+                  ref={homeStateRef}
+                  id={HOME_STATE_FIELD_ID}
                   className="select"
+                  aria-labelledby={homeStateLabelId}
+                  aria-describedby={homeStateHintId}
                   value={homeState}
                   onChange={(e) => setHomeState(e.target.value)}
                 >
@@ -326,7 +353,7 @@ function WorkspaceSection() {
                     </option>
                   ))}
                 </select>
-                <span className="field-hint">
+                <span className="field-hint" id={homeStateHintId}>
                   {nextState
                     ? `Public universities in ${stateName(nextState)} show their in-state cost; everywhere else shows out-of-state.`
                     : 'Decides which of a public university’s two costs applies to you. Until it’s set, both are shown and neither is claimed.'}
@@ -926,10 +953,10 @@ function DataSection() {
 
 export default function SettingsPage() {
   const { workspace, isOwner } = useWorkspace()
-  // Land on Billing when returning from Stripe Checkout (?billing=success|cancel).
-  const [tab, setTab] = useState<Tab>(
-    new URLSearchParams(window.location.search).get('billing') ? 'billing' : 'profile',
-  )
+  // Billing when returning from Stripe Checkout (?billing=success|cancel),
+  // Workspace when another screen links there (?tab=workspace), else Profile.
+  const location = useLocation()
+  const [tab, setTab] = useState<Tab>(() => settingsTabFrom(location.search))
 
   const tabs: Array<{ id: Tab; label: string; icon: typeof User }> = [
     { id: 'profile', label: 'Profile', icon: User },
