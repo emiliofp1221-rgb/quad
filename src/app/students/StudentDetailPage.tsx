@@ -19,6 +19,7 @@ import { Avatar, EmptyState, Spinner } from '../../components/ui'
 import { SectionHead } from '../dash/parts'
 import { firstNameOf } from '../../lib/brief'
 import { studentChatPath } from '../../lib/caseload-signals'
+import { countApplicationsIn } from '../../lib/app-status'
 import { CHAT_COPY } from '../../lib/chat-copy'
 import { studentDisplayName } from './student-name'
 import type {
@@ -119,7 +120,7 @@ export default function StudentDetailPage() {
   const started = useMemo(
     () => ({
       essays: essays.filter((e) => e.content.trim().length > 0).length,
-      submitted: schools.filter((s) => s.app_status === 'submitted').length,
+      submitted: countApplicationsIn(schools),
     }),
     [essays, schools],
   )
