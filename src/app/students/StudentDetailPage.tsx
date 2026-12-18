@@ -12,6 +12,7 @@ import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import { fetchDatedItems, PLANNER_LINKS, type DatedItem } from '../../lib/deadlines'
 import { groupActivityFeed } from '../../lib/activity'
+import { activityActorLabel } from '../../lib/activity-actor'
 import { DRAFT_STATUS_LABELS, ESSAY_STATUS_LABELS } from '../../lib/essays'
 import { cls, fmtAgo, fmtDate, fmtDaysUntil, toDateOnly } from '../../lib/utils'
 import { Avatar, EmptyState, Spinner } from '../../components/ui'
@@ -40,7 +41,8 @@ import type {
 export default function StudentDetailPage() {
   const { wsId: routeWs } = useParams<{ wsId: string }>()
   const navigate = useNavigate()
-  const { wsId, setWsId, memberships, membershipsReady, canView, perm, members } = useWorkspace()
+  const { wsId, setWsId, memberships, membershipsReady, canView, perm, members, session } = useWorkspace()
+  const viewerId = session?.user.id ?? null
   const version = useTableVersion('essays', 'list_schools', 'requirements', 'tasks', 'activity', 'essay_drafts')
 
   const membership = useMemo(
@@ -389,7 +391,7 @@ export default function StudentDetailPage() {
               {groupedFeed.map((a) => (
                 <div className="feed-row" key={a.key}>
                   <p>
-                    {a.summary}
+                    <strong>{activityActorLabel(a.actorId, viewerId, members, routeWs)}</strong> {a.summary}
                     <time>{fmtAgo(a.createdAt)}</time>
                   </p>
                 </div>
