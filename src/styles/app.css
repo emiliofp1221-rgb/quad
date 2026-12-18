@@ -6607,7 +6607,9 @@ a.aw-box:hover {
 }
 
 .lstat .rstat { font-size: var(--text-xs); font-weight: 620; }
-.meta.is-stale { color: var(--stone-400); }
+/* Stale is told by italics, not a lighter colour (#107): stone-400 read at
+   about 2:1, and colour alone can't carry the meaning. */
+.meta.is-stale { color: var(--text-muted); font-style: italic; }
 .meter-done > span { background: var(--success); }
 
 /* The reading list and the horizon, side by side. */

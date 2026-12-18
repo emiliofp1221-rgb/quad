@@ -141,7 +141,7 @@ a:hover {
 }
 
 .u-faint {
-  color: var(--ink-3);
+  color: var(--text-muted);
 }
 
 .u-xs {
