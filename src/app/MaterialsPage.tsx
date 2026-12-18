@@ -27,6 +27,8 @@ import {
   type BuiltinBragTemplate,
 } from '../lib/bragsheets'
 import { DOCUMENT_ROW_NAMES, RECOMMENDER_ROW_NAMES } from './row-actions-copy'
+import { RECOMMENDER_UC_NO_LETTERS } from './materials-copy'
+import { isUCSchool, ucSchools } from '../lib/uc'
 import type {
   BragField,
   BragSheet,
@@ -70,6 +72,12 @@ function RecommenderDialog({
   const [email, setEmail] = useState(rec?.email ?? '')
   const [notes, setNotes] = useState(rec?.notes ?? '')
   const [schoolIds, setSchoolIds] = useState<string[]>(rec?.school_ids ?? [])
+  /* UC takes no letters (uc-facts.ts), so UC campuses get no chip, except one
+     this recommender was already saved with: it stays, pressed, so the student
+     can untick it and nothing is dropped behind their back (#102). */
+  const [savedIds] = useState(() => new Set(rec?.school_ids ?? []))
+  const chipSchools = schools.filter((s) => !isUCSchool(s) || savedIds.has(s.id))
+  const hasUC = ucSchools(schools).length > 0
 
   async function save() {
     if (!wsId || !name.trim()) return
@@ -119,24 +127,27 @@ function RecommenderDialog({
       {schools.length > 0 && (
         <div className="field">
           <span className="field-label">Writing for</span>
-          <div className="u-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-            {schools.map((s) => {
-              const on = schoolIds.includes(s.id)
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={cls('chip', on ? 'chip-safety' : 'chip-outline')}
-                  aria-pressed={on}
-                  onClick={() =>
-                    setSchoolIds((ids) => (on ? ids.filter((i) => i !== s.id) : [...ids, s.id]))
-                  }
-                >
-                  {s.name}
-                </button>
-              )
-            })}
-          </div>
+          {chipSchools.length > 0 && (
+            <div className="u-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              {chipSchools.map((s) => {
+                const on = schoolIds.includes(s.id)
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={cls('chip', on ? 'chip-safety' : 'chip-outline')}
+                    aria-pressed={on}
+                    onClick={() =>
+                      setSchoolIds((ids) => (on ? ids.filter((i) => i !== s.id) : [...ids, s.id]))
+                    }
+                  >
+                    {s.name}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {hasUC && <span className="field-hint">{RECOMMENDER_UC_NO_LETTERS}</span>}
         </div>
       )}
       <label className="field">
