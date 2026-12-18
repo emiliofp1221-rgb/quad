@@ -5959,6 +5959,11 @@ a.aw-box:hover {
 
 .ledger-facts .due { color: var(--text-secondary); font-weight: var(--fw-semibold); }
 .ledger-facts .fit { color: var(--text-secondary); }
+/* #126: desktop .due is a fixed 92px, so the outcome takes its own line there. */
+.ledger-facts .due-outcome { display: block; }
+.ledger-facts .due-sep { display: none; }
+/* #126: the school page's decision line states a fact, so it needs 4.5:1 (.field-help's muted ink is about 4.0). */
+.field-help.school-outcome { color: var(--text-secondary); }
 
 .ledger-foot {
   margin-top: 14px;
@@ -5995,6 +6000,7 @@ a.aw-box:hover {
   }
 
   .ledger-facts .tag { order: -1; }
+  .ledger-facts .due-outcome, .ledger-facts .due-sep { display: inline; }
 }
 
 /* ============================================================
