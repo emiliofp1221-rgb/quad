@@ -126,12 +126,12 @@ function CMock({ kind }: { kind: CSpot['mock'] }) {
       return (
         <div className="rows">
           <div className="row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
-            <span className="ed-ava" style={{ background: 'var(--clay-500)' }}>M</span>
+            <span className="ed-ava" style={{ background: 'var(--clay-550)' }}>M</span>
             <span>Marcus D.</span>
             <span className="tag tag-clay">needs you</span>
           </div>
           <div className="row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
-            <span className="ed-ava" style={{ background: 'var(--sun-700)' }}>P</span>
+            <span className="ed-ava" style={{ background: 'var(--sun-750)' }}>P</span>
             <span>Priya R.</span>
             <span className="tag tag-sun">watch</span>
           </div>
@@ -168,7 +168,7 @@ function CMock({ kind }: { kind: CSpot['mock'] }) {
             <span className="meta">2d</span>
           </div>
           <div className="row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
-            <span className="ed-ava" style={{ background: 'var(--clay-500)' }}>M</span>
+            <span className="ed-ava" style={{ background: 'var(--clay-550)' }}>M</span>
             <span>
               Marcus — Common App essay <span className="rsub">asked you</span>
             </span>
@@ -477,7 +477,7 @@ export default function CounselorsMarketing() {
                         <RosterRow
                           name="Marcus Delgado"
                           year="Class of 2027"
-                          tint="var(--clay-500)"
+                          tint="var(--clay-550)"
                           status="needs you"
                           tone="st-need"
                           why="four things past due"
@@ -489,7 +489,7 @@ export default function CounselorsMarketing() {
                         <RosterRow
                           name="Priya Raman"
                           year="Class of 2027"
-                          tint="var(--sun-700)"
+                          tint="var(--sun-750)"
                           status="watch"
                           tone="st-watch"
                           why="quiet for 16 days"
@@ -503,7 +503,7 @@ export default function CounselorsMarketing() {
                         <RosterRow
                           name="Diego Ferreira"
                           year="Class of 2027"
-                          tint="var(--stone-500)"
+                          tint="var(--stone-550)"
                           status="watch"
                           tone="st-watch"
                           why="nothing drafted yet"
@@ -737,14 +737,14 @@ export default function CounselorsMarketing() {
               <div className="ed-surface">
                 <div className="rows">
                   <div className="row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
-                    <span className="ed-ava" style={{ background: 'var(--clay-500)' }}>M</span>
+                    <span className="ed-ava" style={{ background: 'var(--clay-550)' }}>M</span>
                     <span>
                       Marcus D. <span className="rsub">4 past due</span>
                     </span>
                     <span className="tag tag-clay">needs you</span>
                   </div>
                   <div className="row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
-                    <span className="ed-ava" style={{ background: 'var(--sun-700)' }}>P</span>
+                    <span className="ed-ava" style={{ background: 'var(--sun-750)' }}>P</span>
                     <span>
                       Priya R. <span className="rsub">quiet 16 days</span>
                     </span>

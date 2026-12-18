@@ -127,13 +127,13 @@ interface Person {
 }
 
 const PEOPLE: Person[] = [
-  { name: 'Your counselor', initial: 'C', tint: 'var(--sky-500)' },
-  { name: 'Mom', initial: 'M', tint: 'var(--clay-500)' },
+  { name: 'Your counselor', initial: 'C', tint: 'var(--sky-600)' },
+  { name: 'Mom', initial: 'M', tint: 'var(--clay-550)' },
   { name: 'Dad', initial: 'D', tint: 'var(--ivy-500)' },
   { name: 'Aunt Betty', initial: 'B', tint: 'var(--plum)' },
-  { name: 'Coach Rivera', initial: 'R', tint: 'var(--sun-700)' },
+  { name: 'Coach Rivera', initial: 'R', tint: 'var(--sun-750)' },
   { name: 'Ms. Chen', initial: 'C', tint: 'var(--sky-700)' },
-  { name: 'Your neighbour who majored in this', initial: 'N', tint: 'var(--stone-500)' },
+  { name: 'Your neighbour who majored in this', initial: 'N', tint: 'var(--stone-550)' },
   { name: 'The group chat', icon: 'chat', tint: 'var(--ivy-600)' },
   { name: 'Grandpa', initial: 'G', tint: 'var(--plum)' },
 ]
@@ -211,7 +211,7 @@ function Mock({ kind }: { kind: Spot['mock'] }) {
             and I would grow to love it.
           </p>
           <div className="sm-mock-note">
-            <span className="ed-ava" style={{ background: 'var(--clay-500)' }}>
+            <span className="ed-ava" style={{ background: 'var(--clay-550)' }}>
               M
             </span>
             <p>
@@ -224,7 +224,7 @@ function Mock({ kind }: { kind: Spot['mock'] }) {
       return (
         <div className="rows">
           <div className="row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
-            <span className="ed-ava" style={{ background: 'var(--clay-500)' }}>
+            <span className="ed-ava" style={{ background: 'var(--clay-550)' }}>
               M
             </span>
             <span>
@@ -265,7 +265,7 @@ function Mock({ kind }: { kind: Spot['mock'] }) {
             <span className="meta">2h</span>
           </div>
           <div className="row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
-            <span className="ed-ava" style={{ background: 'var(--clay-500)' }}>
+            <span className="ed-ava" style={{ background: 'var(--clay-550)' }}>
               D
             </span>
             <span>

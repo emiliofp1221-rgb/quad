@@ -658,7 +658,7 @@
   height: 15px;
   padding: 0 4px;
   border-radius: var(--r-pill);
-  background: var(--brick);
+  background: var(--accent-fill);
   color: #fff;
   font-size: 9.5px;
   font-weight: 700;
@@ -5778,7 +5778,7 @@ a.aw-box:hover {
   margin-top: 56px;
   font-family: var(--font-meta);
   font-size: 10.5px;
-  color: var(--stone-400);
+  color: var(--text-muted);
   letter-spacing: 0.08em;
 }
 
@@ -6131,7 +6131,7 @@ a.aw-box:hover {
   font-family: var(--font-meta);
   font-size: 10px;
   color: var(--on-accent);
-  background: var(--accent);
+  background: var(--accent-fill);
   border-radius: var(--radius-full);
   padding: 1px 5px;
   line-height: 1.5;
@@ -6406,7 +6406,7 @@ a.aw-box:hover {
 /* Roster status words — the counselor's edition states a judgement in language
    rather than a percentage. */
 .rstat.st-need { color: var(--accent-hover); }
-.rstat.st-watch { color: var(--sun-700); }
+.rstat.st-watch { color: var(--warning-text); }
 .rstat.st-move { color: var(--text-muted); font-weight: 500; }
 
 /* ============================================================
@@ -6536,7 +6536,7 @@ a.aw-box:hover {
 .cfig[aria-pressed='true'] .l { color: var(--text-secondary); }
 
 .cfig-urgent .n { color: var(--danger); }
-.cfig-warn .n { color: var(--warning); }
+.cfig-warn .n { color: var(--warning-text); }
 .cfig-good .n { color: var(--success); }
 
 /* The ledger — eight facts about thirty students is a table, and a table is
