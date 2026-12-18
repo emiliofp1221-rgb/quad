@@ -282,6 +282,67 @@ export default function EssaysPage() {
     )
   }
 
+  /* ---------------- UC Personal Insight Questions ----------------
+     GATED ON A UC BEING ON THE LIST (Emilio, 2026-07-30): a student
+     who is not applying to UC must never see this. The second clause
+     is not a way in — `ucPiqs` can only be non-empty if a UC was on
+     the list when they were written — it keeps that writing REACHABLE
+     if every UC is later removed from the list. Hiding drafted essays
+     is not something a school-list edit should be able to do.
+     Rendered on the empty page too (#103): with no essays yet, this
+     is the way into the PIQs, which are the essays due first. */
+  const ucSection = (ucCampuses.length > 0 || ucPiqs.length > 0) && (
+    <section className="sec">
+      <div className="rule-head">
+        <span>UC Personal Insight Questions</span>
+        <span className="quiet">
+          {ucPiqs.length} OF {UC_PIQ_CHOOSE} CHOSEN · {UC_PIQ_WORD_LIMIT} WORDS EACH
+        </span>
+      </div>
+      <div className="uc-banner">
+        <span className="uc-banner-mark">UC</span>
+        <div>
+          <p>
+            One application, every campus. These answers go to{' '}
+            <strong>
+              {ucCampuses.length > 0
+                ? `all ${spell(ucCampuses.length)} ${ucCampuses.length === 1 ? 'UC' : 'UCs'} on your list`
+                : 'every UC you add'}
+            </strong>{' '}
+            — you write them once.
+          </p>
+          {ucCampuses.length > 0 && (
+            <div className="uc-campuses">
+              {ucCampuses.map((s) => (
+                <Link key={s.id} to={`/app/schools/${s.id}`} className="tag tag-ivy">
+                  {ucCampusFor(s)?.short ?? s.name}
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      {ucPiqs.length > 0 && (
+        <div className="rows" style={{ marginTop: 16 }}>
+          {ucPiqs.map((e) => (
+            <EssayRow key={e.id} e={e} />
+          ))}
+        </div>
+      )}
+      {editable && (
+        <div className="act" style={{ marginTop: 12 }}>
+          <Link className="linkish" to="/app/essays/uc">
+            {ucPiqs.length === 0
+              ? 'Choose your four questions →'
+              : ucPiqs.length < UC_PIQ_CHOOSE
+                ? `Choose ${spell(UC_PIQ_CHOOSE - ucPiqs.length)} more →`
+                : 'All eight questions →'}
+          </Link>
+        </div>
+      )}
+    </section>
+  )
+
   return (
     <main className="psheet page rise-in">
       <div className="ph">
@@ -304,20 +365,23 @@ export default function EssaysPage() {
       </div>
 
       {loaded && essays.length === 0 ? (
-        <EmptyState
-          icon={<PenLine />}
-          title="No essays yet"
-          action={
-            editable ? (
-              <button className="btn btn-accent" onClick={() => setDialog({ kind: 'personal' })}>
-                <Plus /> {isSupportingAdult ? 'Start the personal statement' : 'Start your personal statement'}
-              </button>
-            ) : undefined
-          }
-        >
-          Track the Common App personal statement and every supplement. Reviewers can
-          comment inline, suggest edits, and sign off — {isSupportingAdult ? 'their words stay theirs' : 'your words stay yours'}.
-        </EmptyState>
+        <>
+          <EmptyState
+            icon={<PenLine />}
+            title="No essays yet"
+            action={
+              editable ? (
+                <button className="btn btn-accent" onClick={() => setDialog({ kind: 'personal' })}>
+                  <Plus /> {isSupportingAdult ? 'Start the personal statement' : 'Start your personal statement'}
+                </button>
+              ) : undefined
+            }
+          >
+            Track the Common App personal statement and every supplement. Reviewers can
+            comment inline, suggest edits, and sign off — {isSupportingAdult ? 'their words stay theirs' : 'your words stay yours'}.
+          </EmptyState>
+          {ucSection}
+        </>
       ) : (
         <>
           {/* The pile. Forty supplements is a sentence, not a wall. */}
@@ -392,64 +456,7 @@ export default function EssaysPage() {
             </section>
           )}
 
-          {/* ---------------- UC Personal Insight Questions ----------------
-              GATED ON A UC BEING ON THE LIST (Emilio, 2026-07-30): a student
-              who is not applying to UC must never see this. The second clause
-              is not a way in — `ucPiqs` can only be non-empty if a UC was on
-              the list when they were written — it keeps that writing REACHABLE
-              if every UC is later removed from the list. Hiding drafted essays
-              is not something a school-list edit should be able to do. */}
-          {(ucCampuses.length > 0 || ucPiqs.length > 0) && (
-            <section className="sec">
-              <div className="rule-head">
-                <span>UC Personal Insight Questions</span>
-                <span className="quiet">
-                  {ucPiqs.length} OF {UC_PIQ_CHOOSE} CHOSEN · {UC_PIQ_WORD_LIMIT} WORDS EACH
-                </span>
-              </div>
-              <div className="uc-banner">
-                <span className="uc-banner-mark">UC</span>
-                <div>
-                  <p>
-                    One application, every campus. These answers go to{' '}
-                    <strong>
-                      {ucCampuses.length > 0
-                        ? `all ${spell(ucCampuses.length)} ${ucCampuses.length === 1 ? 'UC' : 'UCs'} on your list`
-                        : 'every UC you add'}
-                    </strong>{' '}
-                    — you write them once.
-                  </p>
-                  {ucCampuses.length > 0 && (
-                    <div className="uc-campuses">
-                      {ucCampuses.map((s) => (
-                        <Link key={s.id} to={`/app/schools/${s.id}`} className="tag tag-ivy">
-                          {ucCampusFor(s)?.short ?? s.name}
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-              {ucPiqs.length > 0 && (
-                <div className="rows" style={{ marginTop: 16 }}>
-                  {ucPiqs.map((e) => (
-                    <EssayRow key={e.id} e={e} />
-                  ))}
-                </div>
-              )}
-              {editable && (
-                <div className="act" style={{ marginTop: 12 }}>
-                  <Link className="linkish" to="/app/essays/uc">
-                    {ucPiqs.length === 0
-                      ? 'Choose your four questions →'
-                      : ucPiqs.length < UC_PIQ_CHOOSE
-                        ? `Choose ${spell(UC_PIQ_CHOOSE - ucPiqs.length)} more →`
-                        : 'All eight questions →'}
-                  </Link>
-                </div>
-              )}
-            </section>
-          )}
+          {ucSection}
 
           {supplements.length > 0 && (
             <section className="sec">
