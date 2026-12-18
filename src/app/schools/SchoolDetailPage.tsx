@@ -47,6 +47,7 @@ import type {
   Round,
   TestScore,
 } from '../../lib/types'
+import { DECISION_COPY, outcomeLabel, statusShownForOutcome, type Outcome } from '../decisions-copy'
 
 /**
  * A requirement's own information — what it is, what kind, when it's due.
@@ -197,8 +198,19 @@ export default function SchoolDetailPage() {
   const { wsId, session, workspace, isOwner, canEdit, canView, isSupportingAdult, ownerName } =
     useWorkspace()
   const toast = useToast()
-  const version = useTableVersion('list_schools', 'academic_profiles', 'test_scores', 'essays', 'requirements')
+  const version = useTableVersion(
+    'list_schools',
+    'academic_profiles',
+    'test_scores',
+    'essays',
+    'requirements',
+    'decisions',
+  )
   const [school, setSchool] = useState<ListSchool | null>(null)
+  /** The saved decision, read under the member's own decisions perm and RLS (#126).
+      null = not shown (decisions:none, or the read failed); { outcome: null } = readable, none yet. */
+  const [decision, setDecision] = useState<{ outcome: Outcome | null } | null>(null)
+  const decisionsVisible = canView('decisions')
   /** Every school on the list — only for the "set the UC deadline everywhere"
       action, which is about the other campuses, not this one. */
   const [allSchools, setAllSchools] = useState<ListSchool[]>([])
@@ -219,7 +231,7 @@ export default function SchoolDetailPage() {
 
   const load = useCallback(async () => {
     if (!wsId || !id) return
-    const [ls, ap, es, rq, ts, pq, all] = await Promise.all([
+    const [ls, ap, es, rq, ts, pq, all, dc] = await Promise.all([
       supabase.from('list_schools').select('*').eq('id', id).maybeSingle(),
       supabase.from('academic_profiles').select('*').eq('workspace_id', wsId).maybeSingle(),
       supabase.from('essays').select('*').eq('list_school_id', id).order('created_at'),
@@ -240,7 +252,14 @@ export default function SchoolDetailPage() {
         .not('uc_piq_number', 'is', null)
         .order('uc_piq_number'),
       supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
+      // Only when the member may see decisions: with decisions:none no query is sent.
+      decisionsVisible
+        ? supabase.from('decisions').select('outcome').eq('list_school_id', id).maybeSingle()
+        : Promise.resolve(null),
     ])
+    setDecision(
+      !dc || dc.error ? null : { outcome: ((dc.data as { outcome: Outcome | null } | null)?.outcome ?? null) },
+    )
     if (!ls.data) {
       setMissing(true)
       return
@@ -257,7 +276,7 @@ export default function SchoolDetailPage() {
       if (notesSaved.current === '' && prev === '') return s.notes
       return prev
     })
-  }, [wsId, id])
+  }, [wsId, id, decisionsVisible])
 
   useEffect(() => {
     load()
@@ -416,6 +435,11 @@ export default function SchoolDetailPage() {
   const fit = scoreFit(school, scores)
   const sel = selectivity(school.acceptance_rate)
   const isUC = isUCSchool(school)
+  /* #126: with a saved outcome the select shows what appStatusForOutcome
+     implies and is locked; otherwise the stored status, as before. */
+  const savedOutcome = decision?.outcome ?? null
+  const statusLocked = savedOutcome !== null
+  const statusShown = savedOutcome ? statusShownForOutcome(savedOutcome, school.app_status) : school.app_status
   const costBasis = asCostBasis(school.cost_basis)
 
   /* Which of this school's two published rates to lead with. All four values
@@ -526,26 +550,63 @@ export default function SchoolDetailPage() {
               </span>
             )}
           </label>
-          <label className="field">
-            <span className="field-label">Status</span>
-            <select
-              className="select"
-              value={school.app_status}
-              disabled={!editable}
-              onChange={(e) => {
-                const v = e.target.value as ListSchool['app_status']
-                patch(
-                  { app_status: v },
-                  v === 'submitted' ? `submitted the application to ${school.name} 🎉` : undefined,
-                )
-              }}
-            >
-              <option value="considering">Considering</option>
-              <option value="applying">Applying</option>
-              <option value="submitted">Submitted</option>
-              <option value="decided">Decided</option>
-            </select>
-          </label>
+          {/* #126: "Decided" is never picked by hand. Only an outcome recorded in
+              Decisions writes it, so the option renders (disabled) only when the
+              value shown is 'decided'. A saved outcome locks the select at the
+              status that outcome implies, so the two can't disagree. */}
+          <div>
+            <label className="field">
+              <span className="field-label">Status</span>
+              <select
+                className="select"
+                value={statusShown}
+                disabled={!editable || statusLocked}
+                onChange={(e) => {
+                  const v = e.target.value as ListSchool['app_status']
+                  patch(
+                    { app_status: v },
+                    v === 'submitted' ? `submitted the application to ${school.name} 🎉` : undefined,
+                  )
+                }}
+              >
+                <option value="considering">Considering</option>
+                <option value="applying">Applying</option>
+                <option value="submitted">Submitted</option>
+                {statusShown === 'decided' && (
+                  <option value="decided" disabled>
+                    Decided
+                  </option>
+                )}
+              </select>
+              {statusLocked && <span className="field-help">{DECISION_COPY.statusLocked}</span>}
+            </label>
+            {decision &&
+              (decision.outcome || statusShown === 'submitted' || statusShown === 'decided') && (
+                <p className="field-help school-outcome">
+                  {decision.outcome ? (
+                    <>
+                      {DECISION_COPY.schoolOutcomePrefix}
+                      <strong>{outcomeLabel(decision.outcome)}</strong>.
+                    </>
+                  ) : (
+                    DECISION_COPY.noDecisionYet
+                  )}{' '}
+                  {/* The name starts with the visible words (WCAG 2.5.3) and adds the
+                      school. aria-label, not a hidden span: Chrome puts a stray space
+                      before an absolutely positioned span in the computed name. */}
+                  <Link
+                    to="/app/decisions"
+                    className="inline-link"
+                    aria-label={
+                      (decision.outcome ? DECISION_COPY.changeLink : DECISION_COPY.recordLink) +
+                      DECISION_COPY.linkSchool(school.name)
+                    }
+                  >
+                    {decision.outcome ? DECISION_COPY.changeLink : DECISION_COPY.recordLink}
+                  </Link>
+                </p>
+              )}
+          </div>
           <label className="field">
             <span className="field-label">Platform</span>
             <input

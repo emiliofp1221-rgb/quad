@@ -72,7 +72,28 @@ export const DECISION_COPY = {
   /** Activity summary after the actor's name. Accepted keeps its existing words. */
   activity: (outcome: Outcome, school: string) =>
     outcome === 'accepted' ? `got into ${school} 🎉` : `marked ${school} as ${outcomeLabel(outcome).toLowerCase()}`,
+  /* The school page's read-only decision line under Status (#126). The outcome
+     label is rendered in <strong> between schoolOutcomePrefix and the full stop. */
+  schoolOutcomePrefix: 'Decision: ',
+  noDecisionYet: 'No decision yet.',
+  /** Visible link text when no outcome is saved; the accessible name adds linkSchool. */
+  recordLink: 'Record it in Decisions',
+  /** Visible link text when an outcome is saved. */
+  changeLink: 'Change it in Decisions',
+  /** Visually hidden after the link text, so the name says which school. */
+  linkSchool: (school: string) => `, ${school}`,
+  /** Field help under the locked Status select. */
+  statusLocked: 'Set by your decision in Decisions.',
 }
+
+/**
+ * The status the school page shows when an outcome is saved (#126): what
+ * appStatusForOutcome would write, else the stored one. Accepted/Denied give
+ * 'decided'; Deferred/Waitlisted give the stored status, with 'decided' read
+ * as 'submitted'. Built on appStatusForOutcome so the page and Decisions agree.
+ */
+export const statusShownForOutcome = (o: Outcome, s: ListSchool['app_status']): ListSchool['app_status'] =>
+  appStatusForOutcome(o, s) ?? s
 
 /**
  * The app_status to write when an outcome is set, or null for no write.

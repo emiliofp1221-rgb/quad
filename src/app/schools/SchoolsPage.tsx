@@ -57,6 +57,7 @@ import type {
   SchoolSuggestion,
   TestScore,
 } from '../../lib/types'
+import { outcomeLabel, type Outcome } from '../decisions-copy'
 
 /* ---------------- Add / Suggest dialog ---------------- */
 
@@ -336,6 +337,7 @@ function SchoolRow({
   editable,
   onCategory,
   onHide,
+  outcome,
 }: {
   school: ListSchool
   rank: number
@@ -348,6 +350,8 @@ function SchoolRow({
   editable: boolean
   onCategory: (id: string, c: Category | null) => void
   onHide: (id: string) => void
+  /** The saved decision, read under the member's decisions perm (#126); undefined shows nothing. */
+  outcome?: Outcome
 }) {
   const navigate = useNavigate()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -356,6 +360,11 @@ function SchoolRow({
   })
   const fit = scoreFit(school, scores)
   const sel = selectivity(school.acceptance_rate)
+  const dueText = school.round_date
+    ? `${fmtDate(school.round_date, false).toUpperCase()}${school.round ? ` · ${ROUND_SHORT[school.round] ?? ''}` : ''}`
+    : school.round
+      ? ROUND_LABELS[school.round].toUpperCase()
+      : ''
 
   return (
     <div
@@ -392,11 +401,15 @@ function SchoolRow({
         <span>{school.sat_low != null ? `${school.sat_low}–${school.sat_high}` : ''}</span>
         <span className="fit">{fit ? fit.short : ''}</span>
         <span className="due">
-          {school.round_date
-            ? `${fmtDate(school.round_date, false).toUpperCase()}${school.round ? ` · ${ROUND_SHORT[school.round] ?? ''}` : ''}`
-            : school.round
-              ? ROUND_LABELS[school.round].toUpperCase()
-              : ''}
+          {dueText}
+          {/* #126: the outcome as plain text, from the decisions-copy label, never "decided".
+              On desktop it takes its own line in the fixed-width cell (see app.css). */}
+          {outcome && (
+            <span className="due-outcome">
+              {dueText && <span className="due-sep"> · </span>}
+              {outcomeLabel(outcome)}
+            </span>
+          )}
         </span>
         <CategoryChip
           school={school}
@@ -537,7 +550,7 @@ function CompareTable({
 /* ---------------- Page ---------------- */
 
 export default function SchoolsPage() {
-  const { wsId, session, members, workspace, canEdit, canComment, isSupportingAdult, ownerName } =
+  const { wsId, session, members, workspace, canEdit, canComment, canView, isSupportingAdult, ownerName } =
     useWorkspace()
   const toast = useToast()
   const version = useTableVersion(
@@ -546,10 +559,14 @@ export default function SchoolsPage() {
     'academic_profiles',
     'test_scores',
     'essays',
+    'decisions',
   )
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [suggestions, setSuggestions] = useState<SchoolSuggestion[]>([])
   const [essayCounts, setEssayCounts] = useState<Map<string, number>>(new Map())
+  /** Saved outcomes by list_school_id (#126). Empty with decisions:none or a failed read. */
+  const [outcomes, setOutcomes] = useState<Map<string, Outcome>>(new Map())
+  const decisionsVisible = canView('decisions')
   const [scores, setScores] = useState<StudentScores | null>(null)
   const [view, setView] = useState<'rank' | 'categories' | 'compare'>('rank')
   const [dialog, setDialog] = useState<'add' | 'suggest' | null>(null)
@@ -569,7 +586,7 @@ export default function SchoolsPage() {
 
   const load = useCallback(async () => {
     if (!wsId) return
-    const [ls, sg, ap, es, ts] = await Promise.all([
+    const [ls, sg, ap, es, ts, dc] = await Promise.all([
       supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
       supabase
         .from('school_suggestions')
@@ -583,7 +600,16 @@ export default function SchoolsPage() {
       // page writes. academic_profiles' score columns are the fallback — see
       // studentScores().
       supabase.from('test_scores').select('*').eq('workspace_id', wsId),
+      // Only when the member may see decisions: with decisions:none no query is sent.
+      decisionsVisible
+        ? supabase.from('decisions').select('list_school_id, outcome').eq('workspace_id', wsId)
+        : Promise.resolve(null),
     ])
+    const byOutcome = new Map<string, Outcome>()
+    if (dc && !dc.error)
+      for (const d of (dc.data as Array<{ list_school_id: string; outcome: Outcome | null }>) ?? [])
+        if (d.outcome) byOutcome.set(d.list_school_id, d.outcome)
+    setOutcomes(byOutcome)
     setSchools((ls.data as ListSchool[]) ?? [])
     setSuggestions((sg.data as SchoolSuggestion[]) ?? [])
     const counts = new Map<string, number>()
@@ -594,7 +620,7 @@ export default function SchoolsPage() {
     setEssayCounts(counts)
     setScores(studentScores((ap.data as AcademicProfile) ?? null, (ts.data as TestScore[]) ?? []))
     setLoaded(true)
-  }, [wsId])
+  }, [wsId, decisionsVisible])
 
   useEffect(() => {
     load()
@@ -929,6 +955,7 @@ export default function SchoolsPage() {
                     editable={editable}
                     onCategory={setCategory}
                     onHide={(id) => setHidden(id, true)}
+                    outcome={outcomes.get(s.id)}
                   />
                 ))}
               </div>
