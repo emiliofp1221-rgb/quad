@@ -42,6 +42,7 @@ import {
   type NoteTopic,
 } from '../../lib/notes'
 import { cls, fmtAgo, fmtDate } from '../../lib/utils'
+import { boardDrawOrder, nextNoteZ } from './notes-order'
 import { ConfirmDialog, Dialog, Menu, useToast } from '../../components/ui'
 import type { Essay, ListSchool } from '../../lib/types'
 
@@ -242,10 +243,14 @@ export default function NotesPage() {
     // Scatter new notes so they don't stack perfectly on the board.
     const i = notes.length % 5
     try {
+      // On top of every note on the board (#120). Read the board fresh too: a note
+      // someone added since this page loaded may not be in local state yet.
+      const onBoard = await fetchNotes(wsId)
       const created = await createNote(wsId, {
         topic: 'note',
         x: 40 + i * 26,
         y: 40 + i * 22,
+        z: nextNoteZ([...notes, ...onBoard]),
         rotation: (i - 2) * 1.4,
       })
       setNotes((ns) => [created, ...ns])
@@ -464,6 +469,8 @@ export default function NotesPage() {
   const shown = useMemo(() => notes.filter((n) => active.has(n.topic)), [notes, active])
   // The main board shows loose notes only — clustered ones live inside their stack.
   const looseShown = useMemo(() => shown.filter((n) => !n.cluster_id), [shown])
+  // Painted back to front, so on equal z the note updated last is on top (#120).
+  const boardNotes = useMemo(() => boardDrawOrder(looseShown), [looseShown])
   const presentTopics = useMemo(
     () => TOPIC_ORDER.filter((t) => notes.some((n) => n.topic === t)),
     [notes],
@@ -880,7 +887,7 @@ export default function NotesPage() {
                     onDragEnd={(x, y) => moveCluster(c, x, y)}
                   />
                 ))}
-                {looseShown.map((n) => (
+                {boardNotes.map((n) => (
                   <Postit
                     key={n.id}
                     note={n}

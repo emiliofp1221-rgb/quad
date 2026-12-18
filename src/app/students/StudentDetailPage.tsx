@@ -18,11 +18,14 @@ import { cls, fmtAgo, fmtDate, fmtDaysUntil, toDateOnly } from '../../lib/utils'
 import { Avatar, EmptyState, Spinner } from '../../components/ui'
 import { SectionHead } from '../dash/parts'
 import { firstNameOf } from '../../lib/brief'
-import { studentChatPath } from '../../lib/caseload-signals'
+import { studentChatPath, studentDecisionsPath } from '../../lib/caseload-signals'
+import { DECISION_COPY, countOutcomes } from '../decisions-copy'
+import { countApplicationsIn } from '../../lib/app-status'
 import { CHAT_COPY } from '../../lib/chat-copy'
 import { studentDisplayName } from './student-name'
 import type {
   ActivityRow,
+  Decision,
   Essay,
   EssayDraft,
   ListSchool,
@@ -43,7 +46,11 @@ export default function StudentDetailPage() {
   const navigate = useNavigate()
   const { wsId, setWsId, memberships, membershipsReady, canView, perm, members, session } = useWorkspace()
   const viewerId = session?.user.id ?? null
-  const version = useTableVersion('essays', 'list_schools', 'requirements', 'tasks', 'activity', 'essay_drafts')
+  const version = useTableVersion(
+    'essays', 'list_schools', 'requirements', 'tasks', 'activity', 'essay_drafts', 'decisions',
+    // fetchDatedItems reads these two as well (#124).
+    'events', 'scholarships',
+  )
 
   const membership = useMemo(
     () => memberships.find((m) => m.workspace_id === routeWs) ?? null,
@@ -64,13 +71,14 @@ export default function StudentDetailPage() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [feed, setFeed] = useState<ActivityRow[]>([])
   const [dated, setDated] = useState<DatedItem[]>([])
+  const [outcomes, setOutcomes] = useState<Array<Pick<Decision, 'outcome'>>>([])
   const [loading, setLoading] = useState(true)
 
   const synced = !!routeWs && wsId === routeWs
 
   const load = useCallback(async () => {
     if (!synced || !routeWs) return
-    const [es, dr, ls, rq, tk, ac, dt] = await Promise.all([
+    const [es, dr, ls, rq, tk, ac, dt, dc] = await Promise.all([
       canView('essays')
         ? supabase.from('essays').select('*').eq('workspace_id', routeWs)
         : Promise.resolve({ data: [] }),
@@ -87,6 +95,11 @@ export default function StudentDetailPage() {
         .order('created_at', { ascending: false })
         .limit(20),
       fetchDatedItems(routeWs, canView('finance'), canView('essays')),
+      // #121: outcomes for the decisions line. RLS returns nothing to a member
+      // who can't view Decisions, which reads the same as no outcomes.
+      canView('decisions')
+        ? supabase.from('decisions').select('list_school_id, outcome').eq('workspace_id', routeWs)
+        : Promise.resolve({ data: [] }),
     ])
     setEssays((es.data as Essay[]) ?? [])
     setDrafts((dr.data as EssayDraft[]) ?? [])
@@ -95,6 +108,7 @@ export default function StudentDetailPage() {
     setTasks((tk.data as Task[]) ?? [])
     setFeed((ac.data as ActivityRow[]) ?? [])
     setDated(dt)
+    setOutcomes((dc.data as Array<Pick<Decision, 'outcome'>>) ?? [])
     setLoading(false)
   }, [synced, routeWs, canView])
 
@@ -119,7 +133,7 @@ export default function StudentDetailPage() {
   const started = useMemo(
     () => ({
       essays: essays.filter((e) => e.content.trim().length > 0).length,
-      submitted: schools.filter((s) => s.app_status === 'submitted').length,
+      submitted: countApplicationsIn(schools),
     }),
     [essays, schools],
   )
@@ -129,6 +143,8 @@ export default function StudentDetailPage() {
     const ahead = dated.filter((i) => !i.done && i.date >= today).slice(0, 6)
     return [...overdue.slice(-3), ...ahead].slice(0, 8)
   }, [dated, today])
+
+  const outcomeParts = useMemo(() => countOutcomes(outcomes), [outcomes])
 
   const groupedFeed = useMemo(() => groupActivityFeed(feed), [feed])
 
@@ -240,6 +256,13 @@ export default function StudentDetailPage() {
                   No requirement checklist is being tracked, so there is no percentage to show.
                 </p>
               </>
+            )}
+            {outcomeParts.length > 0 && (
+              <p className="u-sm" style={{ marginTop: 10 }}>
+                <Link to={studentDecisionsPath(membership.workspace_id)} className="inline-link">
+                  {DECISION_COPY.fileLine(outcomeParts)}
+                </Link>
+              </p>
             )}
           </section>
 

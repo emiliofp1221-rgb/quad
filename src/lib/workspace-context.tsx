@@ -379,6 +379,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [me],
   )
 
+  /* Stable on purpose (#124): they hang off `perm`, so they change only when `me`
+     does. Built inline in the context memo below, they took a new identity on
+     every realtime event (that memo depends on `versions`), and every loader
+     with canView in its deps refetched everything, whatever its
+     useTableVersion list said. */
+  const canView = useCallback((m: Module) => atLeast(perm(m), 'view'), [perm])
+  const canComment = useCallback((m: Module) => atLeast(perm(m), 'comment'), [perm])
+  const canEdit = useCallback((m: Module) => atLeast(perm(m), 'edit'), [perm])
+
   const ownerName = useMemo(() => {
     const owner = members.find((m) => m.role === 'owner')
     const full = owner?.profile?.name?.trim()
@@ -425,9 +434,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       hasCaseload,
       ownerName,
       perm,
-      canView: (m) => atLeast(perm(m), 'view'),
-      canComment: (m) => atLeast(perm(m), 'comment'),
-      canEdit: (m) => atLeast(perm(m), 'edit'),
+      canView,
+      canComment,
+      canEdit,
       isOwner: me?.role === 'owner',
       plan: entitlement?.plan ?? 'free',
       isPlus: entitlement?.plan === 'plus',
@@ -441,7 +450,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [
       authReady, session, profile, refreshProfile, memberships, membershipsReady,
       membershipsFailed, refreshMemberships, ageStatus, refreshAgeStatus, validWsId, workspace, setWsId, members, refreshMembers,
-      me, perm, versions, peers, trackPath, ownerName, hasCaseload, entitlement,
+      me, perm, canView, canComment, canEdit, versions, peers, trackPath, ownerName, hasCaseload, entitlement,
       refreshEntitlement,
     ],
   )

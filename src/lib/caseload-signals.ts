@@ -139,6 +139,12 @@ export function studentChatPath(wsId: string): string {
   return `/app/students/${wsId}/chat`
 }
 
+/** One student's Decisions (#121). Same guard as studentChatPath: a member
+    wsId is adopted, then the route forwards to /app/decisions. */
+export function studentDecisionsPath(wsId: string): string {
+  return `/app/students/${wsId}/decisions`
+}
+
 /* ---------- derived signals ---------- */
 
 export function readinessPct(r: CaseloadRow): number {

@@ -10,13 +10,7 @@ import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
 import { confettiBurst } from '../components/confetti'
 import { MoneyInput } from '../components/MoneyInput'
 import type { Decision, ListSchool } from '../lib/types'
-
-const OUTCOMES: Array<{ value: NonNullable<Decision['outcome']>; label: string }> = [
-  { value: 'accepted', label: 'Accepted' },
-  { value: 'waitlisted', label: 'Waitlisted' },
-  { value: 'deferred', label: 'Deferred' },
-  { value: 'denied', label: 'Denied' },
-]
+import { DECISION_COPY, OUTCOMES, appStatusForOutcome, decisionGroupLabel, decisionRowStatus } from './decisions-copy'
 
 const ENROLL_TASKS = [
   'Pay the enrollment deposit',
@@ -78,8 +72,9 @@ export default function DecisionsPage() {
 
   const FINANCE_KEYS: Array<keyof Decision> = ['coa', 'aid_grants', 'aid_work_study', 'aid_loans']
 
-  async function upsert(school: ListSchool, fields: Partial<Decision>) {
-    if (!wsId) return
+  /** Saves the decision. Returns false when the decisions write failed (it already toasted). */
+  async function upsert(school: ListSchool, fields: Partial<Decision>): Promise<boolean> {
+    if (!wsId) return false
     const existing = decisions.get(school.id)
     const next = { ...(existing ?? { list_school_id: school.id, workspace_id: wsId }), ...fields } as Decision
     setDecisions(new Map(decisions).set(school.id, next))
@@ -96,7 +91,7 @@ export default function DecisionsPage() {
     })
     if (error) {
       toast('Could not save')
-      return
+      return false
     }
     if (FINANCE_KEYS.some((k) => k in fields)) {
       const { error: ae } = await supabase.from('decision_aid').upsert({
@@ -109,26 +104,38 @@ export default function DecisionsPage() {
       })
       if (ae) toast('Could not save aid')
     }
+    return true
   }
 
   async function setOutcome(school: ListSchool, outcome: Decision['outcome']) {
-    await upsert(school, {
+    const prev = decisions.get(school.id)?.outcome ?? null
+    const saved = await upsert(school, {
       outcome,
       decided_on: outcome ? new Date().toISOString().slice(0, 10) : null,
     })
-    if (school.app_status !== 'decided' && outcome) {
-      await supabase.from('list_schools').update({ app_status: 'decided' }).eq('id', school.id)
+    // Only Accepted/Denied make a school 'decided'; Deferred/Waitlisted mean it
+    // decides later (#117). Keep local state in step with the write, so
+    // Accepted then Deferred sees 'decided' and puts 'submitted' back.
+    const nextStatus = appStatusForOutcome(outcome, school.app_status)
+    if (nextStatus) {
+      const { error } = await supabase.from('list_schools').update({ app_status: nextStatus }).eq('id', school.id)
+      if (!error) setSchools((prev) => prev.map((s) => (s.id === school.id ? { ...s, app_status: nextStatus } : s)))
     }
-    if (outcome === 'accepted' && wsId && session) {
-      confettiBurst()
+    // One activity row per outcome set to a new value (#121). Clearing, pressing
+    // the saved outcome again, or a failed save writes none. Entity 'decision'
+    // so only members who can view Decisions can read the row (activity_select).
+    if (saved && outcome && outcome !== prev && wsId && session) {
       logActivity({
         workspaceId: wsId,
         actorId: session.user.id,
-        verb: 'accepted',
-        entityType: 'school',
+        verb: outcome,
+        entityType: 'decision',
         entityId: school.id,
-        summary: `got into ${school.name} 🎉`,
+        summary: DECISION_COPY.activity(outcome, school.name),
       })
+    }
+    if (outcome === 'accepted' && wsId && session) {
+      confettiBurst()
       notifyUsers({
         workspaceId: wsId,
         actorId: session.user.id,
@@ -278,13 +285,14 @@ export default function DecisionsPage() {
                 <div className="u-spread" style={{ flexWrap: 'wrap', gap: 10 }}>
                   <div>
                     <strong style={{ fontSize: 'var(--text-md)' }}>{s.name}</strong>
-                    <span className="u-sm u-muted"> · {s.app_status === 'submitted' ? 'submitted' : 'decided'}</span>
+                    <span className="u-sm u-muted"> · {decisionRowStatus(outcome, s.app_status)}</span>
                   </div>
-                  <div className="u-row" style={{ flexWrap: 'wrap' }}>
+                  <div className="u-row" style={{ flexWrap: 'wrap' }} role="group" aria-label={decisionGroupLabel(s.name)}>
                     {OUTCOMES.map((o) => (
                       <button
                         key={o.value}
                         className={cls('outcome-btn', outcome === o.value && `on ${o.value}`)}
+                        aria-pressed={outcome === o.value}
                         disabled={!editable}
                         onClick={() => setOutcome(s, outcome === o.value ? null : o.value)}
                       >
