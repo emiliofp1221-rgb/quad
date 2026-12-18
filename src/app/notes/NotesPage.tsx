@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { NOTES_COPY } from '../../lib/notes-copy'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import {
   createCluster,
@@ -1281,6 +1282,38 @@ function NoteSpace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note.id])
 
+  // Checklist keyboard flow (#119): a row added by "Add item" or by Enter takes
+  // focus, so typing lands in it instead of pressing the button again.
+  const checkInputs = useRef(new Map<string, HTMLInputElement>())
+  const focusNewRow = useRef(false)
+  const checkCount = note.checklist.length
+  const lastCheckId = note.checklist[checkCount - 1]?.id
+  useEffect(() => {
+    if (!focusNewRow.current || !lastCheckId) return
+    focusNewRow.current = false
+    checkInputs.current.get(lastCheckId)?.focus()
+  }, [checkCount, lastCheckId])
+
+  function addCheckAndFocus() {
+    focusNewRow.current = true
+    onAddCheck()
+  }
+
+  function onCheckKeyDown(e: React.KeyboardEvent<HTMLInputElement>, index: number) {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+    e.preventDefault()
+    if (!editable) return
+    const next = note.checklist[index + 1]
+    if (next) {
+      checkInputs.current.get(next.id)?.focus()
+      return
+    }
+    // Last row: Enter adds a row only when this one has text, so a held or
+    // repeated Enter can't build a chain of blank items.
+    if (e.repeat || !e.currentTarget.value.trim()) return
+    addCheckAndFocus()
+  }
+
   return (
     <div className="page rise-in notes-page">
       <button className="ns-back" onClick={onBack}>
@@ -1407,7 +1440,7 @@ function NoteSpace({
 
           <div className="ns-h">Checklist</div>
           <div className="ns-checklist">
-            {note.checklist.map((c) => (
+            {note.checklist.map((c, i) => (
               <div key={c.id} className={cls('ns-checkrow', c.done && 'done')}>
                 <button
                   className="ns-box"
@@ -1418,11 +1451,17 @@ function NoteSpace({
                   {c.done && <Check />}
                 </button>
                 <input
+                  ref={(el) => {
+                    if (el) checkInputs.current.set(c.id, el)
+                    else checkInputs.current.delete(c.id)
+                  }}
                   className="ns-check-text"
                   value={c.text}
                   readOnly={!editable}
                   placeholder="List item"
+                  aria-label={NOTES_COPY.checklistItemLabel(i + 1)}
                   onChange={(e) => onCheck(c.id, { text: e.target.value })}
+                  onKeyDown={(e) => onCheckKeyDown(e, i)}
                 />
                 {editable && (
                   <button className="ns-check-x" aria-label="Remove item" onClick={() => onRemoveCheck(c.id)}>
@@ -1432,7 +1471,7 @@ function NoteSpace({
               </div>
             ))}
             {editable && (
-              <button className="ns-add-check" onClick={onAddCheck}>
+              <button className="ns-add-check" onClick={addCheckAndFocus}>
                 <Plus /> Add item
               </button>
             )}
