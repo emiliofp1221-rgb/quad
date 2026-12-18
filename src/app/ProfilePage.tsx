@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDown,
@@ -506,8 +506,18 @@ export default function ProfilePage() {
   /* Add class opens at the grade level of the last class added in this visit
      (#115). Kept with the workspace it was saved in, so switching student
      never carries one student's grade to another; leaving Profile drops it.
-     No guess from grad_year: the first Add starts at Other ('') as before. */
+     No guess from grad_year: the first Add starts at Other ('') as before.
+     A workspace change clears the pick (render-time reset), so switching
+     away and back starts at Other too; a save that lands after a switch is
+     ignored via wsRef. */
   const [lastAdded, setLastAdded] = useState<{ wsId: string; gradeLevel: string } | null>(null)
+  const [pickWs, setPickWs] = useState(wsId)
+  if (pickWs !== wsId) {
+    setPickWs(wsId)
+    setLastAdded(null)
+  }
+  const wsRef = useRef(wsId)
+  useEffect(() => { wsRef.current = wsId }, [wsId])
   const addGradeLevel = lastAdded && lastAdded.wsId === wsId ? lastAdded.gradeLevel : ''
   const [apLoaded, setApLoaded] = useState(false)
   const editable = canEdit('profile')
@@ -1078,7 +1088,9 @@ export default function ProfilePage() {
           count={courses.length}
           showSubject={isUCApplicant}
           addGradeLevel={addGradeLevel}
-          onAdded={(gradeLevel, savedWs) => setLastAdded({ wsId: savedWs, gradeLevel })}
+          onAdded={(gradeLevel, savedWs) => {
+            if (savedWs === wsRef.current) setLastAdded({ wsId: savedWs, gradeLevel })
+          }}
           onClose={() => setCourseDialog(null)}
         />
       )}

@@ -286,6 +286,28 @@ test.describe('no path where one workspace\'s pick reaches another', () => {
     await expect(gradeLevel(page)).toHaveValue('')
   })
 
+  // Review #761: a switch away and back with no add in between must still
+  // reset the pick, not hide it and bring it back.
+  test('switching away and back with no add in between resets the pick to Other', async ({ page }) => {
+    const state = await setup(page)
+    await gotoProfile(page)
+    await addClass(page, 'Chemistry', '11')
+
+    await page.getByRole('button', { name: 'Switch workspace' }).click()
+    await page.getByRole('button', { name: new RegExp(wsName(NED)) }).click()
+    await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText(wsName(NED))
+    await expect(page.locator('.class-row')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Switch workspace' }).click()
+    await page.getByRole('button', { name: new RegExp(wsName(CARA)) }).click()
+    await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText(wsName(CARA))
+    await expect(page.locator('.class-row')).toHaveCount(SAVED.length)
+
+    await openAdd(page)
+    await expect(gradeLevel(page)).toHaveValue('')
+    expect(state.inserts.map((r) => [r.workspace_id, r.grade_level])).toEqual([[CARA.ws, 11]])
+  })
+
   test('leaving Profile and coming back opens the next Add at Other', async ({ page }) => {
     await setup(page)
     await gotoProfile(page)
