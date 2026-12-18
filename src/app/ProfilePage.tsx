@@ -37,6 +37,7 @@ import {
 import { spell } from '../lib/brief-copy'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { ENTRY_ROW_NAMES, SCORE_ROW_NAMES } from './row-actions-copy'
+import { CA_LIMITS, ENTRY_OVER_LIMIT, overLimitFields } from './entry-limits'
 import type {
   AcademicProfile,
   ActivityEntry,
@@ -47,8 +48,6 @@ import type {
   TestKind,
   TestScore,
 } from '../lib/types'
-
-const CA_LIMITS = { title: 50, organization: 100, description: 150 }
 
 /* ============================ Activities & honors ============================ */
 
@@ -619,6 +618,11 @@ export default function ProfilePage() {
                   {e.organization && <span className="u-sm u-muted">· {e.organization}</span>}
                 </div>
                 {e.description && <p className="u-sm u-muted">{e.description}</p>}
+                {overLimitFields(e).map((o) => (
+                  <p key={o.field} className="entry-over-limit u-xs req-overdue">
+                    {ENTRY_OVER_LIMIT.note(o.field, o.over, kind)}
+                  </p>
+                ))}
                 <span className="u-xs u-faint">
                   {[years, time].filter(Boolean).join(' · ')}
                 </span>
