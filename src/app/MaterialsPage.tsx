@@ -620,7 +620,7 @@ export default function MaterialsPage() {
                   {recEditable && (
                     <span className="u-row" style={{ gap: 2 }}>
                       <button className="btn-icon" aria-label={RECOMMENDER_ROW_NAMES.edit(r.name)} onClick={() => setDialog({ rec: r })}>
-                        <Plus style={{ transform: 'rotate(45deg)' }} />
+                        <Pencil />
                       </button>
                       <button className="btn-icon" aria-label={RECOMMENDER_ROW_NAMES.remove(r.name)} onClick={() => removeRec(r)}>
                         <Trash2 />
