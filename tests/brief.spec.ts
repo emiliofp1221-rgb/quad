@@ -25,6 +25,7 @@ import {
   COUNSELOR_DECK, COUNSELOR_QUIET,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
+import { UC_CAMPUSES, ucCampusFor } from '../src/lib/uc-facts'
 import { Dateline } from '../src/app/dash/BriefParts'
 
 /* ---------------- fixtures ---------------- */
@@ -214,6 +215,41 @@ test('school names shorten without becoming ambiguous', () => {
   expect(shortName('University of Vermont')).toBe('Vermont')
   expect(shortName('Boston College')).toBe('Boston')
   expect(shortName('Tufts University')).toBe('Tufts')
+})
+
+test('UC campuses shorten to the label the UC chips use, in both catalog spellings', () => {
+  expect(shortName('University of California San Diego')).toBe('UC San Diego')
+  expect(shortName('University of California-Santa Cruz')).toBe('UC Santa Cruz')
+  expect(shortName('University of California Los Angeles')).toBe('UCLA')
+  // Every campus, both spellings, gets exactly its ucCampusFor() short label.
+  for (const c of UC_CAMPUSES) {
+    const campus = c.name.slice('university of california '.length).replace(/\b\w/g, (m) => m.toUpperCase())
+    for (const n of [`University of California ${campus}`, `University of California-${campus}`]) {
+      expect(ucCampusFor({ name: n })?.short).toBe(c.short)
+      expect(shortName(n)).toBe(c.short)
+    }
+  }
+})
+
+test('no non-UC name changes: no "UC" is added outside UC_CAMPUSES', () => {
+  // Values are what shortName gave on d00d4f1, before the UC rule.
+  expect(shortName('Dominican University of California')).toBe('Dominican University of California')
+  expect(shortName('University of California-San Francisco')).toBe('California-San Francisco')
+  expect(shortName('University of Vermont')).toBe('Vermont')
+  expect(shortName('California State University-Long Beach')).toBe('California State University-Long Beach')
+  for (const n of ['Dominican University of California', 'University of California-San Francisco']) {
+    expect(shortName(n)).not.toMatch(/\bUC\b/)
+  }
+})
+
+test("Today's list section names unsorted UC campuses by their UC label", () => {
+  const sd = school({ id: 'sd', name: 'University of California San Diego', category: null })
+  const irv = school({ id: 'irv', name: 'University of California-Irvine', category: null })
+  const b = composeBrief(base({ schools: [school(), sd, irv] }))
+  const text = bodyText(shapeItem(b))
+  const [sdShort, irvShort] = [sd, irv].map((s) => ucCampusFor(s)!.short)
+  expect(text.startsWith(`${sdShort} and ${irvShort} `)).toBe(true)
+  expect(text).not.toMatch(/California (San Diego|Irvine)/)
 })
 
 test('list balance counts unsorted separately and flags thin safeties', () => {
