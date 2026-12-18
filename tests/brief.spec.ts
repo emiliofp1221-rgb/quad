@@ -1096,3 +1096,20 @@ test('#109 The quiet joins one name list with a single "and", in both branches',
     }
   }
 })
+
+/* #112: the student's The list read "A and B and one other are still unsorted"
+   with 3+ unsorted schools. It now uses the same namesAndOthers join as #109. */
+test('#112 The list names unsorted schools with a single "and"', () => {
+  const unsortedSchools = ['Tufts University', 'Boston College', 'Reed College', 'Bates College']
+    .map((name, i) => school({ id: `u${i}`, name, category: null }))
+  for (let n = 1; n <= 4; n++) {
+    const picked = unsortedSchools.slice(0, n)
+    const text = bodyText(shapeItem(composeBrief(base({ schools: [school({ id: 'sorted' }), ...picked] }))))
+    const [names, tail] = text.split(/ (?=(?:is|are) still unsorted)/)
+    const shown = picked.slice(0, 2).map((s) => shortName(s.name))
+    expect(names).toBe(namesAndOthers(shown, n))
+    expect(names.match(/\band\b/g)?.length ?? 0).toBe(n === 1 ? 0 : 1)
+    if (n > 2) expect(names).toBe(`${shown[0]}, ${shown[1]} and ${plural(n - 2, 'other')}`)
+    expect(tail.startsWith(n === 1 ? 'is still unsorted. Placing it ' : 'are still unsorted. Placing them ')).toBe(true)
+  }
+})

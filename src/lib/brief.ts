@@ -448,7 +448,7 @@ export function composeBrief(input: BriefInput): Brief {
       lane: 'shape',
       eyebrow: 'The list',
       body: [
-        `${andList(names)}${unsorted.length > 2 ? ` and ${plural(unsorted.length - 2, 'other')}` : ''} `,
+        `${namesAndOthers(names, unsorted.length)} `,
         `${unsorted.length === 1 ? 'is' : 'are'} still unsorted. Placing ${unsorted.length === 1 ? 'it' : 'them'} `,
         'tells you whether the list leans safe enough to gamble anywhere.',
       ],
