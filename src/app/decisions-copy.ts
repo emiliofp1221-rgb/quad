@@ -21,6 +21,12 @@ export const OUTCOMES: Array<{ value: Outcome; label: string }> = [
 /** Outcomes where the school has not made its final call yet. */
 export const PENDING_OUTCOMES: ReadonlySet<Outcome> = new Set<Outcome>(['deferred', 'waitlisted'])
 
+/**
+ * Accessible name of the group holding one school's four outcome buttons, so
+ * a screen reader says which school they belong to (work item #122).
+ */
+export const decisionGroupLabel = (school: string) => `Decision for ${school}`
+
 export const outcomeLabel = (o: Outcome) => OUTCOMES.find((x) => x.value === o)!.label
 
 /** The word after "<School> · " on a Decisions row. */
