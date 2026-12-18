@@ -61,6 +61,45 @@ export interface CaseloadRow {
      counselor used to land in a cell labelled "Next deadline" and escalate the
      student to "watch" through triageFor(). */
   next_deadline_kind?: 'round' | 'requirement' | 'scholarship' | null
+  /* ---- migration 20261112000065, OPTIONAL for the same reason ----
+     The STUDENT's own last action (activity rows, essay edits, read requests),
+     where `last_activity_at` is anyone's, so an adult's comment moved it.
+     fetchCaseload() raises it to the student's latest chat message the caller
+     can read (student_last_chat_at(), migration 20261218000072, #101).
+     Read it through studentLastSeenAt(). */
+  student_last_active_at?: string | null
+}
+
+/** One row of student_last_chat_at(): the workspace owner's latest chat
+    message in a conversation the caller can read. */
+export interface StudentChatRow {
+  workspace_id: string
+  last_chat_at: string | null
+}
+
+/** "When was the student last here", for every reader: Last seen, Last active,
+    quiet, never-started, the Last seen sort (#101). Falls back to
+    `last_activity_at` only when the database predates 000065 and the column is
+    absent; null from the database means "no student action" and stays null. */
+export function studentLastSeenAt(r: CaseloadRow): string | null {
+  return r.student_last_active_at === undefined ? r.last_activity_at : r.student_last_active_at
+}
+
+const laterOf = (a: string | null | undefined, b: string | null | undefined): string | null => {
+  if (!a) return b ?? null
+  if (!b) return a
+  return Date.parse(b) > Date.parse(a) ? b : a
+}
+
+/** Raise each row's student time to the student's latest chat message, from
+    student_last_chat_at(). A row with no chat row is left as it is. */
+export function withStudentChat(rows: CaseloadRow[], chats: StudentChatRow[]): CaseloadRow[] {
+  const byWs = new Map(chats.map((c) => [c.workspace_id, c.last_chat_at]))
+  return rows.map((r) => {
+    const chat = byWs.get(r.workspace_id)
+    if (!chat) return r
+    return { ...r, student_last_active_at: laterOf(studentLastSeenAt(r), chat) }
+  })
 }
 
 export interface ReviewQueueRow {
@@ -255,7 +294,7 @@ export function triageFor(r: CaseloadRow, now = new Date()): Risk {
     reasons.push(r.essays_total === 0 ? 'nothing started' : 'no schools on the list')
   }
 
-  const quiet = daysSince(r.last_activity_at, now)
+  const quiet = daysSince(studentLastSeenAt(r), now)
   if (quiet !== null && quiet >= QUIET_DAYS) {
     if (level === 'none') level = 'watch'
     reasons.push(`quiet ${quiet}d`)
@@ -286,7 +325,7 @@ export function riskFor(r: CaseloadRow): Risk {
     reasons.push(`deadline in ${d}d`)
   }
 
-  const quiet = daysSince(r.last_activity_at)
+  const quiet = daysSince(studentLastSeenAt(r))
   if (quiet !== null && quiet >= QUIET_DAYS) {
     if (level === 'none') level = 'watch'
     reasons.push(`quiet ${quiet}d`)
@@ -341,7 +380,7 @@ export function sortCaseload(rows: CaseloadRow[], key: SortKey): CaseloadRow[] {
         return late !== 0 ? late : (essayProgress(a).pct ?? 101) - (essayProgress(b).pct ?? 101)
       })
     case 'activity':
-      return out.sort((a, b) => (daysSince(b.last_activity_at) ?? 1e9) - (daysSince(a.last_activity_at) ?? 1e9))
+      return out.sort((a, b) => (daysSince(studentLastSeenAt(b)) ?? 1e9) - (daysSince(studentLastSeenAt(a)) ?? 1e9))
     case 'waiting':
       return out.sort(
         (a, b) =>
@@ -392,7 +431,7 @@ export function totalsFor(rows: CaseloadRow[]): CaseloadTotals {
     overdue += late
     if (late > 0) lateStudents++
     if (triageFor(r).level === 'urgent') attention++
-    const q = daysSince(r.last_activity_at)
+    const q = daysSince(studentLastSeenAt(r))
     if (q !== null && q >= QUIET_DAYS) quiet++
     const d = daysUntil(r.next_deadline)
     if (d !== null && d >= 0 && d <= 7) dueThisWeek++
@@ -433,7 +472,7 @@ export function filterCaseload(rows: CaseloadRow[], key: CaseloadFilter): Caselo
       })
     case 'quiet':
       return rows.filter((r) => {
-        const q = daysSince(r.last_activity_at)
+        const q = daysSince(studentLastSeenAt(r))
         return q !== null && q >= QUIET_DAYS
       })
   }
