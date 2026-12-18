@@ -13,7 +13,9 @@ export const UC_VIEW_COPY = {
   basis: (semesters: number) =>
     `From ${spell(semesters)} semester${semesters === 1 ? '' : 's'} of grades.`,
   unclassified: (n: number) =>
-    ` ${n} class${n === 1 ? '' : 'es'} in grades 10–11 have no a–g area set and are left out.`,
+    n === 1
+      ? ' 1 class in grades 10–11 has no a–g subject area set and is left out.'
+      : ` ${n} classes in grades 10–11 have no a–g subject area set and are left out.`,
   ungraded: (n: number) =>
     n === 1
       ? ' 1 class in grades 10–11 has no grade yet and is left out.'
