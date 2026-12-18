@@ -30,7 +30,7 @@ import JoinWorkspaceDialog from './JoinWorkspaceDialog'
 import type { Notification } from '../lib/types'
 
 function NotificationsBell() {
-  const { session, wsId } = useWorkspace()
+  const { session, wsId, setWsId, memberships } = useWorkspace()
   const navigate = useNavigate()
   const version = useTableVersion('notifications')
   const [open, setOpen] = useState(false)
@@ -90,6 +90,18 @@ function NotificationsBell() {
                 setOpen(false)
                 if (!n.read) {
                   await supabase.from('notifications').update({ read: true }).eq('id', n.id)
+                }
+                // Open it in its own workspace (#100): the link is workspace-less
+                // ('/app/chat'), so on another student's workspace it would show
+                // theirs. Membership guard first, like StudentChatRedirect: a
+                // workspace the user isn't in never reaches setWsId, and the
+                // stored link isn't followed into it.
+                if (n.workspace_id && n.workspace_id !== wsId) {
+                  if (!memberships.some((m) => m.workspace_id === n.workspace_id)) {
+                    navigate('/app')
+                    return
+                  }
+                  setWsId(n.workspace_id)
                 }
                 // Confine to same-origin app paths: a notification's link is
                 // actor-influenced, so never navigate to a raw stored value (audit L-8).
