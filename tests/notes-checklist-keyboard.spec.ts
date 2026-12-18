@@ -230,7 +230,10 @@ test('#119 read-only note: Enter in a row adds nothing and writes nothing', asyn
   })
   await login(page, { email: viewerEmail, password: PASSWORD, role: 'viewer' })
   await page.goto('/app/notes')
-  await page.locator('.postit').filter({ hasText: 'Shared list' }).first().click()
+  // Open by keyboard: the student's notes from the tests above can land on top
+  // of this post-it on the board and catch a pointer click.
+  await page.locator('.postit').filter({ hasText: 'Shared list' }).first().focus()
+  await page.keyboard.press('Enter')
   await expect(row(page, 2)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add item' })).toHaveCount(0)
 
