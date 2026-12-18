@@ -346,18 +346,24 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
 const GRADE_OPTIONS = [12, 11, 10, 9]
 
 function CourseDialog({
-  course, count, showSubject, onClose,
+  course, count, showSubject, addGradeLevel, onAdded, onClose,
 }: {
   course: Course | null
   count: number
   /** Ask for the a-g area only when the student is applying to a UC. */
   showSubject: boolean
+  /** Where Grade level starts in Add class ('' = Other). Edit ignores it. */
+  addGradeLevel: string
+  /** After an Add succeeds: the grade level it saved, and for which workspace. */
+  onAdded: (gradeLevel: string, wsId: string) => void
   onClose: () => void
 }) {
   const { wsId } = useWorkspace()
   const toast = useToast()
   const [name, setName] = useState(course?.name ?? '')
-  const [gradeLevel, setGradeLevel] = useState<string>(course?.grade_level?.toString() ?? '')
+  const [gradeLevel, setGradeLevel] = useState<string>(
+    course ? (course.grade_level?.toString() ?? '') : addGradeLevel,
+  )
   const [term, setTerm] = useState<CourseTerm>(course?.term ?? 'full_year')
   const [grade, setGrade] = useState(course?.grade ?? '')
   const [level, setLevel] = useState<CourseLevel>(course?.level ?? 'regular')
@@ -383,6 +389,7 @@ function CourseDialog({
       setSaving(false)
       return
     }
+    if (!course) onAdded(gradeLevel, wsId)
     onClose()
   }
 
@@ -496,6 +503,12 @@ export default function ProfilePage() {
   const [entryDialog, setEntryDialog] = useState<{ entry: ActivityEntry | null; kind: 'activity' | 'honor' } | null>(null)
   const [scoreDialog, setScoreDialog] = useState<{ score: TestScore | null } | null>(null)
   const [courseDialog, setCourseDialog] = useState<{ course: Course | null } | null>(null)
+  /* Add class opens at the grade level of the last class added in this visit
+     (#115). Kept with the workspace it was saved in, so switching student
+     never carries one student's grade to another; leaving Profile drops it.
+     No guess from grad_year: the first Add starts at Other ('') as before. */
+  const [lastAdded, setLastAdded] = useState<{ wsId: string; gradeLevel: string } | null>(null)
+  const addGradeLevel = lastAdded && lastAdded.wsId === wsId ? lastAdded.gradeLevel : ''
   const [apLoaded, setApLoaded] = useState(false)
   const editable = canEdit('profile')
 
@@ -1064,6 +1077,8 @@ export default function ProfilePage() {
           course={courseDialog.course}
           count={courses.length}
           showSubject={isUCApplicant}
+          addGradeLevel={addGradeLevel}
+          onAdded={(gradeLevel, savedWs) => setLastAdded({ wsId: savedWs, gradeLevel })}
           onClose={() => setCourseDialog(null)}
         />
       )}
