@@ -41,6 +41,9 @@
   --clay-300: #ea8a6f;
   --clay-400: #e2643f;
   --clay-500: #cf4f2b; /* accent */
+  /* Fill step (#108): white reads at 5.00:1 on it. clay-500 measures 4.37,
+     so white text sits on clay-550 (accent buttons, coloured avatars). */
+  --clay-550: #c04826;
   --clay-600: #b03f20;
   --clay-700: #8c3219;
 
@@ -50,12 +53,17 @@
   --sun-400: #f0b429;
   --sun-500: #de9b0a;
   --sun-700: #a06e05;
+  /* Text step (#108): reads at 4.5:1 or more on white (5.54), paper (5.22) and
+     paper-deep (4.82), and carries white initials. sun-700 measures 3.87-4.44. */
+  --sun-750: #8c6004;
 
   /* --- Sky (calm blue — calendar, info, links) --- */
   --sky-100: #dcedf8;
   --sky-300: #8fc5e8;
   --sky-400: #3d9bd6;
   --sky-500: #2a7fb8;
+  /* Fill step (#108): white reads at 5.36:1 on it (sky-500 measures 4.35). */
+  --sky-600: #2470a3;
   --sky-700: #1c5c88;
 
   /* --- Stone (warm paper neutrals) --- */
@@ -122,6 +130,9 @@
   --accent:        var(--clay-500);
   --accent-hover:  var(--clay-600);
   --accent-active: var(--clay-700);
+  /* The fill under white text (.btn-accent). --accent stays clay-500 for
+     non-text accents; white on it is 4.37:1, below WCAG 1.4.3 (#108). */
+  --accent-fill:   var(--clay-550);
   --on-accent:     var(--stone-0);
 
   /* semantic status */
@@ -129,6 +140,7 @@
   --success-bg: var(--ivy-50);
   --warning:    var(--sun-500);
   --warning-bg: var(--sun-100);
+  --warning-text: var(--sun-750); /* warning as words or numbers: 4.5:1+ (#108) */
   --danger:     var(--rose-500);
   --danger-bg:  var(--rose-100);
   --info:       var(--sky-500);

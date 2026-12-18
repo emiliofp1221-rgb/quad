@@ -223,3 +223,45 @@ test.describe('#107 secondary text contrast, rendered', () => {
     await expectCoveredPass(page, 'marketing home')
   })
 })
+
+/* #108, done statement 4: no visible text under 4.5:1 (3:1 if large) at all on
+   these pages. Stands in for axe's color-contrast rule, which is not installed. */
+async function expectNoLowContrast(page: Page, where: string, mustRender: string[]) {
+  for (const sel of mustRender) await expect(page.locator(sel).first(), `${where}: ${sel}`).toBeVisible()
+  const { low } = await lowContrast(page)
+  expect(low.map((l) => `${l.ratio}:1 ${l.sel} "${l.text}" ${l.fg} on ${l.bg}`), where).toEqual([])
+}
+
+test.describe('#108 every text node on the page reaches 4.5:1, rendered', () => {
+  test.use({ viewport: { width: 1280, height: 900 } })
+
+  test('marketing home: hero CTA, previews, brief foot, Accept', async ({ page }) => {
+    await page.goto('/')
+    await expect(page.locator('.mk-foot')).toBeVisible()
+    await expectNoLowContrast(page, '/', ['.btn-accent', '.brief-foot', '.quiet', '.ed-ava', 'button.btn-accent'])
+  })
+
+  test('Today (student)', async ({ page }) => {
+    await signIn(page, 'student')
+    await page.goto('/app')
+    await expect(page.locator('main')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    await expectNoLowContrast(page, '/app student', ['.brief-foot'])
+  })
+
+  test('Today (counselor)', async ({ page }) => {
+    await signIn(page, 'counselor')
+    await page.goto('/app')
+    await expect(page.getByText('Stale Student').first()).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    await expectNoLowContrast(page, '/app counselor', ['.brief-foot', '.cfig-warn .n', '.rstat.st-watch', '.avatar'])
+  })
+
+  test('counselor students table with "Not tracked" students', async ({ page }) => {
+    await signIn(page, 'counselor')
+    await page.goto('/app/students')
+    await expect(page.getByText('Stale Student').first()).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    await expectNoLowContrast(page, '/app/students', ['.table th', '.quiet', '.avatar'])
+  })
+})

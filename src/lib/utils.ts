@@ -4,8 +4,8 @@ export function cls(...parts: Array<string | false | null | undefined>): string 
 }
 
 /* Deterministic avatar colors drawn from the brand accents.
-   Kept dark enough to carry white initials. */
-const AVATAR_COLORS = ['#1f5e47', '#cf4f2b', '#a06e05', '#1c5c88', '#7d5a78', '#5f5949']
+   Each carries white initials at 4.5:1 or more (#108): clay-550, sun-750. */
+const AVATAR_COLORS = ['#1f5e47', '#c04826', '#8c6004', '#1c5c88', '#7d5a78', '#5f5949']
 
 export function avatarColor(seed: string): string {
   let h = 0
