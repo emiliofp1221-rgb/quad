@@ -3341,6 +3341,32 @@ button.review-ask-version.is-link:hover {
   padding: 13px 15px;
 }
 
+.entry-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.entry-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* On phones the row tools take their own line under the text, so the title
+   and description get the row's width instead of a ~140 px column (#96). */
+@media (max-width: 700px) {
+  .entry-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 12px;
+    row-gap: 8px;
+  }
+
+  .entry-tools {
+    grid-column: 2;
+  }
+}
+
 /* draft-in-writing link on activity/honor rows */
 .draft-link {
   display: inline-flex;
