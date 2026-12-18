@@ -9,7 +9,7 @@ import {
 import {
   isOpenSupplement, isOpenWriting, onDeckToday, shufflePick, suggestedBatch, waves,
 } from '../../lib/brief'
-import { cap, plural, spell } from '../../lib/brief-copy'
+import { cap, plural, spell, UC_COUNT_COPY } from '../../lib/brief-copy'
 import { UC_PIQ_CHOOSE, UC_PIQ_WORD_LIMIT, ucCampusFor, ucSchools } from '../../lib/uc'
 import { cls, fmtAgo, fmtDate, toDateOnly, wordCount } from '../../lib/utils'
 import { EmptyState, useToast } from '../../components/ui'
@@ -304,11 +304,7 @@ export default function EssaysPage() {
         <div>
           <p>
             One application, every campus. These answers go to{' '}
-            <strong>
-              {ucCampuses.length > 0
-                ? `all ${spell(ucCampuses.length)} ${ucCampuses.length === 1 ? 'UC' : 'UCs'} on your list`
-                : 'every UC you add'}
-            </strong>{' '}
+            <strong>{UC_COUNT_COPY.onYourList(ucCampuses.length)}</strong>{' '}
             — you write them once.
           </p>
           {ucCampuses.length > 0 && (

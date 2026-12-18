@@ -10,6 +10,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { isUCSchool } from '../src/lib/uc-facts'
+import { UC_COUNT_COPY } from '../src/lib/brief-copy'
 
 const USER_ID = '00000000-0000-4000-8000-000000000001'
 const WS_ID = '00000000-0000-4000-8000-0000000000aa'
@@ -185,6 +186,26 @@ test.describe('phone width', () => {
     await expect(ucSection(page)).toBeVisible()
     await expect(ucSection(page).locator('.uc-campuses a')).toHaveCount(UCS.length)
     await expect(piqLink(page)).toHaveCount(0)
+  })
+})
+
+// #106: the banner's count phrase comes from UC_COUNT_COPY on both shapes of the page.
+const bannerCount = (page: Page) => page.locator('main .uc-banner p strong').first()
+
+test.describe('UC banner count phrase (#106)', () => {
+  test('empty page, 1 UC: the UC on your list', async ({ page }) => {
+    await openEssays(page, UCS.slice(0, 1))
+    await expect(bannerCount(page)).toHaveText(UC_COUNT_COPY.onYourList(1))
+  })
+
+  test('empty page, 2 UCs: both UCs on your list', async ({ page }) => {
+    await openEssays(page, UCS)
+    await expect(bannerCount(page)).toHaveText(UC_COUNT_COPY.onYourList(2))
+  })
+
+  test('page with essays, 2 UCs: both UCs on your list', async ({ page }) => {
+    await openEssays(page, UCS, STUDENT, [personalEssay])
+    await expect(bannerCount(page)).toHaveText(UC_COUNT_COPY.onYourList(2))
   })
 })
 
