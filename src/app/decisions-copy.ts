@@ -27,13 +27,33 @@ export const PENDING_OUTCOMES: ReadonlySet<Outcome> = new Set<Outcome>(['deferre
  */
 export const decisionGroupLabel = (school: string) => `Decision for ${school}`
 
-export const outcomeLabel =(o: Outcome) => OUTCOMES.find((x) => x.value === o)!.label
+export const outcomeLabel = (o: Outcome) => OUTCOMES.find((x) => x.value === o)!.label
 
 /** The word after "<School> · " on a Decisions row. */
 export function decisionRowStatus(outcome: Decision['outcome'], appStatus: ListSchool['app_status']): string {
   if (outcome && PENDING_OUTCOMES.has(outcome)) return outcomeLabel(outcome).toLowerCase()
   if (outcome) return 'decided'
   return appStatus === 'submitted' ? 'submitted' : 'decided'
+}
+
+/** Order of the student file's decisions line: outcomes that need the counselor come first (#121). */
+export const FILE_LINE_ORDER: Outcome[] = ['deferred', 'waitlisted', 'denied', 'accepted']
+
+/** Counts per outcome, in FILE_LINE_ORDER, leaving out zero counts and rows with no outcome. */
+export function countOutcomes(rows: Array<{ outcome: Decision['outcome'] }>): Array<{ outcome: Outcome; n: number }> {
+  return FILE_LINE_ORDER.map((outcome) => ({ outcome, n: rows.filter((r) => r.outcome === outcome).length })).filter(
+    (p) => p.n > 0,
+  )
+}
+
+/** Words for outcomes outside the Decisions page (#121). The copywriter owns these. */
+export const DECISION_COPY = {
+  /** The student file's line, e.g. "Decisions: 1 deferred, 1 accepted". */
+  fileLine: (parts: Array<{ outcome: Outcome; n: number }>) =>
+    `Decisions: ${parts.map((p) => `${p.n} ${outcomeLabel(p.outcome).toLowerCase()}`).join(', ')}`,
+  /** Activity summary after the actor's name. Accepted keeps its existing words. */
+  activity: (outcome: Outcome, school: string) =>
+    outcome === 'accepted' ? `got into ${school} 🎉` : `marked ${school} as ${outcomeLabel(outcome).toLowerCase()}`,
 }
 
 /**

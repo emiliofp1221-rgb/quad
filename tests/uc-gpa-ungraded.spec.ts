@@ -127,24 +127,39 @@ test('a garbled grade still says it could not be read', () => {
   expect(note).not.toContain(UC_VIEW_COPY.ungraded(1))
 })
 
-test('with no blank and no garbled grades the sentence reads exactly as on bf1ab5b', () => {
-  // Hard-coded on purpose: the plan says this sentence must not change.
+test('with no blank and no garbled grades the sentence is built from UC_VIEW_COPY', () => {
   expect(ucGpaBasisNote(ucGpa([course({ id: '1', grade: 'A' })])))
     .toBe('From two semesters of grades.')
   expect(ucGpaBasisNote(ucGpa([
     course({ id: '1', grade: 'A' }),
     course({ id: '2', grade: 'B', subject: null }),
-  ]))).toBe('From two semesters of grades. 1 class in grades 10–11 have no a–g area set and are left out.')
+  ]))).toBe(UC_VIEW_COPY.basis(2) + UC_VIEW_COPY.unclassified(1))
   expect(ucGpaBasisNote(ucGpa([
     course({ id: '1', term: 's1', grade: 'A' }),
     course({ id: '2', grade: 'C', subject: null }),
     course({ id: '3', grade: 'D', subject: null }),
-  ]))).toBe('From one semester of grades. 2 classes in grades 10–11 have no a–g area set and are left out.')
+  ]))).toBe(UC_VIEW_COPY.basis(1) + UC_VIEW_COPY.unclassified(2))
   const capped = Array.from({ length: 3 }, (_, i) =>
     course({ id: `h${i}`, grade_level: 10, level: 'ap', grade: 'A' }),
   )
   expect(ucGpaBasisNote(ucGpa(capped)))
     .toBe("From six semesters of grades. 2 honors semesters fell outside UC's cap.")
+})
+
+test('the unclassified sentence agrees in number with its count (work item #123)', () => {
+  // One class takes a singular verb: "1 class … has … is left out".
+  const one = UC_VIEW_COPY.unclassified(1)
+  expect(one).toMatch(/^ 1 class \b.*\bhas\b.*\bis left out\.$/)
+  expect(one).not.toMatch(/\b(have|are|classes)\b/)
+  // Two or more take the plural: "N classes … have … are left out".
+  for (const n of [2, 3, 12]) {
+    const many = UC_VIEW_COPY.unclassified(n)
+    expect(many).toMatch(new RegExp(`^ ${n} classes\\b.*\\bhave\\b.*\\bare left out\\.$`))
+    expect(many).not.toMatch(/\b(has|is)\b/)
+  }
+  // It names the a–g subject area the way the rest of THE UC VIEW does.
+  expect(one).toContain('a–g subject area')
+  expect(UC_VIEW_COPY.unclassified(2)).toContain('a–g subject area')
 })
 
 test('ProfilePage renders the note from ucGpaBasisNote, not its own copy', () => {
