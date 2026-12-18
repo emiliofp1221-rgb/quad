@@ -30,7 +30,7 @@ import {
    ONE definition of "behind"; see A3 in that file's header. */
 import { overdueCount, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import { CHAT_COPY } from './chat-copy'
-import type { Essay, ListSchool, Requirement, Task } from './types'
+import type { Essay, ListSchool } from './types'
 import { ucCampusFor } from './uc-facts'
 import type { DatedItem } from './deadlines'
 
@@ -81,11 +81,12 @@ export interface Brief {
   items: BriefItem[]
 }
 
+/* #130: every input a sentence asserts is required; null means "not saved
+   for this workspace", never "the caller left it out". One row per sentence,
+   with where each fact is loaded: docs/quad/today-sentences.md. */
 export interface BriefInput {
   firstName: string
   schools: ListSchool[]
-  requirements: Requirement[]
-  tasks: Task[]
   essays: Essay[]
   dated: DatedItem[]
   /** Open comments on the student's essays, written by somebody else. */
@@ -98,11 +99,13 @@ export interface BriefInput {
       alone in it, which lane 1 must not report as done. */
   othersInWorkspace: number
   userId: string
-  now?: Date
+  /** The caller's "today", the same one its own week and ask-age lines use. */
+  now: Date
   /** Last date a flourish was shown, so it never fires twice running. */
-  lastFlourishOn?: string | null
-  /** The workspace's class year; picks which cycle the season line names. */
-  gradYear?: number | null
+  lastFlourishOn: string | null
+  /** The workspace's class year; picks which cycle the season line names.
+      null only when no class year is saved (#97). */
+  gradYear: number | null
 }
 
 /* ------------------------------------------------------------------ *
@@ -234,7 +237,7 @@ export function shufflePick(
  * ------------------------------------------------------------------ */
 
 export function composeBrief(input: BriefInput): Brief {
-  const now = input.now ?? new Date()
+  const now = input.now
   const today = todayKey(now)
   const seedBase = `${input.userId}:${today}`
 
@@ -596,7 +599,7 @@ export const SEASON_MARKERS: ReadonlyArray<{ month: number; day: number; label: 
 /** With a class year G, only G's own cycle counts (Aug 1 and Nov 1 of G-1,
     Jan 1 of G), and only within a year: a junior is never counted down to the
     seniors' deadlines, and a finished cycle shows nothing (#97). */
-export function seasonMarker(now: Date, gradYear?: number | null): string {
+export function seasonMarker(now: Date, gradYear: number | null): string {
   const y = now.getFullYear()
   const next = SEASON_MARKERS
     .flatMap((m) =>
@@ -667,21 +670,23 @@ export interface CounselorBriefInput {
   counselorFirstName: string
   rows: CaseloadLike[]
   queueLength: number
-  /** Review requests addressed to this counselor — ESSAYS, not students. */
-  askedOfMe: number
+  /* No askedOfMe (#130): review requests addressed to this counselor are the
+     rows' own my_pending_requests, counted below as totalsFor() counts them,
+     so a caller cannot pass a number that disagrees with the rows. */
   /** queue[0] from useReviewQueue(): the first row "Waiting on you" lists.
-      "Read in order" opens it, through the same queueItemPath() (#75). */
-  firstInQueue?: Pick<ReviewQueueRow, 'workspace_id' | 'essay_id' | 'draft_id'> | null
+      "Read in order" opens it, through the same queueItemPath() (#75).
+      null only when the queue has no rows. */
+  firstInQueue: Pick<ReviewQueueRow, 'workspace_id' | 'essay_id' | 'draft_id'> | null
   userId: string
-  now?: Date
-  lastFlourishOn?: string | null
+  now: Date
+  lastFlourishOn: string | null
 }
 
 const daysSinceISO = (iso: string | null, now: Date): number | null =>
   iso == null ? null : Math.floor((now.getTime() - new Date(iso).getTime()) / dayMs)
 
 export function composeCounselorBrief(input: CounselorBriefInput): Brief {
-  const now = input.now ?? new Date()
+  const now = input.now
   const today = todayKey(now)
   const seed = `${input.userId}:${today}`
 
@@ -709,6 +714,8 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
   const neverActive = scored.filter((s) => s.quiet === null)
   const lateItems = scored.reduce((n, s) => n + s.late, 0)
   const studentsAsking = input.rows.filter((r) => r.my_pending_requests > 0).length
+  // Essays asked of me: the same sum as totalsFor().askedOfMe.
+  const askedOfMe = input.rows.reduce((n, r) => n + r.my_pending_requests, 0)
   const lead = needy[0]
   const items: BriefItem[] = []
   let spotUsed = false
@@ -847,7 +854,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     if (
       flourishAllowed({
         overdue: lateItems,
-        peopleWaiting: input.queueLength + input.askedOfMe,
+        peopleWaiting: input.queueLength + askedOfMe,
         lastFlourishOn: input.lastFlourishOn,
         today,
       })
