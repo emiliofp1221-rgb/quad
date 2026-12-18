@@ -4409,6 +4409,29 @@ a.aw-box:hover {
   gap: var(--space-2);
 }
 
+/* Access card actions (#99): wrap onto a second row when the screen is
+   narrow, and let a label wrap inside its button rather than push the page
+   past 320 px (WCAG 1.4.10). Scoped to this row so other .btn stay nowrap. */
+.set-access-actions {
+  flex-wrap: wrap;
+}
+
+.set-access-actions > .btn {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 36px;
+  padding-block: 4px;
+  text-align: center;
+}
+
+/* Keep finger-sized targets (ui.css coarse .btn is 40px tall). */
+@media (pointer: coarse) {
+  .set-access-actions > .btn {
+    min-height: 40px;
+  }
+}
+
 /* Owner-only: a title per collaborator (workspace_members.title). */
 .set-team {
   display: flex;

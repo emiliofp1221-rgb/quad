@@ -408,7 +408,7 @@ function WorkspaceSection() {
             ? 'Per-person access — what each collaborator can see, comment on, or edit, module by module — lives with the people it applies to.'
             : 'What you can see here is set by the student.'}
         </p>
-        <div className="u-row">
+        <div className="u-row set-access-actions">
           <Link className="btn btn-secondary" to="/app/people">
             <ShieldCheck /> {isOwner ? 'Manage access on People' : 'See who else is here'}
           </Link>
