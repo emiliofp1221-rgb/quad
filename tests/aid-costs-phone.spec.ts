@@ -10,6 +10,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { stickerCost } from '../src/lib/tuition'
+import { COST_ROW_NAMES } from '../src/app/aid-copy'
 
 const USER_ID = '00000000-0000-4000-8000-000000000001'
 const WS_ID = '00000000-0000-4000-8000-0000000000aa'
@@ -76,7 +77,7 @@ const SCHOOLS = [
 const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
-async function openAid(page: Page) {
+async function openAid(page: Page, member: typeof membership = membership) {
   await page.route('**/auth/v1/**', (route) => {
     const url = route.request().url()
     if (url.includes('/token'))
@@ -90,7 +91,7 @@ async function openAid(page: Page) {
     const one = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
     if (path === '/rest/v1/rpc/age_confirmed') return json(route, true)
     if (path.endsWith('/profiles')) return json(route, one ? profile : [profile])
-    if (path.endsWith('/workspace_members')) return json(route, one ? membership : [membership])
+    if (path.endsWith('/workspace_members')) return json(route, one ? member : [member])
     if (path.endsWith('/list_schools') && req.method() === 'GET') return json(route, one ? SCHOOLS[0] : SCHOOLS)
     if (path.endsWith('/list_schools') && req.method() === 'HEAD')
       return route.fulfill({ status: 200, headers: { 'content-range': `*/${SCHOOLS.length}` }, body: '' })
@@ -229,3 +230,110 @@ test.describe('at 1360px', () => {
     expect(Math.abs(b.mid - b.left)).toBeLessThan(2)
   })
 })
+
+/* ---- #157: every control in a cost row is named after its school, and the
+   School column stays in view while the other columns scroll under it. ---- */
+
+/** A supporting adult who may see money and schools but not edit them. */
+const supporter = {
+  ...membership,
+  role: 'supporter',
+  perms: { finance: 'view', schools: 'view' },
+  workspace: { ...membership.workspace, owner_id: '00000000-0000-4000-8000-0000000000ff' },
+} as unknown as typeof membership
+
+/** Controls in the cost table whose accessible name is empty. */
+async function unnamedControls(page: Page) {
+  const snap = await costTable(page).ariaSnapshot()
+  // A named control renders as `- spinbutton "Name"`; an unnamed one has no quoted name.
+  return snap.split('\n').filter((l) => /^\s*- (spinbutton|switch)\b(?! ")/.test(l))
+}
+
+for (const [who, member] of [
+  ['the student', membership],
+  ['a supporting adult (read-only)', supporter],
+] as const) {
+  test.describe(`cost row names, as ${who}`, () => {
+    test.use({ viewport: { width: 375, height: 812 } })
+
+    test('the App fee and net price inputs are named after their school, and no control is unnamed', async ({ page }) => {
+      await openAid(page, member)
+      for (const s of [SCHOOLS[0], SCHOOLS[2]]) {
+        const fee = costTable(page).getByRole('spinbutton', { name: COST_ROW_NAMES.appFee(s.name), exact: true })
+        const net = costTable(page).getByRole('spinbutton', { name: COST_ROW_NAMES.netPrice(s.name), exact: true })
+        await expect(fee).toHaveCount(1)
+        await expect(net).toHaveCount(1)
+        if (member === supporter) {
+          await expect(fee).toBeDisabled()
+          await expect(net).toBeDisabled()
+        }
+      }
+      await expect(costTable(page).getByRole('spinbutton')).toHaveCount(SCHOOLS.length * 2)
+      await expect(costTable(page).getByRole('switch')).toHaveCount(SCHOOLS.length)
+      expect(await unnamedControls(page)).toEqual([])
+    })
+
+    test('scrolled fully right, the School header and every school name stay in view beside the net price input', async ({ page }) => {
+      await openAid(page, member)
+      const box = scroller(page)
+      await box.evaluate((el) => (el.scrollLeft = el.scrollWidth - el.clientWidth))
+      expect(await box.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+      const wrap = (await box.boundingBox())!
+      const inside = (r: { x: number; width: number }) => r.x >= wrap.x - 0.5 && r.x + r.width <= wrap.x + wrap.width + 0.5
+
+      const head = (await costTable(page).getByRole('columnheader', { name: 'School' }).boundingBox())!
+      expect(inside(head)).toBe(true)
+
+      for (const s of SCHOOLS) {
+        const row = costTable(page).getByRole('row').filter({ has: page.getByText(s.name, { exact: true }) })
+        const name = row.locator('td').first()
+        const net = row.getByRole('spinbutton', { name: COST_ROW_NAMES.netPrice(s.name), exact: true })
+        const [nb, ib] = [(await name.boundingBox())!, (await net.boundingBox())!]
+        expect(inside(nb), `${s.name} cell inside the scroller`).toBe(true)
+        expect(inside(ib), `${s.name} net price inside the scroller`).toBe(true)
+        // Beside it, not underneath it.
+        expect(ib.x).toBeGreaterThanOrEqual(nb.x + nb.width - 0.5)
+        // Nothing from another column is painted over the name: the topmost
+        // element at the name's centre is inside the School cell.
+        const top = await name.evaluate((td) => {
+          const r = td.querySelector('strong')!.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          return !!hit && td.contains(hit)
+        })
+        expect(top, `${s.name} is the topmost thing in its cell`).toBe(true)
+      }
+    })
+
+    test('the School column is opaque with an edge line, and the fees total label stays readable', async ({ page }) => {
+      await openAid(page, member)
+      const box = scroller(page)
+      await box.evaluate((el) => (el.scrollLeft = el.scrollWidth - el.clientWidth))
+      const firstCells = costTable(page).locator('th:first-child, td:first-child')
+      const styles = await firstCells.evaluateAll((els) =>
+        els.map((el) => {
+          const cs = getComputedStyle(el)
+          return { position: cs.position, bg: cs.backgroundColor, shadow: cs.boxShadow }
+        }),
+      )
+      expect(styles.length).toBeGreaterThan(SCHOOLS.length)
+      for (const st of styles) {
+        expect(st.position).toBe('sticky')
+        // Opaque: rgb(...) or rgba(..., 1), never transparent.
+        expect(st.bg).toMatch(/^rgb\(|rgba\([^)]*,\s*1\)$/)
+        expect(st.shadow).not.toBe('none')
+      }
+      // The "Application fees due" label is the first cell of the row after
+      // the schools; it stays inside the scroller and on top.
+      const total = costTable(page).locator('tbody tr').nth(SCHOOLS.length).locator('td').first()
+      const [tb, wrap] = [(await total.boundingBox())!, (await box.boundingBox())!]
+      expect(tb.x).toBeGreaterThanOrEqual(wrap.x - 0.5)
+      expect(tb.x + tb.width).toBeLessThanOrEqual(wrap.x + wrap.width + 0.5)
+      const onTop = await total.evaluate((td) => {
+        const r = td.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.x + Math.min(20, r.width / 2), r.y + r.height / 2)
+        return !!hit && td.contains(hit)
+      })
+      expect(onTop).toBe(true)
+    })
+  })
+}
