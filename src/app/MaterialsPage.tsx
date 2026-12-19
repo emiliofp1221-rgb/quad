@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ChevronRight,
@@ -391,6 +391,7 @@ export default function MaterialsPage() {
   const [linkName, setLinkName] = useState('')
   const [linkUrl, setLinkUrl] = useState('')
   const [uploading, setUploading] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const recEditable = canEdit('planning')
   const docEditable = canEdit('docs')
   const bragFiller = canEdit('planning') // the student fills brag sheets
@@ -788,19 +789,32 @@ export default function MaterialsPage() {
             </h2>
             {docEditable && (
               <span className="u-row">
-                <label className={cls('btn btn-secondary btn-sm', uploading && 'is-busy')}>
+                {/* A real button opens the hidden picker, so the control is in the
+                    tab order and Enter/Space work (#134). aria-disabled, not
+                    disabled, while busy: focus stays put and a second press is a no-op. */}
+                <button
+                  type="button"
+                  className={cls('btn btn-secondary btn-sm', uploading && 'is-busy')}
+                  aria-disabled={uploading || undefined}
+                  onClick={() => {
+                    if (uploading) return
+                    fileInputRef.current?.click()
+                  }}
+                >
                   <Upload /> {uploading ? 'Uploading…' : 'Upload file'}
-                  <input
-                    type="file"
-                    hidden
-                    accept={VAULT_ACCEPT}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0]
-                      if (f) uploadFile(f)
-                      e.target.value = ''
-                    }}
-                  />
-                </label>
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  hidden
+                  tabIndex={-1}
+                  accept={VAULT_ACCEPT}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) uploadFile(f)
+                    e.target.value = ''
+                  }}
+                />
                 <button className="btn btn-ghost btn-sm" onClick={() => setLinkDialog(true)}>
                   <Link2 /> Add link
                 </button>
