@@ -410,6 +410,25 @@ export const DESK_PLANNER = {
   none: 'nothing dated',
 } as const
 
+/**
+ * The Planner row in the counselor's "The rest of the office" (#152). It counts
+ * tasks on the counselor across the caseload and opens the To-dos of the
+ * student holding the most. With tasks in 2+ students' workspaces it names
+ * them, first names, up to two, then "and N more", first-named first, so the
+ * row says whose Planner it opens.
+ */
+export const COUNSELOR_PLANNER_ROW = {
+  none: 'nothing on you',
+  /** `firstNames`: every student holding a task on you, first-named first. */
+  fact: (n: number, firstNames: string[]): string => {
+    const count = plural(n, 'task on you', 'tasks on you')
+    if (firstNames.length < 2) return count
+    const shown = firstNames.slice(0, 2).join(', ')
+    const rest = firstNames.length - 2
+    return `${count} · ${rest > 0 ? `${shown} and ${plural(rest, 'more', 'more')}` : shown}`
+  },
+} as const
+
 /* ------------------------------------------------------------------
  * Counselor Today: the one line under "Next fourteen days" naming the
  * nearest student deadline beyond the fourteen days (#79).
