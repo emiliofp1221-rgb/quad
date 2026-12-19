@@ -11,6 +11,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { PLANNER_LINKS } from '../src/lib/deadlines-shape'
+import { SCORE_ROW_NAMES } from '../src/app/row-actions-copy'
 
 const USER_ID = '00000000-0000-4000-8000-000000000001'
 const WS_ID = '00000000-0000-4000-8000-0000000000aa'
@@ -62,10 +63,24 @@ const task = {
   updated_at: NOW,
 }
 
+const apScore = {
+  id: '00000000-0000-4000-8000-0000000000c1',
+  workspace_id: WS_ID,
+  kind: 'ap',
+  subject: 'Calculus BC',
+  section1: 5,
+  section2: null,
+  test_date: null,
+  planned: false,
+  position: 0,
+  created_at: NOW,
+}
+
 const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
-async function signIn(page: Page, tasks: unknown[] = []) {
+/** `rows` answers GETs on the named tables; everything else is empty. */
+async function signIn(page: Page, rows: Record<string, unknown[]> = {}) {
   await page.route('**/auth/v1/**', (route) => {
     const url = route.request().url()
     if (url.includes('/token'))
@@ -86,7 +101,9 @@ async function signIn(page: Page, tasks: unknown[] = []) {
     if (url.includes('/rest/v1/rpc/age_confirmed')) return json(route, true)
     if (url.includes('/rest/v1/profiles')) return json(route, one ? profile : [profile])
     if (url.includes('/rest/v1/workspace_members')) return json(route, one ? membership : [membership])
-    if (url.includes('/rest/v1/tasks') && route.request().method() === 'GET') return json(route, one ? tasks[0] ?? {} : tasks)
+    const table = new URL(url).pathname.replace('/rest/v1/', '')
+    const list = rows[table]
+    if (list && route.request().method() === 'GET') return json(route, one ? list[0] ?? {} : list)
     return json(route, one ? {} : [])
   })
   await page.route('**/storage/v1/**', (route) => json(route, []))
@@ -161,7 +178,7 @@ for (const width of [1360, 375]) {
     })
 
     test('existing task: focus starts on the first body control, not Close, and Tab still wraps (rules 3, 4, 5)', async ({ page }) => {
-      await signIn(page, [task])
+      await signIn(page, { tasks: [task] })
       await page.goto(PLANNER_LINKS.todos)
       await page.getByText(task.title).first().click({ timeout: 20_000 })
       const dialog = page.getByRole('dialog')
@@ -188,6 +205,25 @@ for (const width of [1360, 375]) {
         await page.keyboard.press('Shift+Tab')
         expect((await active(page)).inDialog, `Shift+Tab #${i + 1} left the dialog`).toBe(true)
       }
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    })
+
+    test('editing an AP score: the autoFocus Subject field keeps focus, though the Test select comes first (rule 2)', async ({ page }) => {
+      // The one caller whose autoFocus child is not the first control in the
+      // body, so "start on the first body control" alone would put focus on
+      // the Test select. Only a kept autoFocus passes.
+      await signIn(page, { test_scores: [apScore] })
+      await page.goto('/app/profile')
+      // Without the score value: the accessible name contains this, plus the score.
+      const edit = page.getByRole('button', { name: SCORE_ROW_NAMES.edit('AP', apScore.subject, '—') })
+      await edit.focus({ timeout: 20_000 })
+      await page.keyboard.press('Enter')
+      const dialog = page.getByRole('dialog')
+      const subject = dialog.getByRole('textbox', { name: 'Subject' })
+      await expect(subject).toBeFocused()
+      await page.waitForTimeout(300)
+      await expect(subject).toBeFocused()
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
     })
