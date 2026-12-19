@@ -50,6 +50,10 @@ print or name them in a command; specs load `.env.local` themselves).
 - **Joining.** Invite links (`/join/:token`, `invites` table, `src/lib/invites.ts`), short join codes
   (`create_invite_code`, `accept_invite_code`), counselor invites (`/counselor-invite/:token`). Essay share links
   (`/essay/:token`, `essay_shares`, `src/lib/shares.ts`) admit guests who are not members.
+- **Caseload.** A counselor's cross-student views read RPCs, not whole tables (`src/lib/caseload.ts`, pure helpers in
+  `caseload-signals.ts`): `caseload_summary` (one row per student, a single `next_deadline`) and
+  `caseload_upcoming(p_days)` (#137: one row per open round, requirement or scholarship due in the window, plus each
+  student's first item after it; security invoker, read in 1,000-row pages by `readAllPages`).
 - **Data access.** Pages call Supabase straight from the browser with the signed-in user's token, so row-level
   security is the only guard. Server code (`api/`) is used only for Stripe; it uses the service key and must check the
   caller itself.

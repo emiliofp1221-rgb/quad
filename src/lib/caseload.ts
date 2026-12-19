@@ -13,7 +13,7 @@
    everywhere. */
 
 import { supabase } from './supabase'
-import { withStudentChat, type CaseloadRow, type ReviewQueueRow, type StudentChatRow, type StudentUnreadRow } from './caseload-signals'
+import { readAllPages, withStudentChat, type CaseloadRow, type CaseloadUpcomingRow, type ReviewQueueRow, type StudentChatRow, type StudentUnreadRow } from './caseload-signals'
 
 export * from './caseload-signals'
 
@@ -41,6 +41,16 @@ export async function fetchStudentUnread(): Promise<Map<string, number>> {
   const { data, error } = await supabase.rpc('student_unread_dm_counts')
   if (error) throw error
   return new Map(((data as StudentUnreadRow[]) ?? []).map((r) => [r.workspace_id, r.unread]))
+}
+
+/* Every open deadline across the caseload (#137): one row per item due in
+   the next p_days + 1 days, plus each student's first item after that.
+   caseload_upcoming() is security invoker, so it returns only workspaces the
+   caller belongs to and modules they may view. Read page by page: done 2 of
+   #137 allows no missing item, and the API stops at 1,000 rows. */
+export async function fetchCaseloadUpcoming(days = 14): Promise<CaseloadUpcomingRow[]> {
+  return readAllPages<CaseloadUpcomingRow>((from, to) =>
+    supabase.rpc('caseload_upcoming', { p_days: days }).range(from, to))
 }
 
 export async function fetchReviewQueue(): Promise<ReviewQueueRow[]> {
