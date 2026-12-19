@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { Copy, Link2, UserPlus } from 'lucide-react'
 import { useWorkspace } from '../../lib/workspace-context'
 import {
@@ -13,6 +13,7 @@ import {
 import { Dialog, useToast } from '../../components/ui'
 import type { CounselorInvite } from '../../lib/types'
 import { revealFocusedTab } from '../../lib/tabs'
+import { ADD_STUDENT_COPY } from '../add-student-copy'
 
 /* The counselor's "add a student" surface, used from the billing tab and the
    roster. Two ways in, both land the student on Quad Plus and add a seat (free
@@ -36,6 +37,7 @@ export function AddStudentDialog({
   const [invites, setInvites] = useState<CounselorInvite[]>([])
   const [seatedWs, setSeatedWs] = useState<Set<string>>(new Set())
   const [newLink, setNewLink] = useState<string | null>(null)
+  const emailHelpId = useId()
 
   const advisees = useMemo(
     () => memberships.filter((m) => m.role === 'advisor'),
@@ -130,16 +132,25 @@ export function AddStudentDialog({
 
       {mode === 'invite' ? (
         <div className="set-fields" style={{ marginTop: 14 }}>
-          <label className="field">
-            <span className="field-label">Student email (optional)</span>
-            <input
-              className="input"
-              type="email"
-              placeholder="student@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
+          {/* One wrapper so the help line sits under its input, not a .set-fields gap away
+              (a <p> can't go inside the <label>). The words answer "will Quad email them?"
+              before Create (#139). */}
+          <div>
+            <label className="field">
+              <span className="field-label">Student email (optional)</span>
+              <input
+                className="input"
+                type="email"
+                placeholder="student@example.com"
+                value={email}
+                aria-describedby={emailHelpId}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+            <p className="field-help invite-email-help" id={emailHelpId}>
+              {ADD_STUDENT_COPY.emailHelp}
+            </p>
+          </div>
           <label className="field">
             <span className="field-label">Label (optional)</span>
             <input

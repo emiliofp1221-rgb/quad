@@ -6737,3 +6737,6 @@ a.aw-box:hover {
 .req-check-row.is-done .req-title-edit:hover {
   text-decoration: line-through underline;
 }
+
+/* #139: the invite dialog's email line states a fact (Quad sends no email), so it needs 4.5:1 like #126. */
+.field-help.invite-email-help { color: var(--text-secondary); }
