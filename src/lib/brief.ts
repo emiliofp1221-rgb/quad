@@ -20,7 +20,7 @@
  * selected by arithmetic. See that file for the voice rules.
  */
 import {
-  andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
+  andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
   spell, todayKey, TURNS,
 } from './brief-copy'
@@ -29,7 +29,7 @@ import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
    ONE definition of "behind"; see A3 in that file's header. */
-import { overdueCount, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
+import { DEADLINE_SOON_DAYS, deadlineSoon, overdueCount, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import { CHAT_COPY } from './chat-copy'
 import type { Essay, ListSchool } from './types'
 import { ucCampusFor } from './uc-facts'
@@ -707,14 +707,18 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     const rank =
       (triage.level === 'urgent' ? 100 : triage.level === 'watch' ? 50 : 0) +
       Math.min(late, 9) * 4 +
-      (due !== null && due <= 7 ? 6 : due !== null && due <= 21 ? 2 : 0) +
+      (due !== null && due <= 7 ? 6 : due !== null && due <= DEADLINE_SOON_DAYS ? 2 : 0) +
       (quiet !== null && quiet >= 14 ? 3 : quiet !== null && quiet >= 7 ? 1 : 0)
     return { row: r, triage, rank, due, quiet, late }
   })
   const needy = scored
     .filter((s) => s.triage.level === 'urgent')
     .sort((a, b) => b.rank - a.rank)
-  const watching = scored.filter((s) => s.triage.level === 'watch')
+  // #145: the lane and the deck count the same students, through ONE test.
+  // Not all of 'watch': that also holds no-list and quiet students, who have
+  // no dates to arrive.
+  const soon = input.rows.filter((r) => deadlineSoon(r, now)).length
+  const noList = input.rows.filter((r) => r.schools_total === 0).length
   const quietOnes = scored.filter((s) => (s.quiet ?? 0) >= 14)
   // #76: never active (the roster's "Last seen: never"). Not "quiet for a
   // fortnight", but not active either: they can't be called "moving" or
@@ -758,9 +762,13 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       eyebrow: 'The roster',
       done: true,
       body: [
-        watching.length > 0
-          ? `Nothing is past due. ${cap(plural(watching.length, 'student'))} ${watching.length === 1 ? 'is' : 'are'} worth a look before ${watching.length === 1 ? 'their' : 'those'} dates arrive.`
-          : 'Nothing is past due across the roster.',
+        soon > 0 || noList > 0
+          ? [
+              COUNSELOR_ROSTER.clear,
+              ...(soon > 0 ? [COUNSELOR_ROSTER.soon(soon)] : []),
+              ...(noList > 0 ? [COUNSELOR_ROSTER.noList(noList)] : []),
+            ].join(' ')
+          : COUNSELOR_ROSTER.allClear,
       ],
       action: { label: 'Open the roster', to: '/app/students' },
     })
@@ -851,6 +859,11 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     // having done something about it is not.
     headline = `Nobody is past due today. What's left is reading.`
     deck = `${cap(plural(input.queueLength, 'essay'))} still ${input.queueLength === 1 ? 'waits' : 'wait'} on your eyes.`
+  } else if (soon > 0) {
+    // #145: a deadline 8 to 21 days out with work open is not "nothing has
+    // slipped", and never a win. The headline's "nothing past due" stays true.
+    headline = `${cap(plural(input.rows.length, 'student'))}, nothing past due on your desk.`
+    deck = COUNSELOR_DECK.deadlineSoon(soon)
   } else {
     headline = `${cap(plural(input.rows.length, 'student'))}, nothing past due on your desk.`
     deck = 'The queue is empty and nothing on the roster has slipped its date.'

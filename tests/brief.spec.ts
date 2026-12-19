@@ -18,11 +18,11 @@ import {
   listBalance, shortName, seasonMarker, daysBetween, SEASON_MARKERS,
   type BriefInput, type CounselorBriefInput,
 } from '../src/lib/brief'
-import { queueItemPath, type CaseloadRow, type ReviewQueueRow } from '../src/lib/caseload-signals'
+import { deadlineSoon, queueItemPath, triageFor, type CaseloadRow, type ReviewQueueRow } from '../src/lib/caseload-signals'
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK,
-  COUNSELOR_DECK, COUNSELOR_QUIET, namesAndOthers,
+  COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 import { UC_CAMPUSES, ucCampusFor } from '../src/lib/uc-facts'
@@ -1154,4 +1154,143 @@ test('#135 new comment and suggestion notifications link to the Feedback panel',
   const src = readFileSync(new URL('../src/lib/essays.ts', import.meta.url), 'utf8')
   expect(src).toMatch(/link: essayFeedbackPath\(opts\.essay\.id\)/)
   expect(src).not.toMatch(/link: `\/app\/essays\/\$\{opts\.essay\.id\}`/)
+})
+
+/* ---------------- #145: "deadline soon" on the counselor's Today ----------------
+   On main 04fd3f8 the deck said "nothing on the roster has slipped its date" and
+   added "Take the win" while a student sat 13 days from Jan 1 with nothing
+   started, and the roster lane counted no-list and quiet students "before those
+   dates arrive". One predicate, deadlineSoon(), now drives triage, deck and lane. */
+
+const DEC19 = new Date('2026-12-19T18:00:00')
+const plusDays = (n: number) => {
+  const t = new Date(DEC19)
+  t.setDate(t.getDate() + n)
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
+}
+/** Three schools, nothing started, active yesterday: Jamal in the pitch. */
+const unstarted = (id: string, name: string, due: string | null) => row({
+  workspace_id: id, student_id: `u-${id}`, student_name: name, schools_total: 3,
+  essays_total: 0, essays_not_started: 0, essays_drafting: 0, essays_in_review: 0, essays_final: 0,
+  next_deadline: due, next_deadline_title: due ? 'Northeastern University' : null,
+  last_activity_at: '2026-12-18T09:00:00Z',
+})
+/** Every essay final, no requirements: nothing open. */
+const finished = (id: string, name: string, due: string | null) => row({
+  workspace_id: id, student_id: `u-${id}`, student_name: name,
+  essays_total: 4, essays_not_started: 0, essays_drafting: 0, essays_in_review: 0, essays_final: 4,
+  next_deadline: due, next_deadline_title: due ? 'Rice University' : null,
+  last_activity_at: '2026-12-18T09:00:00Z',
+})
+const quietRow = (id: string, name: string) => ({ ...finished(id, name, null), last_activity_at: '2026-11-20T09:00:00Z' })
+const noList = (id: string, name: string) => row({
+  workspace_id: id, student_id: `u-${id}`, student_name: name, schools_total: 0,
+  essays_total: 0, essays_not_started: 0, essays_drafting: 0, essays_in_review: 0, essays_final: 0,
+  last_activity_at: '2026-12-18T09:00:00Z',
+})
+const dec19 = (rows: CaseloadRow[], over: Partial<CounselorBriefInput> = {}) =>
+  composeCounselorBrief(cbase({ rows, now: DEC19, ...over }))
+const rosterLane = (b: ReturnType<typeof composeCounselorBrief>) => {
+  const i = b.items.find((x) => x.lane === 'people')!
+  expect(i.eyebrow).toBe('The roster')
+  return i.body.join('')
+}
+
+test('#145 deadlineSoon: 8 to 21 days out with open work, and only then', () => {
+  // Hard-coded seeds, so the edges don't come from the helper under test.
+  expect(plusDays(13)).toBe('2027-01-01')
+  expect(deadlineSoon(unstarted('a', 'A A', plusDays(7)), DEC19)).toBe(false)
+  expect(deadlineSoon(unstarted('a', 'A A', plusDays(8)), DEC19)).toBe(true)
+  expect(deadlineSoon(unstarted('a', 'A A', plusDays(13)), DEC19)).toBe(true)
+  expect(deadlineSoon(unstarted('a', 'A A', plusDays(21)), DEC19)).toBe(true)
+  expect(deadlineSoon(unstarted('a', 'A A', plusDays(22)), DEC19)).toBe(false)
+  expect(deadlineSoon(unstarted('a', 'A A', null), DEC19)).toBe(false)
+  expect(deadlineSoon(finished('a', 'A A', plusDays(13)), DEC19)).toBe(false)
+  // Open requirements count as open work, as in triageFor().
+  expect(deadlineSoon({ ...finished('a', 'A A', plusDays(13)), reqs_total: 2, reqs_done: 1 }, DEC19)).toBe(true)
+})
+
+test("#145 triageFor's 'watch' deadline branch is exactly deadlineSoon", () => {
+  for (let d = -2; d <= 30; d++) {
+    for (const r of [unstarted('a', 'A A', plusDays(d)), finished('a', 'A A', plusDays(d))]) {
+      const t = triageFor(r, DEC19)
+      const watchedForDate = t.level === 'watch' && t.reasons.some((x) => /^deadline in \d+d$/.test(x))
+      expect(watchedForDate, `d=${d} essays_final=${r.essays_final}`).toBe(deadlineSoon(r, DEC19))
+    }
+  }
+})
+
+test('#145 (a) one student 13d out with nothing started: no win, the deck and lane count one', () => {
+  const b = dec19([unstarted('j', 'Jamal Carter', plusDays(13))])
+  expect(b.items.find((i) => i.lane === 'people')!.eyebrow).toBe('The roster') // not urgent: no lead
+  expect(b.deck).toBe(COUNSELOR_DECK.deadlineSoon(1))
+  expect(b.deck).not.toContain('Take the win')
+  expect(b.deck.toLowerCase()).not.toContain('slipped its date')
+  expect(rosterLane(b)).toBe(`${COUNSELOR_ROSTER.clear} ${COUNSELOR_ROSTER.soon(1)}`)
+})
+
+test('#145 the pitch roster: two soon, one no-list, one quiet — counts only the dated two', () => {
+  const b = dec19([
+    unstarted('j', 'Jamal Carter', plusDays(13)),
+    { ...unstarted('p', 'Priya Shah', plusDays(16)), essays_total: 2, essays_final: 1 },
+    noList('s', 'Sam Lee'),
+    quietRow('q', 'Quinn Park'),
+  ])
+  expect(b.deck).toBe(COUNSELOR_DECK.deadlineSoon(2))
+  expect(rosterLane(b)).toBe(`${COUNSELOR_ROSTER.clear} ${COUNSELOR_ROSTER.soon(2)} ${COUNSELOR_ROSTER.noList(1)}`)
+  // Even on a day the flourish is otherwise allowed, never "Take the win".
+  expect(`${b.headline} ${b.deck}`).not.toContain('Take the win')
+})
+
+test('#145 (b) only a quiet and a no-list student: flourish rules as before, nothing dated in the lane', () => {
+  const rows = [quietRow('q', 'Quinn Park'), noList('s', 'Sam Lee')]
+  const b = dec19(rows)
+  expect(b.deck).toContain('Take the win, Marcus.')
+  expect(b.deck).not.toContain(COUNSELOR_DECK.deadlineSoon(1))
+  expect(dec19(rows, { lastFlourishOn: todayKey(DEC19) }).deck).not.toContain('Take the win')
+  const lane = rosterLane(b)
+  expect(lane).toBe(`${COUNSELOR_ROSTER.clear} ${COUNSELOR_ROSTER.noList(1)}`)
+  for (const n of [1, 2]) expect(lane).not.toContain(COUNSELOR_ROSTER.soon(n))
+  expect(lane.toLowerCase()).not.toContain('those dates')
+})
+
+test('#145 (c) one student 13d out with no open work: the brief reads as on main', () => {
+  const b = dec19([finished('r', 'Rosa Diaz', plusDays(13))])
+  // Pinned to main's words on purpose: done 5(c) is "identical to main".
+  expect(b.headline).toBe('One student, nothing past due on your desk.')
+  expect(b.deck).toBe('The queue is empty and nothing on the roster has slipped its date. Take the win, Marcus.')
+  expect(rosterLane(b)).toBe(COUNSELOR_ROSTER.allClear)
+})
+
+test('#145 invariant: the lane and deck count exactly the deadlineSoon students, on every roster', () => {
+  const pool = [
+    unstarted('a', 'A A', plusDays(9)), unstarted('b', 'B B', plusDays(21)), unstarted('c', 'C C', plusDays(22)),
+    finished('d', 'D D', plusDays(12)), noList('e', 'E E'), quietRow('f', 'F F'), unstarted('g', 'G G', null),
+  ]
+  for (let mask = 1; mask < 1 << pool.length; mask++) {
+    const rows = pool.filter((_, k) => mask & (1 << k))
+    const b = dec19(rows)
+    const soon = rows.filter((r) => deadlineSoon(r, DEC19)).length
+    const lane = rosterLane(b)
+    for (let n = 1; n <= pool.length; n++) {
+      expect(lane.includes(COUNSELOR_ROSTER.soon(n)), `mask=${mask} n=${n}`).toBe(n === soon)
+    }
+    if (soon > 0) {
+      expect(b.deck).toBe(COUNSELOR_DECK.deadlineSoon(soon))
+    } else {
+      for (let n = 1; n <= pool.length; n++) expect(b.deck).not.toContain(COUNSELOR_DECK.deadlineSoon(n))
+    }
+  }
+})
+
+test('#145 brief.ts has no inline 21-day test of its own', async () => {
+  const { readFileSync } = await import('node:fs')
+  const whole = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
+  // The counselor edition only: the student brief's relDay() wording is not triage.
+  const src = whole.slice(whole.indexOf('export function composeCounselorBrief'), whole.indexOf('function messageAlt'))
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+  expect(src.length).toBeGreaterThan(1000)
+  expect(src.match(/[<>]=?\s*2[12]\b/g)).toBeNull()
+  expect(src.match(/deadlineSoon\(/g)?.length ?? 0).toBeGreaterThanOrEqual(1)
 })

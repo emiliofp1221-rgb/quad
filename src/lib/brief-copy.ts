@@ -328,6 +328,22 @@ export const COUNSELOR_DECK = {
   // #109: one calm student is "the other student", never "the other one student".
   othersMoving: (calm: number) =>
     calm === 1 ? 'the other student is moving without you' : `the other ${plural(calm, 'student')} are moving without you`,
+  // #145: no lead, empty queue, n students with a deadline soon. Replaces the
+  // "nothing on the roster has slipped its date" deck; no flourish follows it.
+  deadlineSoon: (n: number) =>
+    `Your queue is clear. ${cap(plural(n, 'student'))} ${n === 1 ? 'has' : 'have'} a deadline in the next three weeks and work still to do.`,
+} as const
+
+/* The roster lane on the counselor's Today when no student leads (#145).
+   `soon` counts only deadline-soon students; `noList` counts students with no
+   schools. Quiet students get no words here: "The quiet" item names them. */
+export const COUNSELOR_ROSTER = {
+  clear: 'Nothing is past due.',
+  allClear: 'Nothing is past due across the roster.',
+  soon: (n: number) =>
+    `${cap(plural(n, 'student'))} ${n === 1 ? 'is' : 'are'} worth a look before their ${n === 1 ? 'deadline arrives' : 'deadlines arrive'}.`,
+  noList: (n: number) =>
+    `${cap(plural(n, 'student'))} ${n === 1 ? 'has' : 'have'} no schools on their ${n === 1 ? 'list' : 'lists'} yet.`,
 } as const
 
 /* The counselor headline when a student leads (#109). The deadline title keeps
