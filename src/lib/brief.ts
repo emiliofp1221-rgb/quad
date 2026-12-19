@@ -494,9 +494,7 @@ export function composeBrief(input: BriefInput): Brief {
   if (comments.length > 0 && topPerson) {
     const total = comments.length
     headline = `${headlineName(topPerson[0])} read your writing. ${PEOPLE_COMMENTS.waiting(total)}`
-    deck = liveItems > 1
-      ? `Answer them tonight and the draft can move. ${cap(spell(liveItems - 1))} other ${liveItems - 1 === 1 ? 'thing is' : 'things are'} worth a look; the rest can wait.`
-      : 'Nothing else needs you today.'
+    deck = PEOPLE_COMMENTS.deck(total, liveItems - 1)
   } else if (overdue.length > 0) {
     const o = overdue[0]
     headline = overdue.length > 1
