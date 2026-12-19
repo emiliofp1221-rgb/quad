@@ -12,7 +12,7 @@ import { fmtAgo, fmtDate } from '../../lib/utils'
 import {
   BriefBlock, BriefHead, BriefIndex, BriefItemBlock, lastFlourishOn, rememberFlourish,
 } from './BriefParts'
-import type { Comment, Decision, Essay, ListSchool, Requirement, Task } from '../../lib/types'
+import type { Comment, Decision, Essay, ListSchool, Requirement } from '../../lib/types'
 
 /* The student's edition.
 
@@ -52,7 +52,6 @@ export default function Dashboard() {
   )
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [reqs, setReqs] = useState<Requirement[]>([])
-  const [tasks, setTasks] = useState<Task[]>([])
   const [essays, setEssays] = useState<Essay[]>([])
   const [dated, setDated] = useState<DatedItem[]>([])
   const [comments, setComments] = useState<Comment[]>([])
@@ -66,10 +65,11 @@ export default function Dashboard() {
   const load = useCallback(async () => {
     if (!wsId) return
     const seeEssays = canView('essays')
-    const [ls, rq, tk, es, cm, rr, sg, dt, dc] = await Promise.all([
+    // No tasks query of its own (#130): no brief sentence reads the task
+    // list; dated tasks reach Today through fetchDatedItems.
+    const [ls, rq, es, cm, rr, sg, dt, dc] = await Promise.all([
       supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
       supabase.from('requirements').select('*').eq('workspace_id', wsId),
-      supabase.from('tasks').select('*').eq('workspace_id', wsId),
       seeEssays
         ? supabase.from('essays').select('*').eq('workspace_id', wsId)
         : Promise.resolve({ data: [] }),
@@ -105,7 +105,6 @@ export default function Dashboard() {
     ])
     setSchools((ls.data as ListSchool[]) ?? [])
     setReqs((rq.data as Requirement[]) ?? [])
-    setTasks((tk.data as Task[]) ?? [])
     setEssays((es.data as Essay[]) ?? [])
     setComments((cm.data as Comment[]) ?? [])
     setAsks((rr.data as AskRow[]) ?? [])
@@ -171,8 +170,6 @@ export default function Dashboard() {
       composeBrief({
         firstName,
         schools,
-        requirements: reqs,
-        tasks,
         essays,
         dated,
         incomingComments: incoming,
@@ -180,10 +177,11 @@ export default function Dashboard() {
         incomingAsks,
         othersInWorkspace,
         userId: uid ?? 'anon',
+        now: new Date(),
         lastFlourishOn: uid ? lastFlourishOn(uid) : null,
         gradYear: workspace?.grad_year ?? null,
       }),
-    [firstName, schools, reqs, tasks, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year],
+    [firstName, schools, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year],
   )
 
   // Record the day a flourish fired so the rare line never lands twice running.

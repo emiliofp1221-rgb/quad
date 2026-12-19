@@ -204,7 +204,7 @@ test.describe('signals read the student-only time', () => {
   test('the brief: a silent student whose counselor commented is "not started"; one who only chatted is not', () => {
     const silent = row(CARA_WS, CARA_ID, 'Cara Quadtest', { last_activity_at: daysAgo(0) })
     const [chatted] = withStudentChat([BEN], CHAT)
-    const brief = composeCounselorBrief({ counselorFirstName: "Quadtest", rows: [chatted, silent], queueLength: 0, askedOfMe: 0, userId: USER_ID, now })
+    const brief = composeCounselorBrief({ counselorFirstName: "Quadtest", rows: [chatted, silent], queueLength: 0, firstInQueue: null, userId: USER_ID, now, lastFlourishOn: null })
     const text = JSON.stringify(brief)
     expect(text).toContain(COUNSELOR_QUIET.notStarted('Cara', 1))
     expect(text).not.toContain(COUNSELOR_QUIET.notStarted('Ben and Cara', 2))
