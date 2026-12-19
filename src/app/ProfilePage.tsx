@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDown,
@@ -29,7 +29,7 @@ import {
   formatTotalTime,
   satSuperscore,
 } from '../lib/profile'
-import { SAT_SECTION_LABELS } from '../lib/sat-copy'
+import { SAT_SECTION_LABELS, TEST_SCORE_RANGES, testScoreError } from '../lib/sat-copy'
 import {
   AG_AREAS, COMMON_APP_ACTIVITY_SLOTS, UC_ACTIVITY_CATEGORIES, UC_ACTIVITY_SLOTS,
   UC_HONORS_CAP_TOTAL, UC_MIN_GPA_NONRESIDENT, UC_MIN_GPA_RESIDENT,
@@ -232,9 +232,27 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
   const [saving, setSaving] = useState(false)
 
   const num = (v: string) => (v.trim() === '' ? null : Number(v))
+  // Field errors under each score box (#148): the browser never enforces
+  // min/max here, because Add is a button, not a form submit.
+  const [s1Error, setS1Error] = useState<string | null>(null)
+  const [s2Error, setS2Error] = useState<string | null>(null)
+  const [errorSeq, setErrorSeq] = useState(0)
+  const s1Ref = useRef<HTMLInputElement>(null)
+  const s2Ref = useRef<HTMLInputElement>(null)
+  const s1ErrorId = useId()
+  const s2ErrorId = useId()
 
   async function save() {
     if (!wsId || saving) return
+    const e1 = testScoreError(kind, s1, s1Ref.current?.validity.badInput)
+    const e2 = kind === 'sat' ? testScoreError(kind, s2, s2Ref.current?.validity.badInput) : null
+    if (e1 || e2) {
+      setS1Error(e1)
+      setS2Error(e2)
+      setErrorSeq((n) => n + 1)
+      ;(e1 ? s1Ref : s2Ref).current?.focus()
+      return
+    }
     if (kind === 'ap' && !subject.trim() && !planned) {
       toast('Add the AP subject', 'error')
       return
@@ -261,7 +279,7 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
 
   const s1Label =
     kind === 'sat' ? SAT_SECTION_LABELS.readingWriting : kind === 'act' ? 'Composite' : kind === 'psat' ? 'Total' : 'Score (1–5)'
-  const s1Max = kind === 'sat' ? 800 : kind === 'act' ? 36 : kind === 'psat' ? 1520 : 5
+  const range = TEST_SCORE_RANGES[kind]
 
   return (
     <Dialog
@@ -280,7 +298,15 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
     >
       <label className="field">
         <span className="field-label">Test</span>
-        <select className="select" value={kind} onChange={(e) => setKind(e.target.value as TestKind)}>
+        <select
+          className="select"
+          value={kind}
+          onChange={(e) => {
+            setKind(e.target.value as TestKind)
+            setS1Error(null)
+            setS2Error(null)
+          }}
+        >
           <option value="sat">SAT</option>
           <option value="act">ACT</option>
           <option value="ap">AP</option>
@@ -300,29 +326,35 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
         </label>
       )}
       <div className="u-row" style={{ gap: 12, flexWrap: 'wrap' }}>
-        <label className="field" style={{ width: 130 }}>
-          <span className="field-label">{s1Label}</span>
-          <input
-            className="input u-tabular"
-            type="number"
-            min={0}
-            max={s1Max}
-            value={s1}
-            onChange={(e) => setS1(e.target.value)}
-          />
-        </label>
+        <ScoreBox
+          label={s1Label}
+          min={range.min}
+          max={range.max}
+          value={s1}
+          onChange={(v) => {
+            setS1(v)
+            setS1Error(null)
+          }}
+          inputRef={s1Ref}
+          error={s1Error}
+          errorId={s1ErrorId}
+          errorSeq={errorSeq}
+        />
         {kind === 'sat' && (
-          <label className="field" style={{ width: 130 }}>
-            <span className="field-label">{SAT_SECTION_LABELS.math}</span>
-            <input
-              className="input u-tabular"
-              type="number"
-              min={0}
-              max={800}
-              value={s2}
-              onChange={(e) => setS2(e.target.value)}
-            />
-          </label>
+          <ScoreBox
+            label={SAT_SECTION_LABELS.math}
+            min={range.min}
+            max={range.max}
+            value={s2}
+            onChange={(v) => {
+              setS2(v)
+              setS2Error(null)
+            }}
+            inputRef={s2Ref}
+            error={s2Error}
+            errorId={s2ErrorId}
+            errorSeq={errorSeq}
+          />
         )}
         <label className="field" style={{ width: 170 }}>
           <span className="field-label">{planned ? 'Test date (planned)' : 'Test date'}</span>
@@ -340,6 +372,48 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
         </p>
       )}
     </Dialog>
+  )
+}
+
+/**
+ * One score box with its field error under it (the a11y field-error pattern:
+ * an always-present role="alert", re-keyed per press, so a repeat is heard).
+ * The label wraps only the name and the input, so the error is not part of
+ * the box's name; aria-describedby reads it instead.
+ */
+function ScoreBox({
+  label, min, max, value, onChange, inputRef, error, errorId, errorSeq,
+}: {
+  label: string
+  min: number
+  max: number
+  value: string
+  onChange: (v: string) => void
+  inputRef: RefObject<HTMLInputElement | null>
+  error: string | null
+  errorId: string
+  errorSeq: number
+}) {
+  return (
+    <div className="field" style={{ width: 130 }}>
+      <label className="field">
+        <span className="field-label">{label}</span>
+        <input
+          ref={inputRef}
+          className="input u-tabular"
+          type="number"
+          min={min}
+          max={max}
+          value={value}
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={error ? errorId : undefined}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </label>
+      <span id={errorId} role="alert" className={error ? 'field-error' : 'visually-hidden'}>
+        {error && <span key={errorSeq}>{error}</span>}
+      </span>
+    </div>
   )
 }
 
