@@ -666,6 +666,107 @@ export default function MaterialsPage() {
         </div>
       )}
 
+      {canView('docs') && (
+        <>
+          <div className="u-spread" style={{ margin: '30px 0 12px' }}>
+            <h2 className="section-title rule-head-h" style={{ margin: 0 }}>
+              <FolderOpen className="inline-icon" style={{ width: 16, height: 16, verticalAlign: '-2px', color: 'var(--gold-deep)' }} /> Document vault
+            </h2>
+            {docEditable && (
+              <span className="u-row">
+                {/* A real button opens the hidden picker, so the control is in the
+                    tab order and Enter/Space work (#134). aria-disabled, not
+                    disabled, while busy: focus stays put and a second press is a no-op. */}
+                <button
+                  type="button"
+                  className={cls('btn btn-secondary btn-sm', uploading && 'is-busy')}
+                  aria-disabled={uploading || undefined}
+                  onClick={() => {
+                    if (uploading) return
+                    fileInputRef.current?.click()
+                  }}
+                >
+                  <Upload /> {uploading ? 'Uploading…' : 'Upload file'}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  hidden
+                  tabIndex={-1}
+                  accept={VAULT_ACCEPT}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0]
+                    if (f) uploadFile(f)
+                    e.target.value = ''
+                  }}
+                />
+                <button className="btn btn-ghost btn-sm" onClick={() => setLinkDialog(true)}>
+                  <Link2 /> Add link
+                </button>
+              </span>
+            )}
+          </div>
+
+          {docs.length === 0 ? (
+            <EmptyState icon={<FileText />} title="The vault is empty">
+              Transcripts, résumé, brag sheet, test reports — stored once, shared with
+              exactly who needs them.
+            </EmptyState>
+          ) : (
+            <div className="card table-scroll">
+              <table className="table table-hover">
+                <thead>
+                  <tr>
+                    <th>Document</th>
+                    <th>Added</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id} onClick={() => openDoc(d)}>
+                      <td>
+                        <span className="u-row" style={{ gap: 8 }}>
+                          {d.url ? <Link2 style={{ width: 14, height: 14, color: 'var(--ink-3)' }} /> : <FileText style={{ width: 14, height: 14, color: 'var(--ink-3)' }} />}
+                          <strong>{d.name}</strong>
+                        </span>
+                      </td>
+                      <td className="u-sm u-muted">{fmtAgo(d.created_at)}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <span className="u-row" style={{ justifyContent: 'flex-end', gap: 2 }}>
+                          <button
+                            className="btn-icon"
+                            aria-label={DOCUMENT_ROW_NAMES.open(d.name)}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              openDoc(d)
+                            }}
+                          >
+                            <Download />
+                          </button>
+                          {docEditable && (
+                            <button
+                              className="btn-icon"
+                              aria-label={DOCUMENT_ROW_NAMES.remove(d.name)}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                removeDoc(d)
+                              }}
+                            >
+                              <Trash2 />
+                            </button>
+                          )}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
       <div className="u-spread" style={{ margin: '30px 0 4px' }}>
         <h2 className="section-title rule-head-h" style={{ margin: 0 }}>
           <Sparkles className="inline-icon" style={{ width: 16, height: 16, verticalAlign: '-2px', color: 'var(--moss)' }} /> Brag sheets
@@ -779,107 +880,6 @@ export default function MaterialsPage() {
             </div>
           </>
         )
-      )}
-
-      {canView('docs') && (
-        <>
-          <div className="u-spread" style={{ margin: '30px 0 12px' }}>
-            <h2 className="section-title rule-head-h" style={{ margin: 0 }}>
-              <FolderOpen className="inline-icon" style={{ width: 16, height: 16, verticalAlign: '-2px', color: 'var(--gold-deep)' }} /> Document vault
-            </h2>
-            {docEditable && (
-              <span className="u-row">
-                {/* A real button opens the hidden picker, so the control is in the
-                    tab order and Enter/Space work (#134). aria-disabled, not
-                    disabled, while busy: focus stays put and a second press is a no-op. */}
-                <button
-                  type="button"
-                  className={cls('btn btn-secondary btn-sm', uploading && 'is-busy')}
-                  aria-disabled={uploading || undefined}
-                  onClick={() => {
-                    if (uploading) return
-                    fileInputRef.current?.click()
-                  }}
-                >
-                  <Upload /> {uploading ? 'Uploading…' : 'Upload file'}
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  hidden
-                  tabIndex={-1}
-                  accept={VAULT_ACCEPT}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0]
-                    if (f) uploadFile(f)
-                    e.target.value = ''
-                  }}
-                />
-                <button className="btn btn-ghost btn-sm" onClick={() => setLinkDialog(true)}>
-                  <Link2 /> Add link
-                </button>
-              </span>
-            )}
-          </div>
-
-          {docs.length === 0 ? (
-            <EmptyState icon={<FileText />} title="The vault is empty">
-              Transcripts, résumé, brag sheet, test reports — stored once, shared with
-              exactly who needs them.
-            </EmptyState>
-          ) : (
-            <div className="card table-scroll">
-              <table className="table table-hover">
-                <thead>
-                  <tr>
-                    <th>Document</th>
-                    <th>Added</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {docs.map((d) => (
-                    <tr key={d.id} onClick={() => openDoc(d)}>
-                      <td>
-                        <span className="u-row" style={{ gap: 8 }}>
-                          {d.url ? <Link2 style={{ width: 14, height: 14, color: 'var(--ink-3)' }} /> : <FileText style={{ width: 14, height: 14, color: 'var(--ink-3)' }} />}
-                          <strong>{d.name}</strong>
-                        </span>
-                      </td>
-                      <td className="u-sm u-muted">{fmtAgo(d.created_at)}</td>
-                      <td style={{ textAlign: 'right' }}>
-                        <span className="u-row" style={{ justifyContent: 'flex-end', gap: 2 }}>
-                          <button
-                            className="btn-icon"
-                            aria-label={DOCUMENT_ROW_NAMES.open(d.name)}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              openDoc(d)
-                            }}
-                          >
-                            <Download />
-                          </button>
-                          {docEditable && (
-                            <button
-                              className="btn-icon"
-                              aria-label={DOCUMENT_ROW_NAMES.remove(d.name)}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                removeDoc(d)
-                              }}
-                            >
-                              <Trash2 />
-                            </button>
-                          )}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
       )}
 
       {dialog && <RecommenderDialog rec={dialog.rec} schools={schools} onClose={() => setDialog(null)} />}
