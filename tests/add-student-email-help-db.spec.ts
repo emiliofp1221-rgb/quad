@@ -122,6 +122,7 @@ test.describe('#139 words stay inside what the code does', () => {
   test('emailHelp says no email is sent and claims no pre-fill, sign-up or search', () => {
     const w = ADD_STUDENT_COPY.emailHelp
     expect(w).toMatch(/won.t email/i)
+    expect(w, 'voice rule: curly apostrophes').not.toContain("'")
     for (const banned of [/pre-?fill/i, /sign[- ]?up/i, /search/i, /roster/i, /caseload/i]) {
       expect(w, String(banned)).not.toMatch(banned)
     }
