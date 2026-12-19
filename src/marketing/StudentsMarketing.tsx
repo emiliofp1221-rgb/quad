@@ -16,6 +16,10 @@ import {
 } from 'lucide-react'
 import { QuadScene } from './QuadScene'
 import { useReveal } from './useReveal'
+import { PEOPLE_COMMENTS } from '../lib/brief-copy'
+
+/** The Today mock's case (#136): it renders the same words the real Today does. */
+const MOCK_FEEDBACK = { name: 'Ms. Rivera', fromRivera: 6, total: 8 } as const
 
 /**
  * For students — rebuilt on the Morning Brief (v0.27.0).
@@ -93,7 +97,7 @@ const SPOTS: Spot[] = [
     place: 'The Bulletin Board',
     title: 'Everyone stays in the loop',
     blurb:
-      'A notification when someone answers you, and a team thread plus direct messages for everything that is not a note on a draft. Chat is open to everyone in the workspace — even an observer who cannot change a thing.',
+      'A notification when someone answers you, and a team thread plus direct messages for everything that isn’t feedback on a draft. Chat is open to everyone in the workspace — even an observer who cannot change a thing.',
     icon: <Bell />,
     mock: 'loop',
   },
@@ -278,7 +282,7 @@ function Mock({ kind }: { kind: Spot['mock'] }) {
               B
             </span>
             <span>
-              <strong>Aunt Betty</strong> left a note on your Common App draft
+              <strong>Aunt Betty</strong> left feedback on your Common App draft
             </span>
             <span className="meta">1d</span>
           </div>
@@ -485,7 +489,9 @@ export default function StudentsMarketing() {
                 <span>Tuesday, October 14, 2026 — busy but fair</span>
                 <span className="season">Early Decision in eleven days</span>
               </div>
-              <p className="brief-headline">Ms. Rivera read your writing. Six notes waiting.</p>
+              <p className="brief-headline">
+                Ms. Rivera read your writing. {PEOPLE_COMMENTS.waiting(MOCK_FEEDBACK.total)}
+              </p>
               <p className="brief-deck">
                 Answer them tonight and the draft can move. Two other things are worth a
                 look; the rest can wait.
@@ -495,12 +501,12 @@ export default function StudentsMarketing() {
                 <div className="brief-item">
                   <div className="eyebrow">1 — Your people</div>
                   <p>
-                    Ms. Rivera left six notes on your writing, and two others are waiting
-                    too. It stays your call either way — reading them is not agreeing with
-                    them.
+                    {PEOPLE_COMMENTS.left(MOCK_FEEDBACK.name, MOCK_FEEDBACK.fromRivera)}
+                    {PEOPLE_COMMENTS.others(MOCK_FEEDBACK.total - MOCK_FEEDBACK.fromRivera)}. It
+                    stays your call either way — {PEOPLE_COMMENTS.notAgreeing(MOCK_FEEDBACK.total)}
                   </p>
                   <div className="act">
-                    <span className="btn btn-accent ed-static">Read the notes</span>
+                    <span className="btn btn-accent ed-static">{PEOPLE_COMMENTS.action}</span>
                     <span className="ed-flatlink">Open messages</span>
                   </div>
                 </div>
@@ -687,7 +693,7 @@ export default function StudentsMarketing() {
             Quad is not an AI essay coach. It never writes, rewrites or polishes a word for
             you — there is no model call anywhere in the product. The only help comes from
             real people you chose, working in the margins of your draft: highlighting a
-            sentence, leaving a note, suggesting a rewrite. Your voice stays yours, and the
+            sentence, leaving a comment, suggesting a rewrite. Your voice stays yours, and the
             keyboard stays yours.
           </p>
 
