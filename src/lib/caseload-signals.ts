@@ -139,6 +139,23 @@ export function studentChatPath(wsId: string): string {
   return `/app/students/${wsId}/chat`
 }
 
+/** One row of student_unread_dm_counts() (#129): unread messages the student
+    sent the caller in their direct thread, per workspace. */
+export interface StudentUnreadRow { workspace_id: string; unread: number }
+
+/** Today's "Unread messages" rows (#129): advised students with a count above
+    0, joined to the caseload by workspace (a count with no caseload row is
+    dropped), most unread first, then by name A–Z. */
+export function unreadStudents(
+  rows: { workspace_id: string; student_name: string | null }[],
+  counts: ReadonlyMap<string, number>,
+): { workspace_id: string; student_name: string | null; unread: number }[] {
+  return rows
+    .map((r) => ({ workspace_id: r.workspace_id, student_name: r.student_name, unread: counts.get(r.workspace_id) ?? 0 }))
+    .filter((r) => r.unread > 0)
+    .sort((a, b) => b.unread - a.unread || (a.student_name ?? '').localeCompare(b.student_name ?? ''))
+}
+
 /** One student's Decisions (#121). Same guard as studentChatPath: a member
     wsId is adopted, then the route forwards to /app/decisions. */
 export function studentDecisionsPath(wsId: string): string {

@@ -12,6 +12,7 @@ import { useWorkspace } from '../../lib/workspace-context'
 import {
   fetchCaseload,
   fetchReviewQueue,
+  fetchStudentUnread,
   readinessPct,
   tracksRequirements,
   essayProgress,
@@ -59,6 +60,35 @@ export function useCaseload() {
   }, [load, membershipsReady, versions.roster])
 
   return { rows, loading, error, reload: load }
+}
+
+/** Each advised student's unread messages to the caller (#129): ONE call for
+    every workspace, fetched on mount (Today remounts on every navigation, so
+    coming back from Messages refreshes it) and when the roster changes. No
+    realtime. `failed` is kept apart from "none", so Today never says nobody
+    wrote when it couldn't check. */
+export function useStudentUnread() {
+  const { versions, membershipsReady } = useWorkspace()
+  const [counts, setCounts] = useState<Map<string, number>>(() => new Map())
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      setCounts(await fetchStudentUnread())
+      setFailed(false)
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (membershipsReady) load()
+  }, [load, membershipsReady, versions.roster])
+
+  return { counts, loading, failed }
 }
 
 export function useReviewQueue() {
