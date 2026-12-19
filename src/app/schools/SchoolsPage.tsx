@@ -46,7 +46,7 @@ import { logActivity, notifyUsers } from '../../lib/activity'
 import { listBalance as balanceCounts } from '../../lib/brief'
 import { andList, cap, plural } from '../../lib/brief-copy'
 import { cls, fmtDate, fmtPct } from '../../lib/utils'
-import { SCHOOL_RESULT_STAT_LABELS } from '../../lib/school-copy'
+import { SCHOOL_NO_MATCH_HINT, SCHOOL_RESULT_STAT_LABELS } from '../../lib/school-copy'
 import { Dialog, EmptyState, Menu, useToast } from '../../components/ui'
 import { StickerCost } from '../../components/StickerCost'
 import type {
@@ -238,6 +238,8 @@ export function SchoolPickerDialog({
         {searched && results.length === 0 && (
           <p className="u-sm u-muted" style={{ padding: '10px 2px' }}>
             No catalog match for “{q.trim()}”.
+            <br />
+            {SCHOOL_NO_MATCH_HINT}
           </p>
         )}
         {q.trim().length >= 2 && (

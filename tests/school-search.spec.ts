@@ -25,6 +25,7 @@ import {
   fetchCatalogCandidates,
   searchCatalog,
 } from '../src/lib/catalog-search'
+import { SCHOOL_NO_MATCH_HINT } from '../src/lib/school-copy'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -102,19 +103,29 @@ const user = {
   created_at: NOW,
 }
 const profile = { id: USER_ID, name: 'Search Tester', email: EMAIL, role_hint: 'student', onboarded: true, created_at: NOW }
-const membership = {
+const OTHER_OWNER_ID = '00000000-0000-4000-8000-000000000143'
+/** 'add': the student owns the list. 'suggest' (#143): a counselor who may comment on it, not edit it. */
+const membershipFor = (mode: 'add' | 'suggest') => ({
   workspace_id: WS_ID,
   user_id: USER_ID,
-  role: 'owner',
-  perms: {},
+  role: mode === 'add' ? 'owner' : 'advisor',
+  perms: mode === 'add' ? {} : { schools: 'comment' },
   created_at: NOW,
   profile,
-  workspace: { id: WS_ID, name: 'Search Test', owner_id: USER_ID, grad_year: 2027, home_state: null, created_at: NOW },
-}
+  workspace: {
+    id: WS_ID,
+    name: 'Search Test',
+    owner_id: mode === 'add' ? USER_ID : OTHER_OWNER_ID,
+    grad_year: 2027,
+    home_state: null,
+    created_at: NOW,
+  },
+})
 const json = (route: Route, body: unknown, status = 200, headers: Record<string, string> = {}) =>
   route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) })
 
-async function openAddSchool(page: Page) {
+async function openAddSchool(page: Page, mode: 'add' | 'suggest' = 'add') {
+  const membership = membershipFor(mode)
   const catalogRequests: string[] = []
   await page.route('**/auth/v1/**', (route) => {
     const url = route.request().url()
@@ -156,7 +167,9 @@ async function openAddSchool(page: Page) {
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL(/\/app/)
   await page.goto('/app/schools')
-  await page.getByRole('button', { name: 'Add your first school' }).click()
+  if (mode === 'add') await page.getByRole('button', { name: 'Add your first school' }).click()
+  else await page.getByRole('button', { name: /Suggest/ }).first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
   return catalogRequests
 }
 
@@ -235,6 +248,52 @@ test.describe('Add a school, full catalog behind a fake PostgREST', () => {
       expect(await results.locator(':scope > button.school-result:not(.custom)').count(), term).toBe(shown.length)
     }
   })
+})
+
+/* ---------- the no-match hint (#143) ---------- */
+
+test.describe('no catalog match: the full-name hint (#143)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+  })
+
+  for (const mode of ['add', 'suggest'] as const) {
+    test(`${mode} mode: a no-match query shows the hint right under the no-match line, then the unchanged custom button`, async ({ page }) => {
+      const requests = await openAddSchool(page, mode)
+      await search(page, requests, 'zzqx')
+      const results = page.locator('.school-results')
+      const kids = results.locator(':scope > *')
+      // Exactly: the no-match block, then the custom-school button. No result rows.
+      await expect(kids).toHaveCount(2)
+      const block = kids.first()
+      await expect(block).toContainText('zzqx')
+      // The hint is the copy constant, inside the same block as the no-match line.
+      await expect(block).toContainText(SCHOOL_NO_MATCH_HINT)
+      await expect(results.getByText(SCHOOL_NO_MATCH_HINT)).toHaveCount(1)
+      // Plain text: not a live region, nothing focusable added.
+      expect(await block.evaluate((el) => el.closest('[aria-live],[role="alert"],[role="status"]') === null)).toBe(true)
+      expect(await block.locator('a,button,input,[tabindex]').count()).toBe(0)
+      // The custom button keeps its place (last, right after the block) and its label.
+      const custom = kids.last()
+      await expect(custom).toHaveClass(/\bcustom\b/)
+      await expect(custom).toHaveText(mode === 'add' ? 'Add “zzqx” as a custom school' : 'Suggest “zzqx”')
+      // Keyboard order is unchanged: the search field, (suggest: the note field,) then the custom button.
+      await searchBox(page).focus()
+      if (mode === 'suggest') {
+        await page.keyboard.press('Tab')
+        await expect(page.getByRole('dialog').getByPlaceholder('Why this school? (optional note)')).toBeFocused()
+      }
+      await page.keyboard.press('Tab')
+      await expect(custom).toBeFocused()
+    })
+
+    test(`${mode} mode: a matching query ("UCLA") shows no hint`, async ({ page }) => {
+      const requests = await openAddSchool(page, mode)
+      await search(page, requests, 'UCLA')
+      await expect(resultNames(page).first()).toHaveText('University of California Los Angeles')
+      await expect(page.getByRole('dialog').getByText(SCHOOL_NO_MATCH_HINT)).toHaveCount(0)
+    })
+  }
 })
 
 /* ---------- the invariant, for every catalog name, on the local database ---------- */

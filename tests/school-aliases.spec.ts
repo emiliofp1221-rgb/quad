@@ -12,7 +12,9 @@
  *  3. no path where an alias row is lost to the 120-row cut: the other requests
  *     can return 120 unrelated rows and the alias rows still come first;
  *  4. a query that is not an alias gives the same rows in the same order as
- *     before #62 (snapshots taken on main b368d4a).
+ *     before #62 (snapshots taken on main b368d4a);
+ *  5. CSULB (#143), the one alias a tester pass saw missed twice, puts Cal
+ *     State Long Beach first; it is the only alias #143 adds (26 in all).
  *
  * The app's real supabase-js client runs against a fake PostgREST (a custom
  * fetch) that applies the filters, order and limit the app sends to the real
@@ -99,6 +101,7 @@ const UCLA = 'University of California Los Angeles'
 const USC_SOUTHERN = 'University of Southern California'
 const USC_CAROLINA = 'University of South Carolina'
 const SJSU = 'San Jose State University'
+const CSULB = 'California State University-Long Beach'
 
 test.describe('SCHOOL_ALIASES against the seeded catalog', () => {
   test('every alias unitid is in the catalog CSV under the name written beside it', () => {
@@ -116,7 +119,9 @@ test.describe('SCHOOL_ALIASES against the seeded catalog', () => {
 
   test('the list stays small, unique, and every entry has a source note', () => {
     expect(SCHOOL_ALIASES.length).toBeGreaterThan(0)
-    expect(SCHOOL_ALIASES.length).toBeLessThanOrEqual(25)
+    // #62 capped the list at about 25; #143 added CSULB, the 26th. Growing it
+    // further needs a tester pass that saw the miss (the rule above SCHOOL_ALIASES).
+    expect(SCHOOL_ALIASES.length).toBeLessThanOrEqual(26)
     const keys = SCHOOL_ALIASES.map((a) => a.alias.trim().toLowerCase())
     expect(new Set(keys).size).toBe(keys.length)
     for (const a of SCHOOL_ALIASES) {
@@ -142,6 +147,26 @@ test.describe('short names, real catalog behind a fake PostgREST', () => {
 
   test('"SJSU" puts San Jose State University first', async () => {
     expect((await names('SJSU'))[0]).toBe(SJSU)
+  })
+
+  test('"CSULB" (#143), any case, outer spaces ignored, puts Cal State Long Beach (110583) first', async () => {
+    // Hard-coded from the seed, not from SCHOOL_ALIASES, so a drifted alias row fails here too.
+    const seed = CATALOG.find((r) => r.unitid === '110583')
+    expect(seed?.name).toBe(CSULB)
+    const entry = SCHOOL_ALIASES.find((a) => a.alias === 'CSULB')
+    expect(entry?.schools).toEqual([{ unitid: '110583', name: CSULB }])
+    expect(entry?.source).toContain('#143')
+    for (const term of ['CSULB', 'csulb', '  CsuLb ']) {
+      const log: URL[] = []
+      expect((await names(term, log))[0], JSON.stringify(term)).toBe(CSULB)
+      expect(log.some((u) => u.searchParams.get('unitid')?.includes('110583')), term).toBe(true)
+    }
+  })
+
+  test('#143 adds CSULB and no other alias: no other Cal State short name is listed', async () => {
+    const aliases = SCHOOL_ALIASES.map((a) => a.alias)
+    expect(aliases.length).toBe(26)
+    for (const unseen of ['CSUF', 'CSUN', 'CSULA', 'CPP', 'CSUS', 'CSUEB']) expect(aliases, unseen).not.toContain(unseen)
   })
 
   test('only the whole query is an alias: "UCL" and "UCLA Extension" do not jump UCLA to the top', async () => {
