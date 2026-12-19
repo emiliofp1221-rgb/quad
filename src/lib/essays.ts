@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { logActivity, notifyUsers } from './activity'
+import { essayFeedbackPath } from './essay-links'
 import { wordCount } from './utils'
 import type { Comment, Essay, EssayDraft } from './types'
 
@@ -152,7 +153,7 @@ export async function postEssayComment(opts: {
         ? `${opts.authorName} suggested an edit on “${opts.essay.title}”`
         : `${opts.authorName} commented on “${opts.essay.title}”`,
       body: opts.body.length > 90 ? opts.body.slice(0, 90) + '…' : opts.body,
-      link: `/app/essays/${opts.essay.id}`,
+      link: essayFeedbackPath(opts.essay.id),
     })
     if (opts.logToFeed !== false) {
       logActivity({

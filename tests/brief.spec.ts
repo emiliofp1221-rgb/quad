@@ -1111,3 +1111,47 @@ test('#112 The list names unsorted schools with a single "and"', () => {
     expect(tail.startsWith(n === 1 ? 'is still unsorted. Placing it ' : 'are still unsorted. Placing them ')).toBe(true)
   }
 })
+
+/* ---------------- #135: Today calls essay comments "comments" ----------------
+   "Notes" is a nav page and a section on the essay page, so Today's people lane
+   and headline must not call the comments waiting on an essay "notes". The
+   action opens the essay at its Feedback panel (#feedback). */
+
+test('#135 the people lane and headline name comments with PEOPLE_COMMENTS, and link to #feedback', async () => {
+  const { PEOPLE_COMMENTS } = await import('../src/lib/brief-copy')
+  const { essayFeedbackPath } = await import('../src/lib/essay-links')
+  for (const n of [1, 3]) {
+    const b = composeBrief(base({
+      essays: [essay({ id: 'e1' })],
+      incomingComments: Array.from({ length: n }, () => ({ essayId: 'e1', author: 'Ms. Rivera', body: 'x', at: '' })),
+    }))
+    const people = b.items.find((i) => i.lane === 'people')!
+    expect(people.body.join('').startsWith(PEOPLE_COMMENTS.left('Ms. Rivera', n))).toBe(true)
+    expect(people.action?.label).toBe(PEOPLE_COMMENTS.action)
+    expect(people.action?.to).toBe(essayFeedbackPath('e1'))
+    expect(people.action?.to).toBe('/app/essays/e1#feedback')
+    expect(b.headline.endsWith(PEOPLE_COMMENTS.waiting(n))).toBe(true)
+    const text = `${b.headline} ${b.deck} ${b.items.map((i) => `${i.body.join('')} ${i.action?.label ?? ''}`).join(' ')}`
+    expect(text).not.toMatch(/\bnotes?\b/i)
+  }
+})
+
+test('#135 the all-clear deck does not call comments "notes"', () => {
+  expect(ALL_CLEAR.deck).not.toMatch(/\bnotes?\b/i)
+})
+
+test('#135 PEOPLE_COMMENTS words: comment(s), never note(s)', async () => {
+  const { PEOPLE_COMMENTS } = await import('../src/lib/brief-copy')
+  for (const s of [PEOPLE_COMMENTS.left('A', 1), PEOPLE_COMMENTS.left('A', 2), PEOPLE_COMMENTS.action,
+    PEOPLE_COMMENTS.waiting(1), PEOPLE_COMMENTS.waiting(4)]) {
+    expect(s).toMatch(/\bcomments?\b/i)
+    expect(s).not.toMatch(/\bnotes?\b/i)
+  }
+})
+
+test('#135 new comment and suggestion notifications link to the Feedback panel', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../src/lib/essays.ts', import.meta.url), 'utf8')
+  expect(src).toMatch(/link: essayFeedbackPath\(opts\.essay\.id\)/)
+  expect(src).not.toMatch(/link: `\/app\/essays\/\$\{opts\.essay\.id\}`/)
+})

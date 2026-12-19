@@ -257,7 +257,23 @@ export const PEOPLE_SOLO = {
 
 export const ALL_CLEAR = {
   headline: (firstName: string): string => `Everything that needed you today is done, ${firstName}.`,
-  deck: 'The notes are answered, nothing is late, and the list is sorted.',
+  deck: 'The comments are answered, nothing is late, and the list is sorted.',
+} as const
+
+/* ------------------------------------------------------------------ *
+ * Comments others left on the student's writing (#135).
+ *
+ * They are "comments" everywhere else (the bell, the Feedback panel, its
+ * filter). "Notes" is a nav page and a section on the essay page, so Today
+ * must not call these notes.
+ * ------------------------------------------------------------------ */
+
+export const PEOPLE_COMMENTS = {
+  /** People lane: "Luis Ortiz left one comment on your writing". */
+  left: (name: string, n: number): string => `${name} left ${plural(n, 'comment')} on your writing`,
+  action: 'Read the comments',
+  /** Headline tail: "One comment waiting." */
+  waiting: (n: number): string => `${cap(plural(n, 'comment'))} waiting.`,
 } as const
 
 export const OPEN_DESK = {
