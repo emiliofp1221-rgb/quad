@@ -6,13 +6,15 @@
  * student (the owner), never the person who pressed the button: a counselor
  * with edit rights pressing Accepted still sends "<student> …". A missing name
  * falls back to DECISION_NOTICE_NO_NAME, never "null"/"undefined"/a blank.
- * The link stays /app/decisions and the commit body is unchanged.
+ * The commit body is unchanged. #153: outcome notices link to that student's
+ * Decisions (studentDecisionsPath); the commit notice keeps /app/decisions.
  *
  * Backend: stubbed (pattern: decisions-outcome-pressed.spec.ts); the
  * notifications insert is recorded.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { DECISION_COPY, DECISION_NOTICE_NO_NAME, OUTCOMES, decisionGroupLabel } from '../src/app/decisions-copy'
+import { studentDecisionsPath } from '../src/lib/caseload-signals'
 
 const STUDENT_ID = '00000000-0000-4000-8000-000000000001'
 const COUNSELOR_ID = '00000000-0000-4000-8000-000000000002'
@@ -34,7 +36,7 @@ type Seed = {
   as: 'student' | 'counselor'
   /** The student's profile name; null means no name on the profile. */
   studentName?: string | null
-  outcome?: 'accepted' | null
+  outcome?: 'accepted' | 'deferred' | null
 }
 
 async function open(page: Page, seed: Seed) {
@@ -130,18 +132,20 @@ async function open(page: Page, seed: Seed) {
   return { notices, actorId }
 }
 
-const acceptedBtn = (page: Page) =>
+const outcomeBtn = (page: Page, value: (typeof OUTCOMES)[number]['value']) =>
   page
     .getByRole('group', { name: decisionGroupLabel(SCHOOL.name), exact: true })
-    .getByRole('button', { name: OUTCOMES.find((o) => o.value === 'accepted')!.label, exact: true })
+    .getByRole('button', { name: OUTCOMES.find((o) => o.value === value)!.label, exact: true })
+const acceptedBtn = (page: Page) => outcomeBtn(page, 'accepted')
+const OUTCOME_LINK = studentDecisionsPath(WS_ID)
 
 /** Every row went to the other members (never the actor), with one title. */
-function expectRows(notices: Row[], actorId: string, title: string) {
+function expectRows(notices: Row[], actorId: string, title: string, link = OUTCOME_LINK) {
   const others = [STUDENT_ID, COUNSELOR_ID, PARENT_ID].filter((id) => id !== actorId)
   expect(notices.map((n) => n.user_id).sort()).toEqual(others.sort())
   for (const n of notices) {
     expect(n.title).toBe(title)
-    expect(n.link).toBe('/app/decisions')
+    expect(n.link).toBe(link)
     expect(n.actor_id).toBe(actorId)
   }
 }
@@ -157,6 +161,21 @@ test.describe('#131 pure: DECISION_COPY.notice', () => {
     expect(DECISION_COPY.notice('accepted', 'Dev Shah', 'Rice University')).not.toBe(
       DECISION_COPY.notice('committed', 'Dev Shah', 'Rice University'),
     )
+  })
+
+  test('#153 deferred, waitlisted, denied: student first, school named, distinct, no emoji', () => {
+    const evs = ['deferred', 'waitlisted', 'denied'] as const
+    const titles = evs.map((ev) => DECISION_COPY.notice(ev, 'Dev Shah', 'Rice University'))
+    for (const t of titles) {
+      expect(t.startsWith('Dev Shah')).toBe(true)
+      expect(t).toContain('Rice University')
+      expect(t).not.toMatch(/\p{Extended_Pictographic}/u)
+      expect(t).not.toMatch(/!/)
+    }
+    expect(new Set([...titles, DECISION_COPY.notice('accepted', 'Dev Shah', 'Rice University')]).size).toBe(4)
+    for (const ev of evs) {
+      expect(DECISION_COPY.notice(ev, null, 'Rice University')).toBe(DECISION_COPY.notice(ev, DECISION_NOTICE_NO_NAME, 'Rice University'))
+    }
   })
 
   test('a missing or blank name falls back, with no "null", "undefined" or blank name', () => {
@@ -200,7 +219,7 @@ test.describe('#131 bell title for a decision names the student', () => {
     const { notices, actorId } = await open(page, { as: 'counselor', outcome: 'accepted' })
     await page.locator('button.decision-commit').click()
     await expect.poll(() => notices.length).toBe(2)
-    expectRows(notices, actorId, DECISION_COPY.notice('committed', STUDENT_NAME, SCHOOL.name))
+    expectRows(notices, actorId, DECISION_COPY.notice('committed', STUDENT_NAME, SCHOOL.name), '/app/decisions')
     // Done 2: the body stays exactly as it was before #131.
     for (const n of notices) expect(n.body).toBe('Enrollment tasks were added to the board.')
   })
@@ -217,4 +236,71 @@ test.describe('#131 bell title for a decision names the student', () => {
       }
     })
   }
+})
+
+test.describe('#153 outcome notices: who, which link, and once per new outcome', () => {
+  test('student presses Deferred: only the advisor gets one neutral row linking to that student', async ({ page }) => {
+    const { notices } = await open(page, { as: 'student' })
+    await outcomeBtn(page, 'deferred').click()
+    await expect.poll(() => notices.length).toBe(1)
+    // Hold: no second row (a parent's) arrives late.
+    await page.waitForTimeout(500)
+    expect(notices).toHaveLength(1)
+    const [n] = notices
+    expect(n.user_id).toBe(COUNSELOR_ID)
+    expect(n.actor_id).toBe(STUDENT_ID)
+    expect(n.title).toBe(DECISION_COPY.notice('deferred', STUDENT_NAME, SCHOOL.name))
+    expect(n.link).toBe(OUTCOME_LINK)
+    expect(n.link).not.toBe('/app/decisions')
+    // No confetti for a deferral.
+    await expect(page.locator('canvas')).toHaveCount(0)
+  })
+
+  for (const value of ['waitlisted', 'denied'] as const) {
+    test(`student presses ${value}: one row, to the advisor only`, async ({ page }) => {
+      const { notices } = await open(page, { as: 'student' })
+      await outcomeBtn(page, value).click()
+      await expect.poll(() => notices.length).toBe(1)
+      await page.waitForTimeout(500)
+      expect(notices.map((n) => [n.user_id, n.title, n.link])).toEqual([
+        [COUNSELOR_ID, DECISION_COPY.notice(value, STUDENT_NAME, SCHOOL.name), OUTCOME_LINK],
+      ])
+    })
+  }
+
+  for (const value of ['accepted', 'deferred'] as const) {
+    test(`pressing ${value} again (clear, then ${value}) sends no second notice`, async ({ page }) => {
+      const { notices } = await open(page, { as: 'student' })
+      const btn = outcomeBtn(page, value)
+      await btn.click()
+      await expect(btn).toHaveAttribute('aria-pressed', 'true')
+      await expect.poll(() => notices.length).toBeGreaterThan(0)
+      const first = notices.length
+      await btn.click()
+      await expect(btn).toHaveAttribute('aria-pressed', 'false')
+      await btn.click()
+      await expect(btn).toHaveAttribute('aria-pressed', 'true')
+      await page.waitForTimeout(800)
+      expect(notices).toHaveLength(first)
+    })
+  }
+
+  test('page opens with Deferred saved: clear and Deferred again sends nothing', async ({ page }) => {
+    const { notices } = await open(page, { as: 'student', outcome: 'deferred' })
+    const btn = outcomeBtn(page, 'deferred')
+    await expect(btn).toHaveAttribute('aria-pressed', 'true')
+    await btn.click()
+    await expect(btn).toHaveAttribute('aria-pressed', 'false')
+    await btn.click()
+    await expect(btn).toHaveAttribute('aria-pressed', 'true')
+    await page.waitForTimeout(800)
+    expect(notices).toHaveLength(0)
+  })
+
+  test('a changed outcome still notifies: Deferred, then Accepted', async ({ page }) => {
+    const { notices } = await open(page, { as: 'student', outcome: 'deferred' })
+    await acceptedBtn(page).click()
+    await expect.poll(() => notices.length).toBe(2)
+    expectRows(notices, STUDENT_ID, DECISION_COPY.notice('accepted', STUDENT_NAME, SCHOOL.name))
+  })
 })
