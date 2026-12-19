@@ -57,6 +57,9 @@ function initialLayout(): Layout {
   return saved === 'cols' || saved === 'board' ? saved : 'board'
 }
 
+// The id of the note "New note" made in this tab while it is still open (#141).
+const FRESH_KEY = 'quad:notes-fresh'
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
 // The corner hint slowly cycles through every way to work the whiteboard, one
@@ -270,6 +273,7 @@ export default function NotesPage() {
       })
       setNotes((ns) => [created, ...ns])
       freshId.current = created.id
+      sessionStorage.setItem(FRESH_KEY, created.id)
       setOpenId(created.id)
     } catch {
       toast('Could not create the note')
@@ -287,6 +291,7 @@ export default function NotesPage() {
     const fresh = id !== null && freshId.current === id
     freshId.current = null
     if (!fresh) return
+    if (sessionStorage.getItem(FRESH_KEY) === id) sessionStorage.removeItem(FRESH_KEY)
     const n = notes.find((x) => x.id === id)
     if (!n || !isBlankNote(p && p.id === id ? { ...n, ...p.patch } : n)) return
     discarded.current.add(id)
@@ -304,6 +309,49 @@ export default function NotesPage() {
     leaveOpen()
     setOpenId(null)
   }
+
+  // Leaving Notes any other way (a top-nav tab or any in-app link unmounts the
+  // page; a counselor switching student changes wsId) runs the same discard
+  // (#141). The ref holds the latest render's leaveOpen, so the cleanup sees the
+  // open note and its typed values.
+  const leaveRef = useRef(leaveOpen)
+  useLayoutEffect(() => {
+    leaveRef.current = leaveOpen
+  })
+  useEffect(() => {
+    if (!wsId) return
+    return () => leaveRef.current()
+  }, [wsId])
+
+  // A reload never unmounts the page, so the note this tab made with "New note"
+  // is remembered in sessionStorage until it is left (#141). On the next load,
+  // read it again and delete it only if it is still blank, still this person's,
+  // and unchanged since that read (updated_at moves on every edit).
+  useEffect(() => {
+    if (!uid) return
+    const id = sessionStorage.getItem(FRESH_KEY)
+    if (!id) return
+    sessionStorage.removeItem(FRESH_KEY)
+    void (async () => {
+      const { data } = await supabase
+        .from('notes')
+        .select('id, author_id, title, body, checklist, link_type, updated_at')
+        .eq('id', id)
+        .maybeSingle()
+      const n = data as Pick<Note, 'id' | 'author_id' | 'title' | 'body' | 'checklist' | 'link_type' | 'updated_at'> | null
+      if (!n || n.author_id !== uid || !isBlankNote(n)) return
+      const { data: gone } = await supabase
+        .from('notes')
+        .delete()
+        .eq('id', id)
+        .eq('author_id', uid)
+        .eq('updated_at', n.updated_at)
+        .select('id')
+      if (!gone?.length) return
+      discarded.current.add(id)
+      setNotes((ns) => ns.filter((x) => x.id !== id))
+    })()
+  }, [uid])
 
   function setTopic(n: Note, topic: NoteTopic) {
     saveNow(n.id, { topic })
