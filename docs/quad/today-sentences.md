@@ -63,7 +63,7 @@ when every input is right. Implied negatives count: a branch reached only becaus
 
 | Id | Shows when | Asserts | Loaded from | Sibling loads it another way | Gap | ≥2 |
 |---|---|---|---|---|---|---|
-| S-people-notes | open comments by others > 0 | top author's name and count; how many others wait | incomingComments | the "letters" block on the same page renders `incoming.slice(0, 3)`, the same array. Count is capped by the query's limit 40 | no | yes |
+| S-people-notes | open comments by others > 0 | top author's name and comment count (PEOPLE_COMMENTS, #135; action opens #feedback); how many others wait | incomingComments | the "letters" block on the same page renders `incoming.slice(0, 3)`, the same array. Count is capped by the query's limit 40 | no | yes |
 | S-people-asks | no notes; incomingAsks > 0 | N people asked the student to read | incomingAsks | Essays page review queue | no | no |
 | S-people-nudge | no notes, no asks; an outgoing ask pending ≥ 5 days | who, how many days, no answer | outgoingAsks (days from the memo's own `new Date()`, not `now`) | none on Today | no | no |
 | S-people-solo | none of the above; nobody else in the workspace | the student is alone | othersInWorkspace | desk People fact uses `members.length` (me included) | no | no |

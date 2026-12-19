@@ -21,9 +21,10 @@
  */
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
-  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_SOLO,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
   spell, todayKey, TURNS,
 } from './brief-copy'
+import { essayFeedbackPath } from './essay-links'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
@@ -279,11 +280,11 @@ export function composeBrief(input: BriefInput): Brief {
       lane: 'people',
       eyebrow: 'Your people',
       body: [
-        `${name} left ${plural(n, 'note')} on your writing`,
+        PEOPLE_COMMENTS.left(name, n),
         others > 0 ? `, and ${plural(others, 'other')} ${others === 1 ? 'is' : 'are'} waiting too` : '',
         `. ${cap(pick(TURNS.yourCall, `${seedBase}:people`))} — reading them is not agreeing with them.`,
       ],
-      action: { label: 'Read the notes', to: `/app/essays/${comments[0].essayId}`, spotlight: spotlight() },
+      action: { label: PEOPLE_COMMENTS.action, to: essayFeedbackPath(comments[0].essayId), spotlight: spotlight() },
     })
   } else if (input.incomingAsks > 0) {
     items.push({
@@ -485,7 +486,7 @@ export function composeBrief(input: BriefInput): Brief {
 
   if (comments.length > 0 && topPerson) {
     const total = comments.length
-    headline = `${headlineName(topPerson[0])} read your writing. ${cap(plural(total, 'note'))} waiting.`
+    headline = `${headlineName(topPerson[0])} read your writing. ${PEOPLE_COMMENTS.waiting(total)}`
     deck = liveItems > 1
       ? `Answer them tonight and the draft can move. ${cap(spell(liveItems - 1))} other ${liveItems - 1 === 1 ? 'thing is' : 'things are'} worth a look; the rest can wait.`
       : 'Nothing else needs you today.'
