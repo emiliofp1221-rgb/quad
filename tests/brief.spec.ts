@@ -1140,11 +1140,11 @@ test('#135 the all-clear deck does not call comments "notes"', () => {
   expect(ALL_CLEAR.deck).not.toMatch(/\bnotes?\b/i)
 })
 
-test('#135 PEOPLE_COMMENTS words: comment(s), never note(s)', async () => {
+test('#135 PEOPLE_COMMENTS words: feedback (#136), never note(s)', async () => {
   const { PEOPLE_COMMENTS } = await import('../src/lib/brief-copy')
   for (const s of [PEOPLE_COMMENTS.left('A', 1), PEOPLE_COMMENTS.left('A', 2), PEOPLE_COMMENTS.action,
     PEOPLE_COMMENTS.waiting(1), PEOPLE_COMMENTS.waiting(4)]) {
-    expect(s).toMatch(/\bcomments?\b/i)
+    expect(s).toMatch(/\bfeedback\b/i)
     expect(s).not.toMatch(/\bnotes?\b/i)
   }
 })

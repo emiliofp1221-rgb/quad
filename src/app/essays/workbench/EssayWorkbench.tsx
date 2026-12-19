@@ -95,6 +95,7 @@ import RequestReviewDialog from './RequestReviewDialog'
 import { DueDateDialog } from './DueDateDialog'
 import { revealFocusedTab } from '../../../lib/tabs'
 import { essayFeedbackPath, FEEDBACK_HASH } from '../../../lib/essay-links'
+import { openFeedback, openVersionId, unreadFeedback } from '../../../lib/feedback'
 import { COMMENT_ROW_NAMES } from '../../row-actions-copy'
 
 type FeedbackFilter = 'all' | 'comments' | 'suggestions' | 'praise' | 'questions' | 'unread'
@@ -440,7 +441,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
       }
     }
     const active = essay?.active_draft_id
-    setSelectedDraftId((active && live.some((d) => d.id === active) ? active : live[0]?.id) ?? null)
+    setSelectedDraftId(openVersionId(active, drafts))
   }, [drafts, essay?.active_draft_id, selectedDraftId, ctx.initialDraftId])
 
   /* ---------- doc lifecycle: one Yjs doc per OPEN version ----------
@@ -1471,9 +1472,11 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
     !!ownerRead && c.author_id !== ctx.workspaceOwnerId && ownerRead.last_viewed_at >= c.created_at
   const childrenOf = (id: string) =>
     comments.filter((k) => k.parent_id === id && (k.visibility === 'shared' || k.author_id === userId))
-  const unreadCount = comments.filter(
-    (c) => (c.visibility === 'shared' || c.author_id === userId) && isUnread(c),
-  ).length
+  // #136: the Essays list's "New feedback" uses this same helper.
+  const unreadCount = unreadFeedback(comments, { userId, lastViewed: myRead?.last_viewed_at }).length
+  // #136: the tab's number is every open root thread on this version, any kind,
+  // whatever chip is picked: the same count the Essays list and Today promise.
+  const openFeedbackCount = openFeedback(comments, { draftId: selectedDraftId, userId }).length
   // Feedback is scoped to the open version; legacy null-draft comments show on all.
   const inScope = (c: Comment): boolean => c.draft_id == null || c.draft_id === selectedDraftId
   const matchesFilter = (c: Comment): boolean => {
@@ -1939,9 +1942,9 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             onClick={() => setTab('feedback')}
           >
             <MessageCircle className="inline-icon" style={{ width: 13, height: 13, verticalAlign: '-2px' }} /> Feedback
-            {openAnchored.length + openSuggestions.length > 0 && (
+            {openFeedbackCount > 0 && (
               <span className="side-count" style={{ marginLeft: 6 }}>
-                {openAnchored.length + openSuggestions.length}
+                {openFeedbackCount}
               </span>
             )}
           </button>
