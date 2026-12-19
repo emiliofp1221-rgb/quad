@@ -430,3 +430,14 @@ export const ROSTER_NEXT_DEADLINE = {
   noDate: 'No date set',
   noneUpcoming: 'None upcoming',
 } as const
+
+/* ------------------------------------------------------------------
+ * The parent Today subtitle under the page title (ParentDashboard).
+ *   · tasks  n ≥ 1 tasks assigned to this parent. The verb agrees with
+ *            the noun: "1 thing needs you", "2 things need you" (#149).
+ *   · none   nothing assigned; addressed by first name.
+ * ------------------------------------------------------------------ */
+export const PARENT_TODAY = {
+  tasks: (n: number) => (n === 1 ? '1 thing needs you' : `${n} things need you`),
+  none: (first: string) => `Nothing needs you right now, ${first}.`,
+} as const
