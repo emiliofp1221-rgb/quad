@@ -94,8 +94,13 @@ export const COMMENT_ROW_NAMES = {
   reply: (author: Name, body?: Name) => withExcerpt(`Reply to ${COMMENT_ROW_NAMES.of(author)}`, body),
   resolve: (author: Name, body?: Name) => withExcerpt(`Resolve ${COMMENT_ROW_NAMES.of(author)}`, body),
   reopen: (author: Name, body?: Name) => withExcerpt(`Reopen ${COMMENT_ROW_NAMES.of(author)}`, body),
+  // Suggestion cards sit under "Suggested edits", so they are named as one.
+  ofEdit: (author: Name) => {
+    const a = typeof author === 'string' ? author.replace(/\s+/g, ' ').trim() : ''
+    return a ? `suggested edit from ${a}` : 'suggested edit'
+  },
   // Suggestion cards in the essay workbench (#140): body is the text the card shows.
-  accept: (author: Name, body?: Name) => withExcerpt(`Accept ${COMMENT_ROW_NAMES.of(author)}`, body),
-  pass: (author: Name, body?: Name) => withExcerpt(`Pass ${COMMENT_ROW_NAMES.of(author)}`, body),
+  accept: (author: Name, body?: Name) => withExcerpt(`Accept ${COMMENT_ROW_NAMES.ofEdit(author)}`, body),
+  pass: (author: Name, body?: Name) => withExcerpt(`Pass on ${COMMENT_ROW_NAMES.ofEdit(author)}`, body),
   remove: (author: Name, body?: Name) => withExcerpt(`Delete ${COMMENT_ROW_NAMES.of(author)}`, body),
 }
