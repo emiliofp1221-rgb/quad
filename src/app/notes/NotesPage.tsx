@@ -798,6 +798,7 @@ export default function NotesPage() {
       <>
       <NoteSpace
         note={open}
+        focusTitle={freshId.current === open.id}
         editable={notesEditable}
         deletable={canDelete(open)}
         link={linkTarget(open)}
@@ -1306,6 +1307,7 @@ function ClusterStack({
 /* The focused note editor.                                            */
 function NoteSpace({
   note,
+  focusTitle,
   editable,
   deletable,
   link,
@@ -1323,6 +1325,8 @@ function NoteSpace({
   onNavigate,
 }: {
   note: Note
+  /** This note was just made by "New note": its title takes focus on open (#142). */
+  focusTitle: boolean
   editable: boolean
   /** Author, or the workspace owner — narrower than `editable` on purpose. */
   deletable: boolean
@@ -1347,6 +1351,16 @@ function NoteSpace({
     setTitle(note.title)
     setBody(note.body)
     // Re-seed only when the identity of the open note changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note.id])
+
+  // A note "New note" just made opens with focus in its title, so typing lands
+  // there (#142). Once per note: a re-render, autosave or refetch never moves
+  // focus out of the field someone is typing in. A note opened from the board
+  // keeps focus where it was, so a phone keyboard doesn't pop up for reading.
+  const titleRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (focusTitle && editable) titleRef.current?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note.id])
 
@@ -1477,6 +1491,7 @@ function NoteSpace({
           </div>
 
           <input
+            ref={titleRef}
             className="ns-title"
             value={title}
             readOnly={!editable}
