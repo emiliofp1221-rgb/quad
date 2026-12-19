@@ -2010,6 +2010,9 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                 {openSuggestions.map((c) => {
                   const name = personName(c.author_id)
                   const lost = c.anchor ? locateAnchor(plainText, c.anchor) == null : true
+                  // The card hides an empty or default body; the name then quotes the suggestion text it shows (#89).
+                  const showBody = !!c.body && c.body !== 'Suggested edit'
+                  const shownText = showBody ? c.body : c.suggestion ? c.suggestion.replacement || c.suggestion.original : ''
                   return (
                     <div
                       key={c.id}
@@ -2027,7 +2030,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                         {(editable || c.author_id === userId) && (
                           <button
                             className="btn-icon comment-del"
-                            aria-label={COMMENT_ROW_NAMES.remove(name)}
+                            aria-label={COMMENT_ROW_NAMES.remove(name, shownText)}
                             data-tip="Delete"
                             onClick={(e) => {
                               e.stopPropagation()
@@ -2043,7 +2046,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                           <WordDiff a={c.suggestion.original} b={c.suggestion.replacement} />
                         </p>
                       )}
-                      {c.body && c.body !== 'Suggested edit' && <p className="u-sm u-muted">{c.body}</p>}
+                      {showBody && <p className="u-sm u-muted">{c.body}</p>}
                       {lost && (
                         <p className="u-xs" style={{ color: 'var(--gold-deep)' }}>
                           The draft has changed — apply this by hand if it still applies.
@@ -2104,7 +2107,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                         {(editable || c.author_id === userId) && (
                           <button
                             className="btn-icon comment-del"
-                            aria-label={COMMENT_ROW_NAMES.remove(name)}
+                            aria-label={COMMENT_ROW_NAMES.remove(name, c.body)}
                             data-tip="Delete"
                             onClick={(e) => {
                               e.stopPropagation()
@@ -2169,7 +2172,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                     {(editable || c.author_id === userId) && (
                       <button
                         className="btn-icon comment-del"
-                        aria-label={COMMENT_ROW_NAMES.remove(name)}
+                        aria-label={COMMENT_ROW_NAMES.remove(name, c.body)}
                         data-tip="Delete"
                         onClick={() => deleteComment(c)}
                       >

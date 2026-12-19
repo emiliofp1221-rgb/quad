@@ -58,15 +58,41 @@ export const DOCUMENT_ROW_NAMES = {
   remove: (name: Name) => rowActionName('Delete', name, DOCUMENT_ROW_NAMES.fallback),
 }
 
-/** Comment cards (essay workbench and CommentThread), named by their author. */
+/** Longest comment excerpt in a button name, in characters (item #89). */
+const COMMENT_EXCERPT_MAX = 40
+
+/** The comment's text, whitespace collapsed and trimmed, cut to
+ * COMMENT_EXCERPT_MAX on a word where it can (else on a whole character, so an
+ * emoji is never split), with "…" when cut. Blank gives ''. */
+function commentExcerpt(body: Name): string {
+  const t = typeof body === 'string' ? body.replace(/\s+/g, ' ').trim() : ''
+  const chars = Array.from(t)
+  if (chars.length <= COMMENT_EXCERPT_MAX) return t
+  const head = chars.slice(0, COMMENT_EXCERPT_MAX + 1).join('')
+  const space = head.lastIndexOf(' ')
+  const kept = space > 0 ? head.slice(0, space) : chars.slice(0, COMMENT_EXCERPT_MAX).join('')
+  return `${kept.trimEnd()}…`
+}
+
+/** Joins #85's name and the excerpt. The copywriter changes the format here. */
+function withExcerpt(name: string, body: Name): string {
+  const e = commentExcerpt(body)
+  return e ? `${name}: “${e}”` : name
+}
+
+/** Comment cards (essay workbench and CommentThread), named by their author
+ * and, when it has one, a short excerpt of the text the card shows (#89), so
+ * several comments by one author get different names. */
 export const COMMENT_ROW_NAMES = {
   fallback: 'comment',
+  excerptMax: COMMENT_EXCERPT_MAX,
+  excerpt: commentExcerpt,
   of: (author: Name) => {
     const a = typeof author === 'string' ? author.replace(/\s+/g, ' ').trim() : ''
     return a ? `comment from ${a}` : COMMENT_ROW_NAMES.fallback
   },
-  reply: (author: Name) => `Reply to ${COMMENT_ROW_NAMES.of(author)}`,
-  resolve: (author: Name) => `Resolve ${COMMENT_ROW_NAMES.of(author)}`,
-  reopen: (author: Name) => `Reopen ${COMMENT_ROW_NAMES.of(author)}`,
-  remove: (author: Name) => `Delete ${COMMENT_ROW_NAMES.of(author)}`,
+  reply: (author: Name, body?: Name) => withExcerpt(`Reply to ${COMMENT_ROW_NAMES.of(author)}`, body),
+  resolve: (author: Name, body?: Name) => withExcerpt(`Resolve ${COMMENT_ROW_NAMES.of(author)}`, body),
+  reopen: (author: Name, body?: Name) => withExcerpt(`Reopen ${COMMENT_ROW_NAMES.of(author)}`, body),
+  remove: (author: Name, body?: Name) => withExcerpt(`Delete ${COMMENT_ROW_NAMES.of(author)}`, body),
 }
