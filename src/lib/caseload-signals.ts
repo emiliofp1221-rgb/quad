@@ -284,6 +284,26 @@ export function daysSince(ts: string | null, now = new Date()): number | null {
 
 export type RiskLevel = 'none' | 'watch' | 'urgent'
 
+/** The far edge of "deadline soon": three weeks out. Inside a week is urgent. */
+export const DEADLINE_SOON_DAYS = 21
+
+/** Open work, as triageFor() judges it: unfinished essays or requirements, or
+    schools on the list with no essay started at all. */
+export function hasOpenWork(r: CaseloadRow): boolean {
+  const openEssays = Math.max(0, r.essays_total - r.essays_final)
+  const openReqs = Math.max(0, r.reqs_total - r.reqs_done)
+  const nothingStarted = r.essays_total === 0 && r.schools_total > 0
+  return openEssays + openReqs > 0 || nothingStarted
+}
+
+/** #145 "deadline soon": the next deadline is 8 to 21 days away and there is
+    open work. ONE test, shared by triageFor()'s 'watch' deadline branch and the
+    counselor brief (deck and roster lane), so they cannot drift apart. */
+export function deadlineSoon(r: CaseloadRow, now = new Date()): boolean {
+  const d = daysUntil(r.next_deadline, now)
+  return d !== null && d > 7 && d <= DEADLINE_SOON_DAYS && hasOpenWork(r)
+}
+
 export interface Risk {
   level: RiskLevel
   /** Short enough to sit in a table cell. */
@@ -326,17 +346,16 @@ export function triageFor(r: CaseloadRow, now = new Date()): Risk {
   const openReqs = Math.max(0, r.reqs_total - r.reqs_done)
   const nothingStarted = r.essays_total === 0 && r.schools_total > 0
   const openWork = openEssays + openReqs
-  const hasOpenWork = openWork > 0 || nothingStarted
 
   const d = daysUntil(r.next_deadline, now)
-  if (d !== null && d <= 7 && hasOpenWork) {
+  if (d !== null && d <= 7 && hasOpenWork(r)) {
     level = 'urgent'
     reasons.push(
       nothingStarted
         ? `deadline in ${d <= 0 ? 'under a day' : `${d}d`}, nothing started`
         : `deadline in ${d <= 0 ? 'under a day' : `${d}d`} with ${openWork} open`,
     )
-  } else if (d !== null && d <= 21 && hasOpenWork && level === 'none') {
+  } else if (deadlineSoon(r, now) && level === 'none') {
     level = 'watch'
     reasons.push(`deadline in ${d}d`)
   }
