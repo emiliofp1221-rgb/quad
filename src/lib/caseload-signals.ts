@@ -156,6 +156,40 @@ export function unreadStudents(
     .sort((a, b) => b.unread - a.unread || (a.student_name ?? '').localeCompare(b.student_name ?? ''))
 }
 
+/** One row of caseload_upcoming() (#137): one open deadline (school round,
+    requirement or scholarship, the kinds caseload_summary's next_deadline
+    counts). The call returns every item due from today to today + 15, plus
+    each workspace's first item after that. `considering` is true only for a
+    school round the student is still just considering. */
+export interface CaseloadUpcomingRow {
+  workspace_id: string
+  due: string
+  title: string
+  kind: 'round' | 'requirement' | 'scholarship'
+  considering: boolean
+}
+
+/** PostgREST cuts any result at 1,000 rows, so a list that must not lose an
+    item is read page by page until a page comes back short (#137). */
+export const UPCOMING_PAGE_SIZE = 1000
+
+/** Read every page: `getPage(from, to)` (inclusive, as `.range()` takes them)
+    is called with consecutive ranges until a page has fewer than `size` rows.
+    An error on any page throws, so a partial list is never returned. */
+export async function readAllPages<T>(
+  getPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  size: number = UPCOMING_PAGE_SIZE,
+): Promise<T[]> {
+  const all: T[] = []
+  for (let from = 0; ; from += size) {
+    const { data, error } = await getPage(from, from + size - 1)
+    if (error) throw error
+    const page = data ?? []
+    all.push(...page)
+    if (page.length < size) return all
+  }
+}
+
 /** One student's Decisions (#121). Same guard as studentChatPath: a member
     wsId is adopted, then the route forwards to /app/decisions. */
 export function studentDecisionsPath(wsId: string): string {
