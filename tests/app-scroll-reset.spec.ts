@@ -171,15 +171,34 @@ test.describe('at 375×740', () => {
     await signIn(page)
     await clickNavMaterials(page)
     await expect(materialsHeading(page)).toBeVisible()
-    // Go on to another page, scroll it, then press Back: the reset must not
-    // run on a POP, so Back does not land at the top of the page.
+    // Scroll Materials itself, so its history entry holds a position to
+    // restore. Then go on to another page at a different position, and press
+    // Back: the reset must not run on a POP, so Materials comes back where it
+    // was, not at the top (and not at Schools' position either).
+    await scrollDown(page, 600)
+    const before = await scrollY(page)
+    expect(before).toBeGreaterThan(0)
     await page.locator('a[href="/app/schools"]').first().dispatchEvent('click')
     await expect(page).toHaveURL(/\/app\/schools$/)
-    await scrollDown(page)
+    await scrollDown(page, 1500)
     await page.goBack()
     await expect(page).toHaveURL(/\/app\/materials$/)
     await expect(materialsHeading(page)).toBeAttached()
-    expect(await scrollY(page)).toBeGreaterThan(0)
+    // The browser restores with a smooth scroll (html has scroll-behavior:
+    // smooth), starting from Schools' position: wait until it settles near
+    // Materials' own position, then check it holds for 500 ms, so a reset
+    // that lands after the restore fails too.
+    const near = (y: number) => Math.abs(y - before) < 50
+    await expect.poll(async () => near(await scrollY(page)), { timeout: 3000 }).toBe(true)
+    const samples = await page.evaluate(async () => {
+      const ys: number[] = []
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 50))
+        ys.push(window.scrollY)
+      }
+      return ys
+    })
+    expect(samples.every(near), `scrollY after Back: ${samples.join(', ')}`).toBe(true)
   })
 })
 
