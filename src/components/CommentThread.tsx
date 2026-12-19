@@ -263,7 +263,7 @@ export function CommentThread({
             <time className="u-faint u-xs">{fmtAgo(c.created_at)}</time>
             <span className="comment-tools">
               {depth === 0 && canComment(module) && !resolved && (
-                <button className="btn-icon" data-tip="Reply" aria-label={COMMENT_ROW_NAMES.reply(name)} onClick={() => setReplyTo(replyTo === c.id ? null : c.id)}>
+                <button className="btn-icon" data-tip="Reply" aria-label={COMMENT_ROW_NAMES.reply(name, c.body)} onClick={() => setReplyTo(replyTo === c.id ? null : c.id)}>
                   <CornerDownRight />
                 </button>
               )}
@@ -271,14 +271,14 @@ export function CommentThread({
                 <button
                   className="btn-icon"
                   data-tip={resolved ? 'Reopen' : 'Resolve'}
-                  aria-label={resolved ? COMMENT_ROW_NAMES.reopen(name) : COMMENT_ROW_NAMES.resolve(name)}
+                  aria-label={resolved ? COMMENT_ROW_NAMES.reopen(name, c.body) : COMMENT_ROW_NAMES.resolve(name, c.body)}
                   onClick={() => setStatus(c, resolved ? 'open' : 'resolved')}
                 >
                   {resolved ? <RotateCcw /> : <Check />}
                 </button>
               )}
               {(mine || isOwner) && (
-                <button className="btn-icon" data-tip="Delete" aria-label={COMMENT_ROW_NAMES.remove(name)} onClick={() => remove(c)}>
+                <button className="btn-icon" data-tip="Delete" aria-label={COMMENT_ROW_NAMES.remove(name, c.body)} onClick={() => remove(c)}>
                   <Trash2 />
                 </button>
               )}

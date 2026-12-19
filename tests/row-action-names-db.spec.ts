@@ -45,6 +45,10 @@ const ACTIVITIES = ['Robotics Club', 'Debate Team']
 const HONORS = ['National Merit', 'AP Scholar']
 const RECOMMENDERS = ['Ms. Rivera', 'Mr. Chen']
 const DOCUMENTS = ['Resume link', 'Portfolio link']
+// #89: three open CommentThread comments by one author, with different bodies.
+const SANA_THREAD = ['thread from sana', 'sana asks about the deadline', 'sana notes the campus visit']
+const DEFAULT_SUG_BODY = 'Suggested edit' // the body the workbench gives a suggestion with no note
+const DEFAULT_SUG_REPLACEMENT = 'Aleph'
 
 test.beforeAll(async () => {
   // Creating users can stall on the local auth server for 30-60s (bug #46).
@@ -135,6 +139,13 @@ test.beforeAll(async () => {
       c(eli, 'inline from eli', { anchor: { quote: 'delta' } }),
       c(sana, 'general from sana'),
       c(eli, 'general from eli'),
+      // #89: a suggestion left with the default body. The card hides that body
+      // and shows the suggestion text, so the name quotes the replacement.
+      c(sana, DEFAULT_SUG_BODY, {
+        kind: 'suggestion',
+        anchor: { quote: 'Alpha' },
+        suggestion: { original: 'Alpha', replacement: DEFAULT_SUG_REPLACEMENT },
+      }),
     ]),
   )
 
@@ -144,7 +155,14 @@ test.beforeAll(async () => {
   schoolId = school.id
   must(
     await admin.from('comments').insert([
-      { workspace_id: ws.id, entity_type: 'school', entity_id: schoolId, author_id: sana, body: 'thread from sana', status: 'open' },
+      ...SANA_THREAD.map((body) => ({
+        workspace_id: ws.id,
+        entity_type: 'school',
+        entity_id: schoolId,
+        author_id: sana,
+        body,
+        status: 'open',
+      })),
       {
         workspace_id: ws.id,
         entity_type: 'school',
@@ -242,7 +260,7 @@ test('Materials: recommender and document rows each have their own button names'
   await expect(page.locator('.rec-card, tr').getByRole('button', { name: /^(Delete|Edit|Open)$/ })).toHaveCount(0)
 })
 
-test('Essay workbench: each comment card names its author on Delete', async ({ page }) => {
+test('Essay workbench: each comment card names its author and its text on Delete', async ({ page }) => {
   await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
   await page.goto(`/app/essays/${essayId}`)
   await expect(page.locator('.ProseMirror')).toContainText('charlie', { timeout: 15_000 })
@@ -257,12 +275,28 @@ test('Essay workbench: each comment card names its author on Delete', async ({ p
   ] as const) {
     const card = page.locator('.sug-card, .note-card').filter({ hasText: body })
     await expect(card, body).toHaveCount(1, { timeout: 10_000 })
-    await one(card, COMMENT_ROW_NAMES.remove(author))
+    // #89: the name carries the card's own text, so each author's three cards
+    // (suggestion, inline, general) get three names, one button each on the page.
+    const name = COMMENT_ROW_NAMES.remove(author, body)
+    expect(name).not.toBe(COMMENT_ROW_NAMES.remove(author))
+    await one(card, name)
+    await one(page, name)
     await tipLeadsName(card)
   }
-  // Three cards per author (suggestion, inline, general), one Delete on each.
-  await expect(page.getByRole('button', { name: COMMENT_ROW_NAMES.remove(STUDENT), exact: true })).toHaveCount(3)
-  await expect(page.getByRole('button', { name: COMMENT_ROW_NAMES.remove(EDITOR), exact: true })).toHaveCount(3)
+  // On #85's code every card by one author had the same, author-only name.
+  for (const author of [STUDENT, EDITOR]) {
+    await expect(page.getByRole('button', { name: COMMENT_ROW_NAMES.remove(author), exact: true })).toHaveCount(0)
+  }
+  // A suggestion with the default body: the card hides the body, so the name
+  // quotes the suggestion text the card shows, never the hidden body.
+  const sug = page.locator('.sug-card').filter({ hasText: DEFAULT_SUG_REPLACEMENT })
+  await expect(sug).toHaveCount(1)
+  await expect(sug.getByText(DEFAULT_SUG_BODY, { exact: true })).toHaveCount(0)
+  const sugName = COMMENT_ROW_NAMES.remove(STUDENT, DEFAULT_SUG_REPLACEMENT)
+  await one(sug, sugName)
+  await one(page, sugName)
+  const label = (await sug.locator('button.comment-del').getAttribute('aria-label'))!
+  expect(label).not.toContain(DEFAULT_SUG_BODY)
   await expect(page.locator('.comment-del').getByText('Delete', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0)
 })
@@ -270,7 +304,7 @@ test('Essay workbench: each comment card names its author on Delete', async ({ p
 test('CommentThread: Reply, Resolve, Reopen and Delete name the comment author', async ({ page }) => {
   await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
   await page.goto(`/app/schools/${schoolId}`)
-  const sanaRow = page.locator('.comment').filter({ hasText: 'thread from sana' })
+  const sanaRow = page.locator('.comment').filter({ hasText: SANA_THREAD[0] })
   const eliRow = page.locator('.comment').filter({ hasText: 'thread from eli' })
   await expect(sanaRow).toBeVisible({ timeout: 15_000 })
   // Resolved comments sit in a closed fold; open it so the Reopen button is reachable.
@@ -279,23 +313,39 @@ test('CommentThread: Reply, Resolve, Reopen and Delete name the comment author',
 
   // The row tools show on hover (or on touch screens); hover one row at a time,
   // so each lookup can only see that row's buttons.
-  await sanaRow.locator('.comment-head').hover()
-  await one(page, COMMENT_ROW_NAMES.reply(STUDENT))
-  await one(page, COMMENT_ROW_NAMES.resolve(STUDENT))
-  await one(page, COMMENT_ROW_NAMES.remove(STUDENT))
-  await one(sanaRow, COMMENT_ROW_NAMES.remove(STUDENT))
-  await tipLeadsName(sanaRow)
-  await expect(sanaRow.getByRole('button', { name: /^(Reply|Resolve|Reopen|Delete)$/ })).toHaveCount(0)
+  // #89: three comments by one author; each of their buttons has its own name.
+  for (const body of SANA_THREAD) {
+    const row = page.locator('.comment').filter({ has: page.getByText(body, { exact: true }) })
+    await expect(row).toHaveCount(1)
+    await row.locator('.comment-head').hover()
+    for (const name of [
+      COMMENT_ROW_NAMES.reply(STUDENT, body),
+      COMMENT_ROW_NAMES.resolve(STUDENT, body),
+      COMMENT_ROW_NAMES.remove(STUDENT, body),
+    ]) {
+      await one(page, name)
+      await one(row, name)
+      await expect(page.getByRole('button', { name, exact: true, includeHidden: true }), name).toHaveCount(1)
+    }
+    await tipLeadsName(row)
+    await expect(row.getByRole('button', { name: /^(Reply|Resolve|Reopen|Delete)$/ })).toHaveCount(0)
+  }
+  for (const f of [COMMENT_ROW_NAMES.reply, COMMENT_ROW_NAMES.resolve, COMMENT_ROW_NAMES.remove]) {
+    await expect(page.getByRole('button', { name: f(STUDENT), exact: true, includeHidden: true })).toHaveCount(0)
+  }
 
   await eliRow.locator('.comment-head').hover()
-  await one(page, COMMENT_ROW_NAMES.reopen(EDITOR))
-  await one(page, COMMENT_ROW_NAMES.remove(EDITOR))
-  await one(eliRow, COMMENT_ROW_NAMES.remove(EDITOR))
+  await one(page, COMMENT_ROW_NAMES.reopen(EDITOR, 'thread from eli'))
+  await one(page, COMMENT_ROW_NAMES.remove(EDITOR, 'thread from eli'))
+  await one(eliRow, COMMENT_ROW_NAMES.remove(EDITOR, 'thread from eli'))
   await tipLeadsName(eliRow)
   await expect(eliRow.getByRole('button', { name: /^(Reply|Resolve|Reopen|Delete)$/ })).toHaveCount(0)
 
   // Both rows' names, counted with hidden tools included, are one per row.
-  for (const name of [COMMENT_ROW_NAMES.remove(STUDENT), COMMENT_ROW_NAMES.remove(EDITOR)]) {
+  for (const name of [
+    ...SANA_THREAD.map((b) => COMMENT_ROW_NAMES.remove(STUDENT, b)),
+    COMMENT_ROW_NAMES.remove(EDITOR, 'thread from eli'),
+  ]) {
     await expect(page.getByRole('button', { name, exact: true, includeHidden: true })).toHaveCount(1)
   }
 })
