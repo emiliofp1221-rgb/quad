@@ -21,6 +21,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BRAG_CONTROL_NAMES, bragSheetName } from '../src/app/materials-copy'
 
 const USER_ID = '00000000-0000-4000-8000-000000000001'
 const WS_ID = '00000000-0000-4000-8000-0000000000aa'
@@ -148,7 +149,9 @@ test.describe('at 375×740', () => {
     await signIn(page)
     await clickNavMaterials(page)
     await expect(materialsHeading(page)).toBeVisible()
-    const start = page.getByRole('button', { name: 'Start', exact: true }).last()
+    // A template card's Start button (#147 names it after its card).
+  const startPrefix = BRAG_CONTROL_NAMES.start('').slice(0, -bragSheetName('').length)
+  const start = page.getByRole('button', { name: new RegExp(`^${startPrefix}`) }).last()
     await start.evaluate((el) => el.scrollIntoView({ behavior: 'instant', block: 'end' }))
     await scrollDown(page, Math.max(900, await scrollY(page)))
     await start.dispatchEvent('click')
