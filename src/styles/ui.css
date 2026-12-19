@@ -1184,6 +1184,16 @@
   line-height: var(--leading-normal);
 }
 
+/* Plain text where the owner's one action would sit, for people who can't take
+   it (People: who can invite, #150). Not a button: nothing to press. */
+.ph-note {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  max-width: 32ch;
+  margin-top: 10px;
+  line-height: var(--leading-normal);
+}
+
 .ph-actions {
   display: flex;
   align-items: center;
