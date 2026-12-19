@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import {
   Bell,
   CalendarDays,
@@ -269,6 +269,17 @@ export default function AppShell() {
   useEffect(() => {
     trackPath(location.pathname)
   }, [location.pathname, trackPath])
+
+  // A new /app page opens at the top, as marketing pages do (#146). Not when
+  // the URL names a section (#feedback): the page jumps there itself. Not on
+  // Back/Forward: the browser keeps the old position. Query or hash changes on
+  // the same page (filters, tabs) don't move it.
+  const navType = useNavigationType()
+  useEffect(() => {
+    if (location.hash || navType === 'POP') return
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new page resets the scroll
+  }, [location.pathname])
 
   const others = peers.filter((p) => p.user_id !== session?.user.id)
   const visibleNav = NAV.filter(
