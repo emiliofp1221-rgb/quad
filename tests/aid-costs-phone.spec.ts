@@ -229,6 +229,13 @@ test.describe('at 1360px', () => {
     expect(Math.abs(b.mid - b.right)).toBeLessThan(2)
     expect(Math.abs(b.mid - b.left)).toBeLessThan(2)
   })
+
+  test('the School column draws no edge line where nothing scrolls under it (#157)', async ({ page }) => {
+    await openAid(page)
+    const lines = await edgeLines(page)
+    expect(lines.length).toBeGreaterThan(SCHOOLS.length)
+    expect(lines).toEqual(Array(lines.length).fill(false))
+  })
 })
 
 /* ---- #157: every control in a cost row is named after its school, and the
@@ -241,6 +248,34 @@ const supporter = {
   perms: { finance: 'view', schools: 'view' },
   workspace: { ...membership.workspace, owner_id: '00000000-0000-4000-8000-0000000000ff' },
 } as unknown as typeof membership
+
+/**
+ * For each School-column cell, whether a line is painted on its right edge:
+ * the cell's last pixel column is darker than a pixel 4px in, which is still
+ * inside the cell's 12px padding, so it is background, never text.
+ */
+async function edgeLines(page: Page): Promise<boolean[]> {
+  const cells = await costTable(page).locator('th:first-child, td:first-child').all()
+  const out: boolean[] = []
+  for (const c of cells) {
+    const b = (await c.boundingBox())!
+    const png = await page.screenshot({ clip: { x: Math.ceil(b.x + b.width) - 5, y: Math.floor(b.y + b.height / 2), width: 5, height: 1 } })
+    const px = await page.evaluate(async (s) => {
+      const i = new Image()
+      i.src = `data:image/png;base64,${s}`
+      await i.decode()
+      const cv = document.createElement('canvas')
+      cv.width = i.width
+      cv.height = 1
+      const x = cv.getContext('2d')!
+      x.drawImage(i, 0, 0)
+      const d = x.getImageData(0, 0, i.width, 1).data
+      return Array.from({ length: i.width }, (_, k) => (d[k * 4] + d[k * 4 + 1] + d[k * 4 + 2]) / 3)
+    }, png.toString('base64'))
+    out.push(px[0] - Math.min(...px.slice(-2)) > 6)
+  }
+  return out
+}
 
 /** Controls in the cost table whose accessible name is empty. */
 async function unnamedControls(page: Page) {
@@ -312,15 +347,16 @@ for (const [who, member] of [
       const styles = await firstCells.evaluateAll((els) =>
         els.map((el) => {
           const cs = getComputedStyle(el)
-          return { position: cs.position, bg: cs.backgroundColor, shadow: cs.boxShadow }
+          return { position: cs.position, bg: cs.backgroundColor }
         }),
       )
       expect(styles.length).toBeGreaterThan(SCHOOLS.length)
+      // The edge line is painted (not just declared) at the column's right edge.
+      expect(await edgeLines(page)).toEqual(Array(styles.length).fill(true))
       for (const st of styles) {
         expect(st.position).toBe('sticky')
         // Opaque: rgb(...) or rgba(..., 1), never transparent.
         expect(st.bg).toMatch(/^rgb\(|rgba\([^)]*,\s*1\)$/)
-        expect(st.shadow).not.toBe('none')
       }
       // The "Application fees due" label is the first cell of the row after
       // the schools; it stays inside the scroller and on top.
