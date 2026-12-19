@@ -4,7 +4,7 @@
  * THE VOICE MODEL — three layers, and the rules that keep it from going stale:
  *
  *   spine     Always present, always plain: subject + verb + fact.
- *             "Ms. Rivera left six notes on your personal statement."
+ *             "Ms. Rivera left six pieces of feedback on your personal statement."
  *             It cannot wear out because it is not trying to be funny.
  *   turn      Usually present: the perspective clause. "About twenty minutes
  *             of honest work." Small pools, no-repeat window.
