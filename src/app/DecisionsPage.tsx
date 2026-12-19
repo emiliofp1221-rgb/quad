@@ -4,6 +4,7 @@ import { Flag, Milestone, PartyPopper, RotateCcw } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import { logActivity, notifyUsers } from '../lib/activity'
+import { decisionRecipients } from '../lib/decision-recipients'
 import { cls, fmtMoney } from '../lib/utils'
 import { PLANNER_LINKS } from '../lib/deadlines-shape'
 import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
@@ -142,7 +143,8 @@ export default function DecisionsPage() {
       notifyUsers({
         workspaceId: wsId,
         actorId: session.user.id,
-        userIds: members.map((m) => m.user_id),
+        // Only members who can view Decisions hear about an outcome (#154).
+        userIds: decisionRecipients(members),
         kind: 'decision',
         title: DECISION_COPY.notice('accepted', studentName, school.name),
         link: '/app/decisions',
@@ -200,14 +202,15 @@ export default function DecisionsPage() {
       workspaceId: wsId,
       actorId: session.user.id,
       verb: 'committed',
-      entityType: 'school',
+      // 'decision', so activity_select hides it from members without Decisions view (#154).
+      entityType: 'decision',
       entityId: school.id,
       summary: `committed to ${school.name}! 🎓`,
     })
     notifyUsers({
       workspaceId: wsId,
       actorId: session.user.id,
-      userIds: members.map((m) => m.user_id),
+      userIds: decisionRecipients(members),
       kind: 'decision',
       title: DECISION_COPY.notice('committed', studentName, school.name),
       body: 'Enrollment tasks were added to the board.',
@@ -225,7 +228,7 @@ export default function DecisionsPage() {
       workspaceId: wsId,
       actorId: session.user.id,
       verb: 'uncommitted',
-      entityType: 'school',
+      entityType: 'decision',
       entityId: school.id,
       summary: `un-committed from ${school.name}`,
     })
