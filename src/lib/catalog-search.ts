@@ -104,7 +104,12 @@ export function scoreCatalogMatch(name: string, term: string, tier: string | nul
    catalog. An alias that can mean more than one school lists every one of
    them, in the order shown. Only the whole query is matched: no partial or
    fuzzy matching. Adding one is a small change with a source note per line;
-   see work item #62 before growing the list past about 25. */
+   see work item #62 before growing the list past about 25.
+
+   Rule (#143): An alias joins only after a tester pass has seen it missed as
+   the first thing typed; give that pass in its source note. A school's own
+   abbreviation alone is no longer enough. Every other miss is left to the
+   full-name hint under "No catalog match" (SCHOOL_NO_MATCH_HINT). */
 
 export interface SchoolAlias {
   /** What the student types, matched whole, ignoring case and outer spaces. */
@@ -143,6 +148,7 @@ export const SCHOOL_ALIASES: ReadonlyArray<SchoolAlias> = [
   { alias: 'LSU', source: 'the school’s own abbreviation', schools: [{ unitid: '159391', name: 'Louisiana State University' }] },
   { alias: 'BYU', source: 'the school’s own abbreviation', schools: [{ unitid: '230038', name: 'Brigham Young University' }] },
   { alias: 'VCU', source: 'the school’s own abbreviation', schools: [{ unitid: '234030', name: 'Virginia Commonwealth University' }] },
+  { alias: 'CSULB', source: 'user tester student passes 2026-12-18 and 2026-12-19 (#62, #143)', schools: [{ unitid: '110583', name: 'California State University-Long Beach' }] },
 ]
 
 const aliasKey = (term: string) => term.trim().replace(/\s+/g, ' ').toLowerCase()
