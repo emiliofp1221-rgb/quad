@@ -201,6 +201,13 @@ test.describe('Profile > Test scores dialog at 375 px', () => {
     await expectBlocked(page, rw, TEST_SCORE_ERRORS.satTotal)
     await expect(rw).toBeFocused()
     await expect(box(dialog, MATH)).not.toHaveAttribute('aria-invalid', 'true')
+    // The message under one box doesn't push the other box down (375 px).
+    await expect
+      .poll(async () => {
+        const [a, b] = [await rw.boundingBox(), await box(dialog, MATH).boundingBox()]
+        return Math.abs((a?.y ?? 0) - (b?.y ?? -100))
+      })
+      .toBeLessThan(1)
     // Editing the box clears its error.
     await rw.fill('650')
     await expect(rw).not.toHaveAttribute('aria-invalid', 'true')

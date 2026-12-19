@@ -325,7 +325,7 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
           />
         </label>
       )}
-      <div className="u-row" style={{ gap: 12, flexWrap: 'wrap' }}>
+      <div className="u-row" style={{ gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <ScoreBox
           label={s1Label}
           min={range.min}
