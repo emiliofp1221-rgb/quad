@@ -10,6 +10,8 @@
  * documents table and a recorded vault bucket. No database.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { BRAG_CONTROL_NAMES } from '../src/app/materials-copy'
+import { BUILTIN_BRAG_TEMPLATES } from '../src/lib/bragsheets'
 
 const USER_ID = '00000000-0000-4000-8000-000000000001'
 const OTHER_ID = '00000000-0000-4000-8000-000000000002'
@@ -342,7 +344,10 @@ for (const width of [375, 1280]) {
 
       test(`student, ${seedDocs} vault files: Tab from Recommenders reaches "Upload file" before any brag "Start"`, async ({ page }) => {
         await openMaterials(page, 'owner', { seedDocs })
-        await expect(page.getByRole('button', { name: 'Start', exact: true }).first()).toBeVisible()
+        // Start buttons are named after their card since #147.
+        await expect(
+          page.getByRole('button', { name: BRAG_CONTROL_NAMES.start(BUILTIN_BRAG_TEMPLATES[0].name), exact: true }),
+        ).toBeVisible()
         expect(await firstReachedByTab(page)).toBe('upload')
       })
     }

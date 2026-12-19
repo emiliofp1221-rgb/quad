@@ -27,7 +27,7 @@ import {
   type BuiltinBragTemplate,
 } from '../lib/bragsheets'
 import { DOCUMENT_ROW_NAMES, RECOMMENDER_ROW_NAMES } from './row-actions-copy'
-import { RECOMMENDER_UC_NO_LETTERS } from './materials-copy'
+import { BRAG_CONTROL_NAMES, RECOMMENDER_UC_NO_LETTERS } from './materials-copy'
 import { isUCSchool, ucSchools } from '../lib/uc'
 import { recSubmittedSummary } from '../lib/activity-actor'
 import type {
@@ -336,12 +336,12 @@ function BragTemplateCard({
         {(onEdit || onDelete) && (
           <span className="u-row" style={{ gap: 2 }}>
             {onEdit && (
-              <button className="btn-icon" aria-label="Edit format" onClick={onEdit}>
+              <button className="btn-icon" aria-label={BRAG_CONTROL_NAMES.editFormat(name)} onClick={onEdit}>
                 <Pencil />
               </button>
             )}
             {onDelete && (
-              <button className="btn-icon" aria-label="Delete format" onClick={onDelete}>
+              <button className="btn-icon" aria-label={BRAG_CONTROL_NAMES.deleteFormat(name)} onClick={onDelete}>
                 <Trash2 />
               </button>
             )}
@@ -358,7 +358,12 @@ function BragTemplateCard({
         </p>
       )}
       {onStart && (
-        <button className="btn btn-primary btn-sm" style={{ marginTop: 12, alignSelf: 'flex-start' }} onClick={onStart}>
+        <button
+          className="btn btn-primary btn-sm"
+          style={{ marginTop: 12, alignSelf: 'flex-start' }}
+          aria-label={BRAG_CONTROL_NAMES.start(name)}
+          onClick={onStart}
+        >
           Start
         </button>
       )}
@@ -787,6 +792,7 @@ export default function MaterialsPage() {
           {bragSheets.map((bs) => {
             const { answered, total } = bragProgress(bs)
             const done = bs.status === 'submitted'
+            const openVerb = done || !bragFiller ? 'View' : 'Continue'
             return (
               <div className="card card-pad" key={bs.id}>
                 <div className="u-spread" style={{ gap: 10, flexWrap: 'wrap' }}>
@@ -806,13 +812,17 @@ export default function MaterialsPage() {
                   </div>
                   <div className="u-row" style={{ gap: 4 }}>
                     {done && <span className="chip chip-safety">Submitted</span>}
-                    <Link className="btn btn-secondary btn-sm" to={`/app/brag-sheets/${bs.id}`}>
-                      {done || !bragFiller ? 'View' : 'Continue'} <ChevronRight />
+                    <Link
+                      className="btn btn-secondary btn-sm"
+                      to={`/app/brag-sheets/${bs.id}`}
+                      aria-label={BRAG_CONTROL_NAMES.open(openVerb, bs.title, bs.recommender)}
+                    >
+                      {openVerb} <ChevronRight />
                     </Link>
                     {bragFiller && (
                       <button
                         className="btn-icon"
-                        aria-label="Delete brag sheet"
+                        aria-label={BRAG_CONTROL_NAMES.deleteSheet(bs.title, bs.recommender)}
                         onClick={() => setConfirm({ kind: 'sheet', sheet: bs })}
                       >
                         <Trash2 />
