@@ -87,3 +87,88 @@ test('a blank row name falls back to the noun, never a trailing space or "undefi
   expect(dash).not.toContain('—')
   wellFormed(dash)
 })
+
+/* Item #89: one author usually writes most comments on an essay, so the name
+ * also carries a short excerpt of the comment's visible text. */
+test.describe('#89 comment names carry a body excerpt', () => {
+  const VERBS = [
+    [COMMENT_ROW_NAMES.reply, 'Reply'],
+    [COMMENT_ROW_NAMES.resolve, 'Resolve'],
+    [COMMENT_ROW_NAMES.reopen, 'Reopen'],
+    [COMMENT_ROW_NAMES.remove, 'Delete'],
+  ] as const
+  const LONG = 'This opening paragraph spends far too long on the summer before it reaches the point'
+
+  test('a blank body gives exactly the author-only name: no colon, quotes or trailing space', () => {
+    for (const blank of BLANKS) {
+      for (const [f] of VERBS) {
+        for (const author of ['Sana Student', null]) {
+          expect(f(author, blank)).toBe(f(author))
+          wellFormed(f(author, blank))
+        }
+      }
+      expect(COMMENT_ROW_NAMES.excerpt(blank)).toBe('')
+    }
+    expect(COMMENT_ROW_NAMES.excerpt(' \n\t ')).toBe('')
+  })
+
+  test('the verb stays first and the author and excerpt follow', () => {
+    for (const [f, verb] of VERBS) {
+      const n = f('Sana Student', 'Strong hook')
+      expect(n.startsWith(`${verb} `), n).toBe(true)
+      expect(n.startsWith(f('Sana Student')), n).toBe(true)
+      expect(n).toContain('Strong hook')
+      expect(n.indexOf('Sana Student')).toBeLessThan(n.indexOf('Strong hook'))
+      wellFormed(n)
+    }
+  })
+
+  test('a short body is used whole, with whitespace collapsed and no ellipsis', () => {
+    expect(COMMENT_ROW_NAMES.excerpt('  Strong\n hook   here ')).toBe('Strong hook here')
+    const exact = 'x'.repeat(COMMENT_ROW_NAMES.excerptMax)
+    expect(COMMENT_ROW_NAMES.excerpt(exact)).toBe(exact)
+    expect(COMMENT_ROW_NAMES.remove('Sana', 'Strong hook')).not.toContain('…')
+  })
+
+  test('a long body is cut on a word, within the limit, and ends with the ellipsis', () => {
+    const e = COMMENT_ROW_NAMES.excerpt(LONG)
+    expect(e.endsWith('…')).toBe(true)
+    const kept = e.slice(0, -1)
+    expect(Array.from(kept).length).toBeLessThanOrEqual(COMMENT_ROW_NAMES.excerptMax)
+    expect(kept).toBe(kept.trim())
+    // Ends on a whole word of the body.
+    expect(LONG.startsWith(kept)).toBe(true)
+    expect(LONG[kept.length]).toBe(' ')
+    const n = COMMENT_ROW_NAMES.remove('Sana Student', LONG)
+    expect(n).toContain(e)
+    expect(n).not.toContain(LONG)
+    wellFormed(n)
+  })
+
+  test('a long body with no space is hard-cut without splitting an emoji', () => {
+    const solid = 'a'.repeat(60)
+    const e = COMMENT_ROW_NAMES.excerpt(solid)
+    expect(e).toBe('a'.repeat(COMMENT_ROW_NAMES.excerptMax) + '…')
+    // An emoji (two UTF-16 units) straddling the cut is kept or dropped whole.
+    const emoji = 'b'.repeat(COMMENT_ROW_NAMES.excerptMax - 1) + '😀😀' + 'c'.repeat(10)
+    const k = COMMENT_ROW_NAMES.excerpt(emoji).slice(0, -1)
+    expect(Array.from(k).length).toBe(COMMENT_ROW_NAMES.excerptMax)
+    expect(k.endsWith('😀')).toBe(true)
+    expect(/[\uD800-\uDBFF]$/.test(k)).toBe(false)
+    wellFormed(COMMENT_ROW_NAMES.remove('Sana', emoji))
+  })
+
+  test('a missing author still uses the noun fallback, with the excerpt after it', () => {
+    for (const blank of BLANKS) {
+      const n = COMMENT_ROW_NAMES.remove(blank, 'Strong hook')
+      expect(n.startsWith(`Delete ${COMMENT_ROW_NAMES.fallback}`)).toBe(true)
+      expect(n).toContain('Strong hook')
+      wellFormed(n)
+    }
+  })
+
+  test('one author, different bodies: different names', () => {
+    const names = ['first note', 'second note', 'third note'].map((b) => COMMENT_ROW_NAMES.remove('Sana', b))
+    expect(new Set(names).size).toBe(3)
+  })
+})
