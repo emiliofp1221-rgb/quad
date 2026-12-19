@@ -92,6 +92,16 @@ function BoardHint() {
   )
 }
 
+/** Nothing anyone wrote: blank title and body, no checklist text, no link. Topic and colour don't count (#132). */
+function isBlankNote(n: Pick<Note, 'title' | 'body' | 'checklist' | 'link_type'>): boolean {
+  return (
+    !(n.title ?? '').trim() &&
+    !(n.body ?? '').trim() &&
+    !(n.checklist ?? []).some((c) => (c.text ?? '').trim()) &&
+    !n.link_type
+  )
+}
+
 export default function NotesPage() {
   const { wsId, session, canEdit, me } = useWorkspace()
   const toast = useToast()
@@ -132,6 +142,11 @@ export default function NotesPage() {
   const lastWriteSeq = useRef(new Map<string, number>())
   const inFlight = useRef(new Map<string, number>())
   const pending = useRef<{ id: string; patch: Partial<Note> } | null>(null)
+  // The note "New note" made in this visit, while it is still open, and empty
+  // new notes discarded on the way out (#132). A refetch racing the delete
+  // must not bring a discarded note back onto the board.
+  const freshId = useRef<string | null>(null)
+  const discarded = useRef(new Set<string>())
 
   const load = useCallback(async () => {
     if (!wsId) return
@@ -142,7 +157,7 @@ export default function NotesPage() {
       (inFlight.current.get(id) ?? 0) > 0 ||
       (lastWriteSeq.current.get(id) ?? 0) > startedAt
     setNotes((prev) =>
-      rows.map((r) => (newerHere(r.id) ? (prev.find((p) => p.id === r.id) ?? r) : r)),
+      rows.filter((r) => !discarded.current.has(r.id)).map((r) => (newerHere(r.id) ? (prev.find((p) => p.id === r.id) ?? r) : r)),
     )
     setClusters(cls)
     setLoaded(true)
@@ -254,19 +269,39 @@ export default function NotesPage() {
         rotation: (i - 2) * 1.4,
       })
       setNotes((ns) => [created, ...ns])
+      freshId.current = created.id
       setOpenId(created.id)
     } catch {
       toast('Could not create the note')
     }
   }
 
-  function openNote(id: string) {
+  // Leave the open note. "New note" saves a row at once, so a note this person
+  // made in this visit and left empty is discarded here (#132), silently. Only
+  // that note: never one opened from the board. The check runs on the flushed
+  // values, so anything typed is saved and kept.
+  function leaveOpen() {
+    const id = openId
+    const p = pending.current
     flush()
+    const fresh = id !== null && freshId.current === id
+    freshId.current = null
+    if (!fresh) return
+    const n = notes.find((x) => x.id === id)
+    if (!n || !isBlankNote(p && p.id === id ? { ...n, ...p.patch } : n)) return
+    discarded.current.add(id)
+    setNotes((ns) => ns.filter((x) => x.id !== id))
+    // After any queued write to this note, so a late PATCH can't follow the delete.
+    writeChain.current = writeChain.current.then(() => deleteNote(id)).catch(() => {})
+  }
+
+  function openNote(id: string) {
+    leaveOpen()
     setOpenId(id)
   }
 
   function backToList() {
-    flush()
+    leaveOpen()
     setOpenId(null)
   }
 
