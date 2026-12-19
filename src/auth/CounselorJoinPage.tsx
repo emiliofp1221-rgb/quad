@@ -13,7 +13,6 @@ interface CInviteInfo {
   valid: boolean
   reason?: string
   counselor_name?: string
-  student_email?: string | null
 }
 
 /* TWO VOCABULARIES — see JoinPage for the same defect. The preview RPC returns
