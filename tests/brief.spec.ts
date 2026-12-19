@@ -1294,3 +1294,57 @@ test('#145 brief.ts has no inline 21-day test of its own', async () => {
   expect(src.match(/[<>]=?\s*2[12]\b/g)).toBeNull()
   expect(src.match(/deadlineSoon\(/g)?.length ?? 0).toBeGreaterThanOrEqual(1)
 })
+
+/* ---------------- #151: the feedback deck agrees with the count ----------------
+   On main ba08c29 the headline said "One piece of feedback waiting." and the deck
+   under it said "Answer them tonight…". The deck is PEOPLE_COMMENTS.deck(n, others). */
+
+test('#151 the feedback deck says "it" for one piece and "them" for several', async () => {
+  const { PEOPLE_COMMENTS } = await import('../src/lib/brief-copy')
+  const comments = (n: number) => Array.from({ length: n }, () => ({ essayId: 'e1', author: 'Daniel Ortiz', body: 'x', at: '' }))
+  for (const n of [1, 2]) {
+    // An unsorted school keeps a second lane live, so the deck takes its "others" branch.
+    const b = composeBrief(base({
+      schools: [school({ category: null })],
+      essays: [essay({ id: 'e1' })],
+      incomingComments: comments(n),
+    }))
+    const others = b.items.filter((i) => !i.done).length - 1
+    expect(others).toBeGreaterThan(0)
+    expect(b.headline.endsWith(PEOPLE_COMMENTS.waiting(n))).toBe(true)
+    expect(b.deck).toBe(PEOPLE_COMMENTS.deck(n, others))
+    if (n === 1) {
+      expect(b.deck).not.toMatch(/\bthem\b/i)
+      expect(b.deck).toMatch(/\bit\b/i)
+    } else {
+      expect(b.deck).toMatch(/\bthem\b/i)
+      expect(b.deck).not.toMatch(/\bit\b/i)
+    }
+  }
+})
+
+test('#151 the deck keeps its count agreement and its quiet branch', async () => {
+  const { PEOPLE_COMMENTS } = await import('../src/lib/brief-copy')
+  for (const n of [1, 2]) {
+    expect(PEOPLE_COMMENTS.deck(n, 1)).toMatch(/\bOne other thing is\b/)
+    expect(PEOPLE_COMMENTS.deck(n, 2)).toMatch(/\bTwo other things are\b/)
+    expect(PEOPLE_COMMENTS.deck(n, 0)).toBe(PEOPLE_COMMENTS.deck(n + 1, 0))
+    expect(PEOPLE_COMMENTS.deck(n, 0)).not.toMatch(/\b(it|them)\b/i)
+  }
+  // Only one live item (the feedback itself): the quiet deck.
+  const b = composeBrief(base({
+    essays: [essay({ id: 'e1' })],
+    incomingComments: [{ essayId: 'e1', author: 'Daniel Ortiz', body: 'x', at: '' }],
+  }))
+  const live = b.items.filter((i) => !i.done).length
+  if (live === 1) expect(b.deck).toBe(PEOPLE_COMMENTS.deck(1, 0))
+  else expect(b.deck).toBe(PEOPLE_COMMENTS.deck(1, live - 1))
+})
+
+test('#151 brief.ts takes the feedback deck from PEOPLE_COMMENTS.deck, not a literal', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+  expect(src).toMatch(/deck = PEOPLE_COMMENTS\.deck\(total, liveItems - 1\)/)
+  expect(src).not.toMatch(/Answer (them|it) tonight/)
+})
