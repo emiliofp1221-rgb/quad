@@ -196,6 +196,23 @@ export function studentDecisionsPath(wsId: string): string {
   return `/app/students/${wsId}/decisions`
 }
 
+/** One student's Planner To-dos (#152). Same guard as studentChatPath: a
+    member wsId is adopted, then the route forwards to the To-dos view. */
+export function studentPlannerPath(wsId: string): string {
+  return `/app/students/${wsId}/planner`
+}
+
+/** The students holding tasks assigned to the caller (#152): most tasks
+    first, ties in roster order (the roster's default 'risk' sort). Students
+    with none are left out. */
+export function taskHolders(rows: CaseloadRow[]): Array<{ row: CaseloadRow; n: number }> {
+  return sortCaseload(rows, 'risk')
+    .map((row, i) => ({ row, n: row.tasks_assigned_to_me, i }))
+    .filter((h) => h.n > 0)
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .map(({ row, n }) => ({ row, n }))
+}
+
 /* ---------- derived signals ---------- */
 
 export function readinessPct(r: CaseloadRow): number {

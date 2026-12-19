@@ -20,10 +20,10 @@ import {
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
-import { studentChatPath, studentLastSeenAt, unreadStudents } from '../../lib/caseload-signals'
+import { studentChatPath, studentLastSeenAt, studentPlannerPath, taskHolders, unreadStudents } from '../../lib/caseload-signals'
 import { lastSeenText } from '../../lib/roster-copy'
 import { CHAT_COPY, messageName } from '../../lib/chat-copy'
-import { HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
+import { COUNSELOR_PLANNER_ROW, HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
 import { cls, fmtDate, fmtDayDate } from '../../lib/utils'
 import { EmptyState, Spinner } from '../../components/ui'
 import { BriefIndex, Dateline, Prose, lastFlourishOn } from './BriefParts'
@@ -201,10 +201,10 @@ export default function CounselorDashboard() {
     },
   ]
 
-  const tasksOnMe = useMemo(
-    () => rows.reduce((n, r) => n + r.tasks_assigned_to_me, 0),
-    [rows],
-  )
+  // Tasks on me count across the caseload, but the Planner shows one student,
+  // so the row opens the student holding the most and names the holders (#152).
+  const holders = useMemo(() => taskHolders(rows), [rows])
+  const tasksOnMe = holders.reduce((n, h) => n + h.n, 0)
 
   // The brief allows itself exactly one clay action; it stays the page's, and
   // the lane that owns it drops its own link rather than saying it twice.
@@ -534,9 +534,10 @@ export default function CounselorDashboard() {
           { mod: 'Messages', fact: 'talk to a student or a parent', to: '/app/chat' },
           {
             mod: 'Planner',
-            // plural() suffixes the whole phrase, so a multi-word noun needs both forms.
-            fact: tasksOnMe ? plural(tasksOnMe, 'task on you', 'tasks on you') : 'nothing on you',
-            to: '/app/planner',
+            fact: holders.length
+              ? COUNSELOR_PLANNER_ROW.fact(tasksOnMe, holders.map((h) => firstNameOf(h.row.student_name)))
+              : COUNSELOR_PLANNER_ROW.none,
+            to: holders.length ? studentPlannerPath(holders[0].row.workspace_id) : '/app/planner',
           },
         ]}
       />

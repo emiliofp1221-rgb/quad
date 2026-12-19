@@ -17,6 +17,7 @@ import StudentDetailPage from './app/students/StudentDetailPage'
 import StudentEssayRedirect from './app/students/StudentEssayRedirect'
 import StudentChatRedirect from './app/students/StudentChatRedirect'
 import StudentDecisionsRedirect from './app/students/StudentDecisionsRedirect'
+import StudentPlannerRedirect from './app/students/StudentPlannerRedirect'
 import SchoolsPage from './app/schools/SchoolsPage'
 import SchoolDetailPage from './app/schools/SchoolDetailPage'
 import EssaysPage from './app/essays/EssaysPage'
@@ -164,6 +165,8 @@ export default function App() {
               <Route path="students/:wsId/chat" element={<StudentChatRedirect />} />
               {/* The student file's decisions line (#121): adopts the workspace, then Decisions. */}
               <Route path="students/:wsId/decisions" element={<StudentDecisionsRedirect />} />
+              {/* Today's "Planner · N tasks on you" row (#152): adopts the workspace holding the tasks, then To-dos. */}
+              <Route path="students/:wsId/planner" element={<StudentPlannerRedirect />} />
               <Route path="schools" element={<SchoolsPage />} />
               <Route path="schools/:id" element={<SchoolDetailPage />} />
               {/* Planner is the nav destination. calendar and tasks keep
