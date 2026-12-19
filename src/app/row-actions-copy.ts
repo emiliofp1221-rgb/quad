@@ -94,5 +94,8 @@ export const COMMENT_ROW_NAMES = {
   reply: (author: Name, body?: Name) => withExcerpt(`Reply to ${COMMENT_ROW_NAMES.of(author)}`, body),
   resolve: (author: Name, body?: Name) => withExcerpt(`Resolve ${COMMENT_ROW_NAMES.of(author)}`, body),
   reopen: (author: Name, body?: Name) => withExcerpt(`Reopen ${COMMENT_ROW_NAMES.of(author)}`, body),
+  // Suggestion cards in the essay workbench (#140): body is the text the card shows.
+  accept: (author: Name, body?: Name) => withExcerpt(`Accept ${COMMENT_ROW_NAMES.of(author)}`, body),
+  pass: (author: Name, body?: Name) => withExcerpt(`Pass ${COMMENT_ROW_NAMES.of(author)}`, body),
   remove: (author: Name, body?: Name) => withExcerpt(`Delete ${COMMENT_ROW_NAMES.of(author)}`, body),
 }

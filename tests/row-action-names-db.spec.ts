@@ -49,6 +49,10 @@ const DOCUMENTS = ['Resume link', 'Portfolio link']
 const SANA_THREAD = ['thread from sana', 'sana asks about the deadline', 'sana notes the campus visit']
 const DEFAULT_SUG_BODY = 'Suggested edit' // the body the workbench gives a suggestion with no note
 const DEFAULT_SUG_REPLACEMENT = 'Aleph'
+// #140: settled cards. A resolved comment, and a resolved suggestion with an
+// empty body whose Reopen name falls back to its replacement text.
+const SETTLED_COMMENT = 'settled from eli'
+const SETTLED_SUG_REPLACEMENT = 'Deltoid'
 
 test.beforeAll(async () => {
   // Creating users can stall on the local auth server for 30-60s (bug #46).
@@ -129,6 +133,7 @@ test.beforeAll(async () => {
     kind: 'comment',
     anchor: null,
     suggestion: null,
+    status: 'open',
     ...extra,
   })
   must(
@@ -145,6 +150,13 @@ test.beforeAll(async () => {
         kind: 'suggestion',
         anchor: { quote: 'Alpha' },
         suggestion: { original: 'Alpha', replacement: DEFAULT_SUG_REPLACEMENT },
+      }),
+      c(eli, SETTLED_COMMENT, { status: 'resolved' }),
+      c(sana, '', {
+        kind: 'suggestion',
+        status: 'resolved',
+        anchor: { quote: 'delta' },
+        suggestion: { original: 'delta', replacement: SETTLED_SUG_REPLACEMENT },
       }),
     ]),
   )
@@ -299,6 +311,59 @@ test('Essay workbench: each comment card names its author and its text on Delete
   expect(label).not.toContain(DEFAULT_SUG_BODY)
   await expect(page.locator('.comment-del').getByText('Delete', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0)
+})
+
+test('Essay workbench: Accept, Pass and Reopen name the card they act on (#140)', async ({ page }) => {
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
+  await page.goto(`/app/essays/${essayId}`)
+  await expect(page.locator('.ProseMirror')).toContainText('charlie', { timeout: 15_000 })
+
+  // Each open suggestion card: [text the card shows, author]. Sana has two.
+  const SUGS = [
+    ['sug from sana', STUDENT],
+    [DEFAULT_SUG_REPLACEMENT, STUDENT],
+    ['sug from eli', EDITOR],
+  ] as const
+  for (const [verb, f] of [
+    ['Accept', COMMENT_ROW_NAMES.accept],
+    ['Pass', COMMENT_ROW_NAMES.pass],
+  ] as const) {
+    // Seed facts, not taken from the helper under test: one author's two cards differ.
+    expect(f(STUDENT, SUGS[0][0])).not.toBe(f(STUDENT, SUGS[1][0]))
+    for (const [text, author] of SUGS) {
+      const name = f(author, text)
+      expect(name.startsWith(`${verb} `), name).toBe(true) // label in name (WCAG 2.5.3)
+      expect(name).toContain(text)
+      expect(name).toContain(author)
+      const card = page.locator('.sug-card').filter({ hasText: text })
+      await expect(card, text).toHaveCount(1, { timeout: 10_000 })
+      await one(card, name)
+      await one(page, name)
+      // The visible word is unchanged.
+      await expect(card.getByRole('button', { name, exact: true })).toHaveText(verb)
+    }
+  }
+
+  // Settled fold: open it so its buttons are in the accessibility tree.
+  await page.locator('.resolved-fold > summary').click()
+  const reopenComment = COMMENT_ROW_NAMES.reopen(EDITOR, SETTLED_COMMENT)
+  // An empty-bodied suggestion quotes its replacement, never "… from Sana" with nothing after.
+  const reopenSug = COMMENT_ROW_NAMES.reopen(STUDENT, SETTLED_SUG_REPLACEMENT)
+  expect(reopenSug).not.toBe(COMMENT_ROW_NAMES.reopen(STUDENT))
+  expect(reopenSug).toContain(SETTLED_SUG_REPLACEMENT)
+  for (const [name, text] of [
+    [reopenComment, SETTLED_COMMENT],
+    [reopenSug, SETTLED_SUG_REPLACEMENT],
+  ] as const) {
+    expect(name.startsWith('Reopen '), name).toBe(true)
+    await one(page, name)
+    await expect(page.locator('.resolved-fold').getByRole('button', { name, exact: true }), text).toHaveText('Reopen')
+  }
+
+  // Invariant: no button on the workbench is named by its verb alone.
+  for (const verb of ['Accept', 'Pass', 'Reopen']) {
+    await expect(page.getByRole('button', { name: verb, exact: true, includeHidden: true }), verb).toHaveCount(0)
+  }
 })
 
 test('CommentThread: Reply, Resolve, Reopen and Delete name the comment author', async ({ page }) => {

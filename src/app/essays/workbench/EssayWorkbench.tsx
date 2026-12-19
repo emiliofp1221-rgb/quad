@@ -2087,6 +2087,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                           <button
                             className="btn btn-primary btn-sm"
                             disabled={lost}
+                            aria-label={COMMENT_ROW_NAMES.accept(name, shownText)}
                             onClick={(e) => {
                               e.stopPropagation()
                               decide(c, true)
@@ -2096,6 +2097,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                           </button>
                           <button
                             className="btn btn-ghost btn-sm"
+                            aria-label={COMMENT_ROW_NAMES.pass(name, shownText)}
                             onClick={(e) => {
                               e.stopPropagation()
                               decide(c, false)
@@ -2230,6 +2232,8 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                 <summary>{settled.length} settled</summary>
                 {settled.map((c) => {
                   const name = personName(c.author_id)
+                  // An empty-bodied suggestion is named by its text, as on the open card (#140).
+                  const shownText = c.body || (c.suggestion ? c.suggestion.replacement || c.suggestion.original : '')
                   return (
                     <div key={c.id} className="note-card card card-pad settled">
                       <div className="u-row" style={{ gap: 7 }}>
@@ -2239,7 +2243,11 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                       </div>
                       <p className="u-sm u-muted">{c.body}</p>
                       {(editable || c.author_id === userId) && c.status === 'resolved' && (
-                        <button className="btn btn-ghost btn-sm" onClick={() => resolveComment(c, false)}>
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          aria-label={COMMENT_ROW_NAMES.reopen(name, shownText)}
+                          onClick={() => resolveComment(c, false)}
+                        >
                           <RotateCcw /> Reopen
                         </button>
                       )}
