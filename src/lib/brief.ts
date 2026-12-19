@@ -24,7 +24,7 @@ import {
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
   spell, todayKey, TURNS,
 } from './brief-copy'
-import { essayFeedbackPath } from './essay-links'
+import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
@@ -281,10 +281,17 @@ export function composeBrief(input: BriefInput): Brief {
       eyebrow: 'Your people',
       body: [
         PEOPLE_COMMENTS.left(name, n),
-        others > 0 ? `, and ${plural(others, 'other')} ${others === 1 ? 'is' : 'are'} waiting too` : '',
-        `. ${cap(pick(TURNS.yourCall, `${seedBase}:people`))} — reading them is not agreeing with them.`,
+        PEOPLE_COMMENTS.others(others),
+        `. ${cap(pick(TURNS.yourCall, `${seedBase}:people`))} — ${PEOPLE_COMMENTS.notAgreeing(comments.length)}`,
       ],
-      action: { label: PEOPLE_COMMENTS.action, to: essayFeedbackPath(comments[0].essayId), spotlight: spotlight() },
+      // #136: never promise more than the destination shows. Feedback on one
+      // essay opens its Feedback rail; feedback across essays opens the Essays
+      // list, where each row shows its own count.
+      action: {
+        label: PEOPLE_COMMENTS.action,
+        to: new Set(comments.map((c) => c.essayId)).size === 1 ? essayFeedbackPath(comments[0].essayId) : ESSAYS_PATH,
+        spotlight: spotlight(),
+      },
     })
   } else if (input.incomingAsks > 0) {
     items.push({
@@ -510,7 +517,7 @@ export function composeBrief(input: BriefInput): Brief {
     /* THE ALL-CLEAR MUST NOT FIRE ON AN EMPTY WORKSPACE.
        The `else` below is reached both when everything is genuinely settled and
        when nothing exists to settle — so a thirty-second-old account was told
-       "the notes are answered, nothing is late, and the list is sorted" three
+       the all-clear deck (ALL_CLEAR.deck: "…nothing is late, and the list is sorted") three
        lines above an item reading "There are no schools on the list yet", and
        could earn a flourish for it. A first day is its own state. */
     headline = `Day one, ${input.firstName}. Nothing is late because nothing is on the list yet.`
