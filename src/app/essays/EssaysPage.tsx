@@ -10,6 +10,8 @@ import {
   isOpenSupplement, isOpenWriting, onDeckToday, shufflePick, suggestedBatch, waves,
 } from '../../lib/brief'
 import { cap, plural, spell, UC_COUNT_COPY } from '../../lib/brief-copy'
+import { FEEDBACK_COPY } from '../../lib/feedback-copy'
+import { openFeedback, openVersionId, unreadFeedback } from '../../lib/feedback'
 import { UC_PIQ_CHOOSE, UC_PIQ_WORD_LIMIT, ucCampusFor, ucSchools } from '../../lib/uc'
 import { cls, fmtAgo, fmtDate, toDateOnly, wordCount } from '../../lib/utils'
 import { EmptyState, useToast } from '../../components/ui'
@@ -44,7 +46,7 @@ export default function EssaysPage() {
       supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
       supabase
         .from('comments')
-        .select('id, entity_id, status, kind, created_at, author_id, visibility')
+        .select('id, entity_id, parent_id, draft_id, status, kind, created_at, author_id, visibility')
         .eq('workspace_id', wsId)
         .eq('entity_type', 'essay'),
       supabase.from('essay_reviews').select('*').eq('workspace_id', wsId),
@@ -199,19 +201,26 @@ export default function EssaysPage() {
     toast(`${e.title} is on tonight's desk.`)
   }
 
+  /** Open feedback on the version this essay opens on: the Feedback rail's own count (#136). */
+  function openFeedbackOn(e: Essay): number {
+    const drafts = [...draftsById.values()].filter((d) => d.essay_id === e.id)
+    const draftId = openVersionId(e.active_draft_id, drafts)
+    return openFeedback(
+      comments.filter((c) => c.entity_id === e.id),
+      { draftId, userId: session?.user.id },
+    ).length
+  }
+
   function EssayRow({ e }: { e: Essay }) {
     const words = wordCount(e.content)
     const over = e.word_limit != null && words > e.word_limit
     const uid = session?.user.id
     const lastViewed = myReads.get(e.id)
-    const unread = comments.filter(
-      (c) =>
-        c.entity_id === e.id &&
-        c.visibility === 'shared' &&
-        c.author_id !== uid &&
-        (!lastViewed || c.created_at > lastViewed),
-    ).length
-    const open = comments.filter((c) => c.entity_id === e.id && c.status === 'open').length
+    const mine = comments.filter((c) => c.entity_id === e.id)
+    // #136: the same scopes the essay's Feedback rail uses, so the number here
+    // is the number the student finds there.
+    const unread = unreadFeedback(mine, { userId: uid, lastViewed }).length
+    const open = openFeedbackOn(e)
     const revs = reviews.filter((r) => r.essay_id === e.id).length
     const vc = versionCounts.get(e.id) ?? 0
     const active = e.active_draft_id ? draftsById.get(e.active_draft_id) : undefined
@@ -238,9 +247,9 @@ export default function EssaysPage() {
             <span className={cls('rsub', late && 'warn')}>due {fmtDate(e.due_date, false)}</span>
           )}
           {unread > 0 ? (
-            <span className="rsub unread-dot">{plural(unread, 'new note')}</span>
+            <span className="rsub unread-dot">{FEEDBACK_COPY.listNew(unread)}</span>
           ) : open > 0 ? (
-            <span className="rsub">{plural(open, 'note')} waiting</span>
+            <span className="rsub">{FEEDBACK_COPY.listWaiting(open)}</span>
           ) : null}
           {revs > 0 && (
             <span className="rsub" style={{ color: 'var(--ivy-600)' }}>
@@ -506,9 +515,9 @@ export default function EssaysPage() {
           </div>
           <div className="rows">
             {linkedGroups.map(({ entry, essays: list }) => {
-              const ids = new Set(list.map((e) => e.id))
               const words = list.reduce((sum, e) => sum + wordCount(e.content), 0)
-              const open = comments.filter((c) => ids.has(c.entity_id) && c.status === 'open').length
+              // The hub shows every essay of the entry, so this is the sum of their rails.
+              const open = list.reduce((sum, e) => sum + openFeedbackOn(e), 0)
               const lastEdited = list.map((e) => e.last_edited_at).filter(Boolean).sort().pop() as string | undefined
               return (
                 <Link
@@ -520,7 +529,7 @@ export default function EssaysPage() {
                   <span>
                     <strong>{entry.title || 'Untitled'}</strong>
                     <span className="rsub">Position &amp; description</span>
-                    {open > 0 && <span className="rsub">{plural(open, 'note')} waiting</span>}
+                    {open > 0 && <span className="rsub">{FEEDBACK_COPY.listWaiting(open)}</span>}
                   </span>
                   <span className="meta">{words} words</span>
                   <span className="meta">{lastEdited ? fmtAgo(lastEdited) : ''}</span>
