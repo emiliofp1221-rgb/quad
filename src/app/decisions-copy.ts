@@ -92,6 +92,8 @@ export const DECISION_COPY = {
    */
   notice: (event: DecisionNotice, student: string | null | undefined, school: string) =>
     NOTICE_WORDS[event](student?.trim() || DECISION_NOTICE_NO_NAME, school),
+  /** Toast when a write to `decisions` fails (same words as before #155). */
+  saveFailed: 'Could not save',
 }
 
 export type DecisionNotice = 'accepted' | 'committed'
