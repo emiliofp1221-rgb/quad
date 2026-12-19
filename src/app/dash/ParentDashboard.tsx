@@ -5,6 +5,7 @@ import { useWorkspace } from '../../lib/workspace-context'
 import { readinessPct, daysUntil, type CaseloadRow } from '../../lib/caseload'
 import { cls, fmtDate } from '../../lib/utils'
 import { PLANNER_LINKS } from '../../lib/deadlines-shape'
+import { PARENT_TODAY } from '../../lib/brief-copy'
 import { Avatar, EmptyState, Spinner } from '../../components/ui'
 import { SectionHead, useCaseload } from './parts'
 
@@ -149,9 +150,7 @@ export default function ParentDashboard() {
             {one ? `${one.student_name.split(' ')[0]}'s application` : 'Your students'}
           </h1>
           <p className="ph-sub">
-            {myTasks > 0
-              ? `${myTasks} thing${myTasks === 1 ? '' : 's'} needs you`
-              : `Nothing needs you right now, ${first}.`}
+            {myTasks > 0 ? PARENT_TODAY.tasks(myTasks) : PARENT_TODAY.none(first)}
           </p>
         </div>
       </div>
