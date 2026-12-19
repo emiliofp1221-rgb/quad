@@ -15,3 +15,6 @@ export const editRequirementLabel = (title: string) => `Edit ${title}`
 
 /** Tooltip on that button (visual only; the accessible name comes from editRequirementLabel). */
 export const EDIT_REQUIREMENT_TIP = 'Edit this requirement'
+
+/** Hint under "No catalog match for “<q>”." in the Add and Suggest dialogs (#143). Same in both modes. */
+export const SCHOOL_NO_MATCH_HINT = 'Try the school’s full name, like “California State University Long Beach”.'
