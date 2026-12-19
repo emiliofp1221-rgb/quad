@@ -9,10 +9,11 @@ import {
 import { DESK_PLANNER, plural, todayKey } from '../../lib/brief-copy'
 import { DESK_DECISIONS, DESK_ORDER, countOutcomes } from '../decisions-copy'
 import { fmtAgo, fmtDate } from '../../lib/utils'
+import { isOpenFeedback, openVersionId } from '../../lib/feedback'
 import {
   BriefBlock, BriefHead, BriefIndex, BriefItemBlock, lastFlourishOn, rememberFlourish,
 } from './BriefParts'
-import type { Comment, Decision, Essay, ListSchool, Requirement } from '../../lib/types'
+import type { Comment, Decision, Essay, EssayDraft, ListSchool, Requirement } from '../../lib/types'
 
 /* The student's edition.
 
@@ -49,12 +50,15 @@ export default function Dashboard() {
     'scholarships',
     // The Decisions fact counts outcomes (#127).
     'decisions',
+    // Which version each essay opens on, for the feedback count (#136).
+    'essay_drafts',
   )
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [reqs, setReqs] = useState<Requirement[]>([])
   const [essays, setEssays] = useState<Essay[]>([])
   const [dated, setDated] = useState<DatedItem[]>([])
   const [comments, setComments] = useState<Comment[]>([])
+  const [drafts, setDrafts] = useState<Array<Pick<EssayDraft, 'id' | 'essay_id' | 'draft_number' | 'frozen'>>>([])
   const [asks, setAsks] = useState<AskRow[]>([])
   const [suggestions, setSuggestions] = useState(0)
   const [outcomes, setOutcomes] = useState<Array<Pick<Decision, 'outcome'>>>([])
@@ -67,7 +71,7 @@ export default function Dashboard() {
     const seeEssays = canView('essays')
     // No tasks query of its own (#130): no brief sentence reads the task
     // list; dated tasks reach Today through fetchDatedItems.
-    const [ls, rq, es, cm, rr, sg, dt, dc] = await Promise.all([
+    const [ls, rq, es, cm, rr, sg, dt, dc, dr] = await Promise.all([
       supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
       supabase.from('requirements').select('*').eq('workspace_id', wsId),
       seeEssays
@@ -102,11 +106,16 @@ export default function Dashboard() {
       canView('decisions')
         ? supabase.from('decisions').select('outcome').eq('workspace_id', wsId)
         : Promise.resolve({ data: [] }),
+      // #136: the version each essay opens on, so Today counts what its rail shows.
+      seeEssays
+        ? supabase.from('essay_drafts').select('id, essay_id, draft_number, frozen').eq('workspace_id', wsId)
+        : Promise.resolve({ data: [] }),
     ])
     setSchools((ls.data as ListSchool[]) ?? [])
     setReqs((rq.data as Requirement[]) ?? [])
     setEssays((es.data as Essay[]) ?? [])
     setComments((cm.data as Comment[]) ?? [])
+    setDrafts((dr.data as typeof drafts) ?? [])
     setAsks((rr.data as AskRow[]) ?? [])
     setSuggestions(sg.count ?? 0)
     setDated(dt)
@@ -125,20 +134,32 @@ export default function Dashboard() {
   )
 
   const essayById = useMemo(() => new Map(essays.map((e) => [e.id, e])), [essays])
+  const openVersionOf = useMemo(
+    () =>
+      new Map(
+        essays.map((e) => [e.id, openVersionId(e.active_draft_id, drafts.filter((d) => d.essay_id === e.id))]),
+      ),
+    [essays, drafts],
+  )
 
   /* Feedback written by somebody else — the student's own comments are not
-     news to the student. */
+     news to the student. #136: only what the essay's Feedback rail counts (open
+     root threads on the open version), so Today never promises more. */
   const incoming = useMemo(
     () =>
       comments
-        .filter((c) => c.author_id && c.author_id !== uid && essayById.has(c.entity_id))
+        .filter((c) => {
+          if (!essayById.has(c.entity_id)) return false
+          return isOpenFeedback(c, { draftId: openVersionOf.get(c.entity_id), userId: uid })
+        })
+        .filter((c) => c.author_id && c.author_id !== uid)
         .map((c) => ({
           essayId: c.entity_id,
           author: nameOf(c.author_id),
           body: c.body,
           at: c.created_at,
         })),
-    [comments, uid, essayById, nameOf],
+    [comments, uid, essayById, openVersionOf, nameOf],
   )
 
   const outgoing = useMemo(
