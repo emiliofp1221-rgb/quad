@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
+import { INVITE_OWNER_ONLY } from './people-copy'
 import {
   MODULES,
   MODULE_LABELS,
@@ -413,7 +414,7 @@ function MemberCard({ member }: { member: WorkspaceMember }) {
 }
 
 export default function PeoplePage() {
-  const { wsId, members, isOwner } = useWorkspace()
+  const { wsId, members, isOwner, ownerName } = useWorkspace()
   const toast = useToast()
   const [invites, setInvites] = useState<Invite[]>([])
   const [showInvite, setShowInvite] = useState(false)
@@ -440,6 +441,8 @@ export default function PeoplePage() {
     return [...members].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role))
   }, [members])
 
+  const membersAreCurrent = !!wsId && members.length > 0 && members.every((m) => m.workspace_id === wsId)
+
   async function revoke(id: string) {
     await supabase.from('invites').update({ revoked: true }).eq('id', id)
     loadInvites()
@@ -459,6 +462,14 @@ export default function PeoplePage() {
           <button className="btn btn-accent" onClick={() => setShowInvite(true)}>
             <Plus /> Invite
           </button>
+        )}
+        {/* members isn't cleared on a workspace switch, so isOwner and
+            ownerName can still describe the previous workspace until the new
+            fetch lands. Say nothing until every row is this workspace's (#150). */}
+        {membersAreCurrent && !isOwner && (
+          <p className="ph-note">
+            {ownerName ? INVITE_OWNER_ONLY.named(ownerName) : INVITE_OWNER_ONLY.nameless}
+          </p>
         )}
       </div>
 

@@ -193,3 +193,29 @@ test("4: switching A -> B never shows A's owner on B, even while B's members are
     expect(ph).not.toContain(INVITE_OWNER_ONLY.nameless)
   }
 })
+
+test('5: switching from a non-owner workspace to your own never shows the sentence there', async ({ page }) => {
+  const { release } = await setup(page, { current: ANA, all: [ANA, MINE], hold: MINE.ws })
+  await page.goto('/app/people')
+  await expect(header(page).getByText(INVITE_OWNER_ONLY.named(first(ANA)), { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Switch workspace' }).click()
+  await page.getByRole('button', { name: new RegExp(wsName(MINE)) }).click()
+  await expect(page.getByRole('button', { name: 'Switch workspace' })).toContainText(wsName(MINE))
+  await page.waitForTimeout(400)
+  await expect(anyNote(page)).toHaveCount(0)
+  release()
+  await expect(page.getByRole('button', { name: 'Invite' })).toBeVisible()
+  await expect(anyNote(page)).toHaveCount(0)
+})
+
+test('6: on a phone the sentence stacks under the subtitle', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await setup(page, { current: ANA, all: [ANA, BEN] })
+  await page.goto('/app/people')
+  const note = header(page).getByText(INVITE_OWNER_ONLY.named(first(ANA)), { exact: true })
+  await expect(note).toBeVisible()
+  const sub = await header(page).locator('.ph-sub').boundingBox()
+  const box = await note.boundingBox()
+  expect(box!.y).toBeGreaterThanOrEqual(sub!.y + sub!.height)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+})
