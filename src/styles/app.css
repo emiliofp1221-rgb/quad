@@ -3198,6 +3198,8 @@ button.review-ask-version.is-link:hover {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* #feedback scrolls the rail to the top of the screen; clear the app chrome. */
+  scroll-margin-top: var(--chrome-h);
 }
 
 .editor-rail .tabs {

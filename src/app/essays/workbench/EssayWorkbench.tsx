@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import * as Y from 'yjs'
 import { ySyncPluginKey } from 'y-prosemirror'
@@ -94,6 +94,7 @@ import ShareDialog from './ShareDialog'
 import RequestReviewDialog from './RequestReviewDialog'
 import { DueDateDialog } from './DueDateDialog'
 import { revealFocusedTab } from '../../../lib/tabs'
+import { essayFeedbackPath, FEEDBACK_HASH } from '../../../lib/essay-links'
 import { COMMENT_ROW_NAMES } from '../../row-actions-copy'
 
 type FeedbackFilter = 'all' | 'comments' | 'suggestions' | 'praise' | 'questions' | 'unread'
@@ -1089,7 +1090,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
       userIds: [c.author_id],
       kind: 'suggestion',
       title: `${ctx.myName} ${accept ? 'accepted' : 'passed on'} your suggestion`,
-      link: `/app/essays/${essayId}`,
+      link: essayFeedbackPath(essayId),
     })
   }
 
@@ -1157,7 +1158,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
           userIds: [ctx.workspaceOwnerId],
           kind: 'review',
           title: `${ctx.myName} marked “${e.title}” as reviewed`,
-          link: `/app/essays/${e.id}`,
+          link: essayFeedbackPath(e.id),
         })
       }
       if (ctx.isWorkspaceMember) {
@@ -1384,6 +1385,29 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
     }
     ctx.onDeleted?.()
   }
+
+  /* Today's people action and the comment notifications link here with
+     #feedback (#135). On a phone the panel sits about a screen below the
+     editor, so bring it into view and put focus on its tab. Once per arrival
+     (a realtime refetch hands back a new `essay` and must not pull the reader
+     back), only after the essay and its comments have loaded (the rail renders
+     from the same load), and never without the hash. Pattern: SettingsPage #home-state. */
+  const location = useLocation()
+  const railRef = useRef<HTMLElement>(null)
+  const feedbackTabRef = useRef<HTMLButtonElement>(null)
+  const feedbackArrival = useRef<string | null>(null)
+  const railReady = !!essay && !!ydoc
+  useEffect(() => {
+    if (!railReady || location.hash !== `#${FEEDBACK_HASH}`) return
+    const arrival = `${essayId}|${location.key}`
+    if (feedbackArrival.current === arrival) return
+    feedbackArrival.current = arrival
+    setTab('feedback')
+    railRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+    // focusVisible: arriving by a tap or click would otherwise hide the ring
+    // (the :focus-visible heuristic), and the plan asks for visible focus.
+    feedbackTabRef.current?.focus({ preventScroll: true, focusVisible: true } as FocusOptions)
+  }, [railReady, location.hash, location.key, essayId])
 
   /* ---------- render ---------- */
   if (missing) {
@@ -1905,9 +1929,15 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
       </div>
 
       {/* -------- rail -------- */}
-      <aside className="editor-rail">
+      <aside className="editor-rail" ref={railRef}>
         <div className="tabs" role="tablist" onFocus={revealFocusedTab}>
-          <button className="tab" role="tab" aria-selected={tab === 'feedback'} onClick={() => setTab('feedback')}>
+          <button
+            ref={feedbackTabRef}
+            className="tab"
+            role="tab"
+            aria-selected={tab === 'feedback'}
+            onClick={() => setTab('feedback')}
+          >
             <MessageCircle className="inline-icon" style={{ width: 13, height: 13, verticalAlign: '-2px' }} /> Feedback
             {openAnchored.length + openSuggestions.length > 0 && (
               <span className="side-count" style={{ marginLeft: 6 }}>
