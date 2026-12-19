@@ -77,7 +77,7 @@ function commentExcerpt(body: Name): string {
 /** Joins #85's name and the excerpt. The copywriter changes the format here. */
 function withExcerpt(name: string, body: Name): string {
   const e = commentExcerpt(body)
-  return e ? `${name}: '${e}'` : name
+  return e ? `${name}: “${e}”` : name
 }
 
 /** Comment cards (essay workbench and CommentThread), named by their author
