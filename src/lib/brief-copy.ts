@@ -29,6 +29,8 @@
  * selected by arithmetic. Quad's marketing copy says so, so keep it true.
  */
 
+import { FEEDBACK_COPY } from './feedback-copy'
+
 /* ------------------------------------------------------------------ *
  * Deterministic selection
  * ------------------------------------------------------------------ */
@@ -257,23 +259,29 @@ export const PEOPLE_SOLO = {
 
 export const ALL_CLEAR = {
   headline: (firstName: string): string => `Everything that needed you today is done, ${firstName}.`,
-  deck: 'The comments are answered, nothing is late, and the list is sorted.',
+  deck: 'No feedback is waiting, nothing is late, and the list is sorted.',
 } as const
 
 /* ------------------------------------------------------------------ *
- * Comments others left on the student's writing (#135).
+ * Feedback others left on the student's writing (#135, #136).
  *
- * They are "comments" everywhere else (the bell, the Feedback panel, its
- * filter). "Notes" is a nav page and a section on the essay page, so Today
- * must not call these notes.
+ * The word comes from FEEDBACK_COPY: "Feedback" is the rail's heading and
+ * covers every kind. "Comments" is one filter chip and "Notes" is a nav page
+ * and a section on the essay page, so Today must use neither for these.
  * ------------------------------------------------------------------ */
 
+const feedbackCount = (n: number): string => plural(n, FEEDBACK_COPY.one, FEEDBACK_COPY.many)
+
 export const PEOPLE_COMMENTS = {
-  /** People lane: "Luis Ortiz left one comment on your writing". */
-  left: (name: string, n: number): string => `${name} left ${plural(n, 'comment')} on your writing`,
-  action: 'Read the comments',
-  /** Headline tail: "One comment waiting." */
-  waiting: (n: number): string => `${cap(plural(n, 'comment'))} waiting.`,
+  /** People lane: "Luis Ortiz left one piece of feedback on your writing". */
+  left: (name: string, n: number): string => `${name} left ${feedbackCount(n)} on your writing`,
+  /** People lane, after `left`: ", and two others are waiting too". */
+  others: (n: number): string => (n > 0 ? `, and ${plural(n, 'other')} ${n === 1 ? 'is' : 'are'} waiting too` : ''),
+  /** People lane tail, after a TURNS.yourCall line. */
+  notAgreeing: (n: number): string => `reading ${n === 1 ? 'it' : 'them'} is not agreeing with ${n === 1 ? 'it' : 'them'}.`,
+  action: FEEDBACK_COPY.action,
+  /** Headline tail: "Eight pieces of feedback waiting." */
+  waiting: (n: number): string => `${cap(feedbackCount(n))} waiting.`,
 } as const
 
 export const OPEN_DESK = {

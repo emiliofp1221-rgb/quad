@@ -7,6 +7,9 @@
  */
 export const FEEDBACK_HASH = 'feedback'
 
+/** The Essays list, where each essay row shows its own feedback count (#136). */
+export const ESSAYS_PATH = '/app/essays'
+
 /** /app/essays/<id>#feedback. `query` (e.g. "v=<draft>") is kept before the hash. */
 export function essayFeedbackPath(essayId: string, query?: string): string {
   return `/app/essays/${essayId}${query ? `?${query}` : ''}#${FEEDBACK_HASH}`
