@@ -171,6 +171,15 @@ test('(a) Ben writes to Ortiz while the masthead is on Ana: Ben’s row, never A
   await expect(benLink).toHaveAttribute('data-tip', CHAT_COPY.messageUnread(BEN, 1))
   await expect(benLink.locator('.msg-count')).toHaveText('1')
   await expect(rosterMessage(page, CHAT_COPY.message(ANA))).toBeVisible()
+  // Review #873: when the Student cell is tight (a phone, a long name), the
+  // icon beside the count must keep the size of a plain Message icon. The
+  // seeded names are short, so narrow Ben's cell line to force the squeeze.
+  const iconWidth = (name: string) =>
+    rosterMessage(page, name).locator('svg').evaluate((s) => s.getBoundingClientRect().width)
+  const plain = await iconWidth(CHAT_COPY.message(ANA))
+  await page.setViewportSize({ width: 375, height: 800 })
+  await benLink.evaluate((a) => { (a.parentElement as HTMLElement).style.width = '60px' })
+  await expect.poll(() => iconWidth(CHAT_COPY.messageUnread(BEN, 1)), 'count icon in a tight cell').toBe(plain)
   expect(calls.unread, 'counts are fetched').toBeGreaterThan(0)
   expect(calls.unread, 'one counts request per caseload load, not one per student').toBe(calls.caseload)
 })
