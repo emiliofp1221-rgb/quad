@@ -122,14 +122,14 @@ export default function CounselorDashboard() {
         counselorFirstName: firstNameOf(profile?.name ?? 'there'),
         rows,
         queueLength: queue.length,
-        askedOfMe: totals.askedOfMe,
         // The same array "Waiting on you" renders below, so the brief's
         // "Read in order" opens that list's first row (#75).
         firstInQueue: queue[0] ?? null,
         userId: uid,
+        now: new Date(),
         lastFlourishOn: lastFlourishOn(uid),
       }),
-    [profile?.name, rows, queue, totals.askedOfMe, uid],
+    [profile?.name, rows, queue, uid],
   )
 
   // Everything due in the next fortnight — the horizon a counselor plans

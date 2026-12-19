@@ -53,8 +53,6 @@ const essay = (over: Partial<Essay> = {}): Essay => ({
 const base = (over: Partial<BriefInput> = {}): BriefInput => ({
   firstName: 'Emma',
   schools: [school()],
-  requirements: [],
-  tasks: [],
   essays: [],
   dated: [],
   incomingComments: [],
@@ -63,6 +61,8 @@ const base = (over: Partial<BriefInput> = {}): BriefInput => ({
   othersInWorkspace: 1,
   userId: 'u1',
   now: new Date('2026-10-13T18:00:00'),
+  lastFlourishOn: null,
+  gradYear: null,
   ...over,
 })
 
@@ -551,9 +551,10 @@ const cbase = (over: Partial<CounselorBriefInput> = {}): CounselorBriefInput => 
   counselorFirstName: 'Marcus',
   rows: [row()],
   queueLength: 0,
-  askedOfMe: 0,
+  firstInQueue: null,
   userId: 'c1',
   now: new Date('2026-10-13T18:00:00'),
+  lastFlourishOn: null,
   ...over,
 })
 
@@ -579,14 +580,14 @@ test('the counselor brief never jokes over an overdue student', () => {
 })
 
 test('the counselor brief never claims an action the counselor did not take', () => {
-  const b = composeCounselorBrief(cbase({ queueLength: 3, askedOfMe: 1 }))
+  const b = composeCounselorBrief(cbase({ queueLength: 3 }))
   const all = `${b.headline} ${b.deck}`.toLowerCase()
   expect(all).not.toContain('heard from you')
 })
 
 test('the counselor brief counts STUDENTS who asked, not essays', () => {
   // Three students, four pending requests between them: "four students" was the
-  // old output, because askedOfMe is a count of essays.
+  // old output, because the requests asked of me are a count of essays.
   const b = composeCounselorBrief(cbase({
     rows: [
       row({ workspace_id: 'a', student_name: 'A A', my_pending_requests: 2 }),
@@ -594,7 +595,6 @@ test('the counselor brief counts STUDENTS who asked, not essays', () => {
       row({ workspace_id: 'c', student_name: 'C C', my_pending_requests: 1 }),
     ],
     queueLength: 4,
-    askedOfMe: 4,
   }))
   const work = b.items.find((i) => i.lane === 'work')!.body.join('').toLowerCase()
   expect(work).toContain('three students')
@@ -605,7 +605,6 @@ test('a clear roster with a clear queue may still take the win', () => {
   const b = composeCounselorBrief(cbase({
     rows: [row({ essays_final: 4, essays_not_started: 0, essays_drafting: 0, essays_in_review: 0 })],
     queueLength: 0,
-    askedOfMe: 0,
   }))
   expect(b.deck).toContain('Take the win')
 })
@@ -876,7 +875,7 @@ test('queueItemPath builds the essay review URL, with ?v= only when there is a d
 test('"Read in order" as the spotlight opens the first essay in the queue', () => {
   const queue = [qrow({ essay_id: 'first', workspace_id: 'wa', draft_id: 'dx' }), qrow({ essay_id: 'second' })]
   // A calm roster: the queue is the lead, so its action is the spotlight button.
-  const b = composeCounselorBrief(cbase({ queueLength: queue.length, askedOfMe: 1, firstInQueue: queue[0] }))
+  const b = composeCounselorBrief(cbase({ queueLength: queue.length, firstInQueue: queue[0] }))
   const a = queueAction(b)
   expect(a.spotlight).toBe(true)
   expect(a.to).toBe(queueItemPath(queue[0]))
@@ -887,7 +886,7 @@ test('"Read in order" as a plain link opens the first essay too', () => {
   const first = qrow({ draft_id: null })
   const b = composeCounselorBrief(cbase({
     rows: [row({ reqs_overdue: 0, overdue_total: 2, overdue_oldest: '2026-10-09' })],
-    queueLength: 1, askedOfMe: 1, firstInQueue: first,
+    queueLength: 1, firstInQueue: first,
   }))
   const a = queueAction(b)
   // The behind student took the spotlight; the queue is the plain golink.
@@ -908,8 +907,8 @@ test('only the queue action changes when the first essay is known', () => {
     row({ workspace_id: 'a', student_name: 'A A', overdue_total: 1, overdue_oldest: '2026-10-09' }),
     row({ workspace_id: 'b', student_name: 'B B', last_activity_at: '2026-09-01T09:00:00Z' }),
   ]
-  const without = composeCounselorBrief(cbase({ rows, queueLength: 2, askedOfMe: 1 }))
-  const withFirst = composeCounselorBrief(cbase({ rows, queueLength: 2, askedOfMe: 1, firstInQueue: qrow() }))
+  const without = composeCounselorBrief(cbase({ rows, queueLength: 2 }))
+  const withFirst = composeCounselorBrief(cbase({ rows, queueLength: 2, firstInQueue: qrow() }))
   expect(withFirst.headline).toBe(without.headline)
   expect(withFirst.deck).toBe(without.deck)
   for (const lane of ['people', 'shape'] as const) {
@@ -990,7 +989,7 @@ test('#76 a caseload where everyone was active within 14 days keeps the done ite
 
 const DEC17 = new Date('2026-12-17T18:00:00')
 const [COMMON_APP, EARLY, REGULAR] = SEASON_MARKERS.map((m) => m.label)
-const season = (now: Date, gradYear?: number | null) =>
+const season = (now: Date, gradYear: number | null) =>
   composeBrief(base({ schools: [school({ round_date: null })], now, gradYear })).season
 
 test('a junior is not counted down to the seniors’ deadlines (#97)', () => {
@@ -1003,8 +1002,7 @@ test('a junior is not counted down to the seniors’ deadlines (#97)', () => {
 test('a senior and a student with no class year see the coming cycle, unchanged (#97)', () => {
   expect(season(DEC17, 2027)).toBe(`${REGULAR} in ${plural(15, 'day')}`)
   for (const now of [DEC17, new Date('2027-02-01T09:00:00'), new Date('2026-07-04T09:00:00')]) {
-    expect(season(now, null)).toBe(seasonMarker(now))
-    expect(season(now)).toBe(seasonMarker(now))
+    expect(season(now, null)).toBe(seasonMarker(now, null))
   }
 })
 
@@ -1048,7 +1046,7 @@ test('dated rounds still drive the wave line, whatever the class year (#97)', ()
   const without = composeBrief(dated).season
   expect(composeBrief({ ...dated, gradYear: 2028 }).season).toBe(without)
   expect(composeBrief({ ...dated, gradYear: 2030 }).season).toBe(without)
-  expect(without).not.toBe(seasonMarker(DEC17))
+  expect(without).not.toBe(seasonMarker(DEC17, null))
 })
 
 /* #109: three grammar faults on the counselor's Today. The headline lowercased
