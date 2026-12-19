@@ -59,8 +59,16 @@ type Doc = { id: string; workspace_id: string; name: string; storage_path: strin
 
 /** Signs in over a stub. `holdUpload` keeps the storage upload pending until
     the returned `release()` is called. */
-async function openMaterials(page: Page, who: Who, opts: { holdUpload?: boolean } = {}) {
-  const docs: Doc[] = []
+async function openMaterials(page: Page, who: Who, opts: { holdUpload?: boolean; seedDocs?: number } = {}) {
+  const docs: Doc[] = Array.from({ length: opts.seedDocs ?? 0 }, (_, i) => ({
+    id: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`,
+    workspace_id: WS_ID,
+    name: `Quadtest_Seed_${i}.pdf`,
+    storage_path: `${WS_ID}/seed-${i}.pdf`,
+    url: null,
+    uploaded_by: USER_ID,
+    created_at: NOW,
+  }))
   const uploads: string[] = []
   const docInserts: Array<Record<string, unknown>> = []
   let release = () => {}
@@ -121,13 +129,16 @@ async function openMaterials(page: Page, who: Who, opts: { holdUpload?: boolean 
 
 const uploadBtn = (page: Page) => page.getByRole('button', { name: 'Upload file', exact: true })
 const addLink = (page: Page) => page.getByRole('button', { name: 'Add link', exact: true })
-const lastStart = (page: Page) => page.getByRole('button', { name: 'Start', exact: true }).last()
+const addRecommender = (page: Page) => page.getByRole('button', { name: 'Add recommender', exact: true })
 
-async function focusLastStart(page: Page) {
-  const start = lastStart(page)
-  await start.evaluate((el) => el.scrollIntoView({ behavior: 'instant', block: 'center' }))
-  await start.focus()
-  await expect(start).toBeFocused()
+/** Focuses the control just before "Upload file" in the tab order. Since #144
+    the vault follows Recommenders, so with no recommenders tracked that is
+    "Add recommender" (it used to be the last brag sheet "Start"). */
+async function focusBeforeUpload(page: Page) {
+  const prev = addRecommender(page)
+  await prev.evaluate((el) => el.scrollIntoView({ behavior: 'instant', block: 'center' }))
+  await prev.focus()
+  await expect(prev).toBeFocused()
 }
 
 const PDF = { name: FILE_NAME, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%quadtest\n') }
@@ -136,9 +147,9 @@ for (const width of [375, 1360]) {
   test.describe(`at ${width}px`, () => {
     test.use({ viewport: { width, height: 800 } })
 
-    test('Tab from the last brag sheet Start reaches "Upload file", then "Add link"', async ({ page }) => {
+    test('Tab from "Add recommender" reaches "Upload file", then "Add link"', async ({ page }) => {
       await openMaterials(page, 'owner')
-      await focusLastStart(page)
+      await focusBeforeUpload(page)
       await page.keyboard.press('Tab')
       await expect(uploadBtn(page)).toBeFocused()
       await page.keyboard.press('Tab')
@@ -147,7 +158,7 @@ for (const width of [375, 1360]) {
 
     test('the focused "Upload file" shows the global focus ring', async ({ page }) => {
       await openMaterials(page, 'owner')
-      await focusLastStart(page)
+      await focusBeforeUpload(page)
       await page.keyboard.press('Tab')
       await expect(uploadBtn(page)).toBeFocused()
       const ring = await uploadBtn(page).evaluate((el) => {
@@ -180,7 +191,7 @@ test.describe('at 375px', () => {
   for (const key of ['Enter', ' '] as const) {
     test(`${key === ' ' ? 'Space' : 'Enter'} opens the file chooser, and the pick uploads like a mouse pick`, async ({ page }) => {
       const { uploads, docInserts } = await openMaterials(page, 'owner')
-      await focusLastStart(page)
+      await focusBeforeUpload(page)
       await page.keyboard.press('Tab')
       await expect(uploadBtn(page)).toBeFocused()
 
@@ -206,7 +217,7 @@ test.describe('at 375px', () => {
 
   test('while an upload runs, a second press opens no chooser and starts no second upload', async ({ page }) => {
     const { uploads, docInserts, release } = await openMaterials(page, 'owner', { holdUpload: true })
-    await focusLastStart(page)
+    await focusBeforeUpload(page)
     await page.keyboard.press('Tab')
     const btn = uploadBtn(page)
     await expect(btn).toBeFocused()
@@ -268,3 +279,82 @@ test.describe('at 375px', () => {
     }
   })
 })
+
+/* ---------- Section order (#144) ----------
+   Materials reads Recommenders, then Document vault, then Brag sheets, in the
+   DOM, so the visual order and the tab order agree at every width. */
+
+const heading = (page: Page, name: RegExp) => page.getByRole('heading', { level: 2, name })
+const VAULT_H = /Document vault/
+const BRAG_H = /Brag sheets/
+const RECS_H = /Recommenders/
+
+/** True when `a` comes before `b` in document order. */
+async function precedes(page: Page, a: ReturnType<Page['locator']>, b: ReturnType<Page['locator']>) {
+  const ha = await a.elementHandle()
+  const hb = await b.elementHandle()
+  return page.evaluate(([x, y]) => !!(x!.compareDocumentPosition(y!) & Node.DOCUMENT_POSITION_FOLLOWING), [ha, hb] as const)
+}
+
+/** Focuses the first control after the Recommenders heading, then Tabs until
+    focus lands on "Upload file" or a brag "Start"; returns which came first. */
+async function firstReachedByTab(page: Page): Promise<'upload' | 'start' | 'neither'> {
+  await heading(page, RECS_H).evaluate((el) => el.scrollIntoView({ behavior: 'instant', block: 'start' }))
+  // Put the sequential-focus starting point on the Recommenders heading.
+  await heading(page, RECS_H).evaluate((el) => {
+    el.setAttribute('tabindex', '-1')
+    ;(el as HTMLElement).focus()
+  })
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press('Tab')
+    const which = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null
+      const name = (el?.textContent ?? '').trim()
+      if (el?.tagName === 'BUTTON' && name === 'Upload file') return 'upload'
+      if (el?.tagName === 'BUTTON' && name === 'Start') return 'start'
+      return null
+    })
+    if (which) return which
+  }
+  return 'neither'
+}
+
+for (const width of [375, 1280]) {
+  test.describe(`section order at ${width}px (#144)`, () => {
+    test.use({ viewport: { width, height: 800 } })
+
+    for (const seedDocs of [0, 5]) {
+      test(`student, ${seedDocs} vault files: Recommenders, then Document vault, then Brag sheets`, async ({ page }) => {
+        await openMaterials(page, 'owner', { seedDocs })
+        await expect(heading(page, BRAG_H)).toBeVisible()
+        expect(await precedes(page, heading(page, RECS_H), heading(page, VAULT_H))).toBe(true)
+        expect(await precedes(page, heading(page, VAULT_H), heading(page, BRAG_H))).toBe(true)
+        // The whole vault (its last row included) sits above the Brag sheets heading.
+        if (seedDocs) {
+          const lastRow = page.getByRole('cell', { name: `Quadtest_Seed_${seedDocs - 1}.pdf`, exact: true })
+          expect(await precedes(page, lastRow, heading(page, BRAG_H))).toBe(true)
+        }
+        // On screen too: the vault heading is drawn above the Brag sheets heading.
+        const v = await heading(page, VAULT_H).boundingBox()
+        const b = await heading(page, BRAG_H).boundingBox()
+        expect(v!.y).toBeLessThan(b!.y)
+      })
+
+      test(`student, ${seedDocs} vault files: Tab from Recommenders reaches "Upload file" before any brag "Start"`, async ({ page }) => {
+        await openMaterials(page, 'owner', { seedDocs })
+        await expect(page.getByRole('button', { name: 'Start', exact: true }).first()).toBeVisible()
+        expect(await firstReachedByTab(page)).toBe('upload')
+      })
+    }
+
+    for (const who of ['advisor-edit', 'advisor-view'] as const) {
+      test(`${who} with docs access gets the same order`, async ({ page }) => {
+        await openMaterials(page, who, { seedDocs: 2 })
+        await expect(heading(page, BRAG_H)).toBeVisible()
+        expect(await precedes(page, heading(page, RECS_H), heading(page, VAULT_H))).toBe(true)
+        expect(await precedes(page, heading(page, VAULT_H), heading(page, BRAG_H))).toBe(true)
+      })
+    }
+  })
+}
+
