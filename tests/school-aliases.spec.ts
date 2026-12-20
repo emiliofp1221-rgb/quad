@@ -14,7 +14,9 @@
  *  4. a query that is not an alias gives the same rows in the same order as
  *     before #62 (snapshots taken on main b368d4a);
  *  5. CSULB (#143), the one alias a tester pass saw missed twice, puts Cal
- *     State Long Beach first; it is the only alias #143 adds (26 in all).
+ *     State Long Beach first; it is the only alias #143 adds (26 in all);
+ *  6. "Cal Poly" (#181) lists SLO, Pomona and Humboldt first, above Cal Poly
+ *     Maritime Academy, and only for the whole query (27 in all).
  *
  * The app's real supabase-js client runs against a fake PostgREST (a custom
  * fetch) that applies the filters, order and limit the app sends to the real
@@ -23,7 +25,7 @@
 import { test, expect } from '@playwright/test'
 import { createClient } from '@supabase/supabase-js'
 import { loadCatalogRecords } from '../scripts/catalog-records.mjs'
-import { CANDIDATE_LIMIT, RESULT_LIMIT, SCHOOL_ALIASES, searchCatalog } from '../src/lib/catalog-search'
+import { CANDIDATE_LIMIT, RESULT_LIMIT, SCHOOL_ALIASES, aliasUnitids, searchCatalog } from '../src/lib/catalog-search'
 
 type Row = { id: string; name: string; unitid: string | null; data_tier: string | null } & Record<string, unknown>
 const CATALOG: Row[] = (loadCatalogRecords() as Record<string, unknown>[]).map((r, i) => ({ ...r, id: `cat-${i}` }) as Row)
@@ -102,6 +104,13 @@ const USC_SOUTHERN = 'University of Southern California'
 const USC_CAROLINA = 'University of South Carolina'
 const SJSU = 'San Jose State University'
 const CSULB = 'California State University-Long Beach'
+const CAL_POLY_SLO = '110422'
+const CAL_POLY_POMONA = '110529'
+const CAL_POLY_HUMBOLDT = '115755'
+const CAL_POLY_MARITIME = '111188'
+
+const unitids = async (term: string) =>
+  (await searchCatalog(clientFor(fakePostgrest(CATALOG)), term)).map((r) => r.unitid)
 
 test.describe('SCHOOL_ALIASES against the seeded catalog', () => {
   test('every alias unitid is in the catalog CSV under the name written beside it', () => {
@@ -119,9 +128,10 @@ test.describe('SCHOOL_ALIASES against the seeded catalog', () => {
 
   test('the list stays small, unique, and every entry has a source note', () => {
     expect(SCHOOL_ALIASES.length).toBeGreaterThan(0)
-    // #62 capped the list at about 25; #143 added CSULB, the 26th. Growing it
-    // further needs a tester pass that saw the miss (the rule above SCHOOL_ALIASES).
-    expect(SCHOOL_ALIASES.length).toBeLessThanOrEqual(26)
+    // #62 capped the list at about 25; #143 added CSULB, the 26th; #181 raised the
+    // cap to about 30. Growing it needs a tester pass that saw the miss (the rule
+    // above SCHOOL_ALIASES); past about 30 it goes back to the CEO.
+    expect(SCHOOL_ALIASES.length).toBeLessThanOrEqual(30)
     const keys = SCHOOL_ALIASES.map((a) => a.alias.trim().toLowerCase())
     expect(new Set(keys).size).toBe(keys.length)
     for (const a of SCHOOL_ALIASES) {
@@ -165,8 +175,36 @@ test.describe('short names, real catalog behind a fake PostgREST', () => {
 
   test('#143 adds CSULB and no other alias: no other Cal State short name is listed', async () => {
     const aliases = SCHOOL_ALIASES.map((a) => a.alias)
-    expect(aliases.length).toBe(26)
+    // 26 after #143; #181 adds "Cal Poly", the 27th.
+    expect(aliases.length).toBe(27)
     for (const unseen of ['CSUF', 'CSUN', 'CSULA', 'CPP', 'CSUS', 'CSUEB']) expect(aliases, unseen).not.toContain(unseen)
+  })
+
+  test('"cal poly" and " Cal  Poly " (#181) list SLO, Pomona, Humboldt first, Maritime below them', async () => {
+    // Hard-coded from the seed (CSV rows 451, 455, 479, 470), not from SCHOOL_ALIASES.
+    const seed = new Map(CATALOG.filter((r) => r.unitid).map((r) => [r.unitid!, r.name]))
+    expect(seed.get(CAL_POLY_SLO)).toBe('California Polytechnic State University-San Luis Obispo')
+    expect(seed.get(CAL_POLY_POMONA)).toBe('California State Polytechnic University-Pomona')
+    expect(seed.get(CAL_POLY_HUMBOLDT)).toBe('California State Polytechnic University-Humboldt')
+    expect(seed.get(CAL_POLY_MARITIME)).toBe('Cal Poly Maritime Academy')
+    const entry = SCHOOL_ALIASES.find((a) => a.alias === 'Cal Poly')
+    expect(entry?.source).toContain('2026-12-16')
+    expect(entry?.source).toContain('#2320')
+    expect(entry?.source).toContain('#181')
+    for (const term of ['cal poly', ' Cal  Poly ', 'CAL POLY']) {
+      const ids = await unitids(term)
+      expect(ids.slice(0, 3), JSON.stringify(term)).toEqual([CAL_POLY_SLO, CAL_POLY_POMONA, CAL_POLY_HUMBOLDT])
+      expect(ids.indexOf(CAL_POLY_MARITIME), JSON.stringify(term)).toBeGreaterThan(2)
+    }
+  })
+
+  test('"Cal Poly" (#181) matches the whole query only: longer queries keep normal scoring', async () => {
+    expect(aliasUnitids('cal poly pomona')).toEqual([])
+    expect(aliasUnitids('cal pol')).toEqual([])
+    expect((await unitids('cal poly pomona'))[0]).toBe(CAL_POLY_POMONA)
+    // "Cal Poly SLO" keeps its own single-school alias.
+    expect(aliasUnitids('cal poly slo')).toEqual([CAL_POLY_SLO])
+    expect((await unitids('cal poly slo'))[0]).toBe(CAL_POLY_SLO)
   })
 
   test('only the whole query is an alias: "UCL" and "UCLA Extension" do not jump UCLA to the top', async () => {
