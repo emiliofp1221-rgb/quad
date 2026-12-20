@@ -104,7 +104,9 @@ export function scoreCatalogMatch(name: string, term: string, tier: string | nul
    catalog. An alias that can mean more than one school lists every one of
    them, in the order shown. Only the whole query is matched: no partial or
    fuzzy matching. Adding one is a small change with a source note per line;
-   see work item #62 before growing the list past about 25.
+   see work item #62 before growing the list past about 30. Since #143 the
+   evidence rule below, not the count, limits growth (#181); growth past about
+   30 goes back to the CEO.
 
    Rule (#143): An alias joins only after a tester pass has seen it missed as
    the first thing typed; give that pass in its source note. A school's own
@@ -126,6 +128,11 @@ export const SCHOOL_ALIASES: ReadonlyArray<SchoolAlias> = [
     { unitid: '218663', name: 'University of South Carolina' },
   ] },
   { alias: 'SJSU', source: 'user tester student pass 2026-12-16 (#62); the school’s own abbreviation', schools: [{ unitid: '122755', name: 'San Jose State University' }] },
+  { alias: 'Cal Poly', source: 'user tester student passes 2026-12-16 and 2026-12-20 (#2320) (#181); ambiguous, so all three Cal Polys, SLO first', schools: [
+    { unitid: '110422', name: 'California Polytechnic State University-San Luis Obispo' },
+    { unitid: '110529', name: 'California State Polytechnic University-Pomona' },
+    { unitid: '115755', name: 'California State Polytechnic University-Humboldt' },
+  ] },
   { alias: 'Cal Poly SLO', source: 'user tester student pass 2026-12-16 (#62); the school’s own short name', schools: [{ unitid: '110422', name: 'California Polytechnic State University-San Luis Obispo' }] },
   { alias: 'UCSD', source: 'the school’s own abbreviation', schools: [{ unitid: '110680', name: 'University of California San Diego' }] },
   { alias: 'UCSB', source: 'the school’s own abbreviation', schools: [{ unitid: '110705', name: 'University of California Santa Barbara' }] },
