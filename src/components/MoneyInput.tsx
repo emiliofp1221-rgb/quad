@@ -13,12 +13,15 @@ import { acceptMoneyText, formatMoneyField, parseMoneyText } from '../lib/money-
 export function MoneyInput({
   value,
   onValue,
+  onBlur,
   disabled,
   className,
   placeholder,
 }: {
   value: number | null | undefined
   onValue: (n: number | null) => void
+  /** Called when the field loses focus, e.g. to save what was typed now. */
+  onBlur?: () => void
   disabled?: boolean
   className?: string
   placeholder?: string
@@ -42,7 +45,10 @@ export function MoneyInput({
         // Start from the text already shown: changing it on focus would drop a
         // Tab-in or select-all selection, and typing would append to the old figure.
         onFocus={() => setDraft(formatMoneyField(value))}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          setDraft(null)
+          onBlur?.()
+        }}
         onChange={(e) => {
           const text = e.target.value
           if (!acceptMoneyText(text)) return
