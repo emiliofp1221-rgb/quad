@@ -67,7 +67,19 @@ Commands (from the repository root):
 - `npm run build`: type check and production build. Every change must pass it.
 - `npx playwright test tests/<name>.spec.ts --retries=0`: one spec. Playwright starts Vite on port 5199 itself
   (`playwright.config.ts`); `--retries=0` because the config retries once, which hides a first failure.
-- `npm run test:e2e`: the whole suite.
+- The whole suite: eight shards, run one after another with the local backend, each as its own command (and its own
+  background job). One command for all 1319 tests runs past the 30-min background limit, and four shards left one
+  shard at 22.5 min (#172):
+
+  ```
+  with-local-db npx playwright test --shard=1/8 --retries=0 --reporter=line
+  ```
+
+  then `--shard=2/8`, … up to `--shard=8/8`. Together they run every test exactly once (Playwright splits by spec
+  file). Add `--list` to see what a shard holds. Don't run two shards at the same time: they share Vite on 5199 and
+  the local database. If a shard grows past 20 min, raise the count for everyone (`/10`) and update this line and
+  the `quad-testing` skill. `npm run test:e2e` still runs the whole suite in one command, but that no longer fits a
+  shift.
 
 Kinds of spec on `main` today:
 
