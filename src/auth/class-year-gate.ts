@@ -29,5 +29,5 @@ export function needsClassYear(
   profile: Pick<Profile, 'onboarded'> | null,
   memberships: readonly OwnedMembership[],
 ): boolean {
-  return !!profile && !profile.onboarded && classYearTarget(memberships, null) !== null
+  return profile?.onboarded === false && classYearTarget(memberships, null) !== null
 }
