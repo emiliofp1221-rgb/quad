@@ -15,13 +15,13 @@
 import { test, expect } from '@playwright/test'
 import {
   composeBrief, composeCounselorBrief, onDeckToday, shufflePick, suggestedBatch,
-  listBalance, shortName, seasonMarker, daysBetween, SEASON_MARKERS,
+  listBalance, listDeskFact, needsSorting, shortName, seasonMarker, daysBetween, SEASON_MARKERS,
   type BriefInput, type CounselorBriefInput,
 } from '../src/lib/brief'
 import { deadlineSoon, queueItemPath, triageFor, type CaseloadRow, type ReviewQueueRow } from '../src/lib/caseload-signals'
 import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
-  ALL_CLEAR, FLOURISH, OPEN_DESK,
+  ALL_CLEAR, FLOURISH, OPEN_DESK, OPEN_DESK_NO_LIST,
   COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
@@ -1347,4 +1347,135 @@ test('#151 brief.ts takes the feedback deck from PEOPLE_COMMENTS.deck, not a lit
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
   expect(src).toMatch(/deck = PEOPLE_COMMENTS\.deck\(total, liveItems - 1\)/)
   expect(src).not.toMatch(/Answer (them|it) tonight/)
+})
+
+/* #165: a senior who has applied everywhere (or committed) was told four schools
+   "still need sorting" and to "Sort the list". A school needs sorting only while
+   it has no category AND is still 'considering' or 'applying', AND nothing in the
+   workspace is committed. With nothing to sort and nothing categorised, Today must
+   not claim the list is sorted either. */
+test.describe('#165 sorting advice only while still choosing', () => {
+  const SORT_TALK = /unsorted|sorting|Sort the list/
+  const deckAndItems = (b: ReturnType<typeof composeBrief>) =>
+    [b.headline, b.deck, ...b.items.flatMap((i) => [bodyText(i), i.action?.label ?? '', i.alt?.label ?? ''])].join(' | ')
+  const maya = [
+    school({ id: 'ne', name: 'Northeastern University', category: null, app_status: 'submitted', round: 'ea', round_date: '2026-11-01' }),
+    school({ id: 'um', name: 'University of Michigan', category: null, app_status: 'submitted', round: 'ea', round_date: '2026-11-01', position: 1 }),
+    school({ id: 'ucd', name: 'University of California, Davis', category: null, app_status: 'submitted', round: 'rd', round_date: '2026-11-30', position: 2 }),
+    school({ id: 'bu', name: 'Boston University', category: null, app_status: 'applying', round: 'rd', round_date: '2027-01-04', position: 3 }),
+  ]
+  const allIn = [
+    school({ id: 'a', name: 'Northeastern University', category: null, app_status: 'submitted' }),
+    school({ id: 'b', name: 'University of Michigan', category: null, app_status: 'decided', position: 1 }),
+    school({ id: 'c', name: 'Boston College', category: null, app_status: 'submitted', position: 2 }),
+    school({ id: 'd', name: 'Reed College', category: null, app_status: 'decided', position: 3 }),
+  ]
+
+  test('done 1: four uncategorised schools, all submitted or decided: no sorting talk anywhere', () => {
+    // Seed check: the fixture really is uncategorised and past applying.
+    expect(allIn.every((s) => s.category === null && ['submitted', 'decided'].includes(s.app_status))).toBe(true)
+    const text = deckAndItems(composeBrief(base({ schools: allIn, dated: [] })))
+    expect(text).not.toMatch(SORT_TALK)
+  })
+
+  test('done 2: Maya committed: no shape-lane sort nudge, no "Sort the list", deck does not ask to sort', () => {
+    const b = composeBrief(base({ schools: maya, dated: [], committed: true }))
+    const shape = b.items.find((i) => i.lane === 'shape')
+    if (shape) {
+      expect(bodyText(shape)).not.toMatch(/unsorted/)
+      expect(shape.action?.label).not.toBe('Sort the list')
+    }
+    expect(deckAndItems(b)).not.toMatch(SORT_TALK)
+  })
+
+  test('done 2: the same list without the commitment names only BU as unsorted', () => {
+    const b = composeBrief(base({ schools: maya, dated: [] }))
+    const text = bodyText(shapeItem(b))
+    // Only BU (shortName: "Boston") is named, and the count is one, not four.
+    expect(text.startsWith(`${shortName('Boston University')} is still unsorted. Placing it `)).toBe(true)
+    for (const other of ['Northeastern', 'Michigan', 'Davis', 'others']) expect(text).not.toContain(other)
+    expect(shapeItem(b).action?.label).toBe('Sort the list')
+    expect(b.deck).toMatch(/one school still needs sorting/)
+    expect(listBalance(maya).toSort).toBe(1)
+    expect(listBalance(maya, true).toSort).toBe(0)
+  })
+
+  test('done 3: nothing to sort and nothing categorised: never "sorted", deck is ALL_CLEAR.deckNoList', () => {
+    for (const [label, over] of [
+      ['all past applying', { schools: allIn }],
+      ['committed', { schools: maya, committed: true }],
+    ] as const) {
+      const b = composeBrief(base({ ...over, dated: datedFrom(over.schools).map((d) => ({ ...d, done: true })), othersInWorkspace: 1 }))
+      expect(b.items.some((i) => i.lane === 'shape'), label).toBe(false)
+      expect(deckAndItems(b), label).not.toMatch(/\bsorted\b/)
+      expect(b.deck, label).toBe(ALL_CLEAR.deckNoList)
+      expect(ALL_CLEAR.deckNoList).not.toMatch(/sorted|list/)
+    }
+  })
+
+  test('done 3: a list that really is sorted keeps ALL_CLEAR.deck and its done lane', () => {
+    const sorted = [school({ id: 'x', app_status: 'submitted' }), school({ id: 'y', category: 'safety', app_status: 'submitted', position: 1 })]
+    const b = composeBrief(base({ schools: sorted, dated: datedFrom(sorted), othersInWorkspace: 1 }))
+    expect(b.deck).toBe(ALL_CLEAR.deck)
+    expect(shapeItem(b).done).toBe(true)
+  })
+
+  test('done 3: a mix of categorised and uncategorised-past-applying schools does not claim "all sorted"', () => {
+    const mix = [school({ id: 'x' }), school({ id: 'y', category: null, app_status: 'submitted', position: 1 })]
+    const b = composeBrief(base({ schools: mix, dated: [], othersInWorkspace: 1 }))
+    expect(deckAndItems(b)).not.toMatch(/\bsorted\b|unsorted|Sort the list/)
+  })
+
+  test('done 3: every open-desk headline and deck stays off "sorted" when the list is not categorised', () => {
+    const upcoming = { ...roundItem(school({ id: 'bu', round_date: '2027-01-04' })), done: false }
+    const states: Array<[string, Partial<BriefInput>, { headline: string; deck: string }]> = [
+      ['asks', { incomingAsks: 2, dated: [upcoming] }, OPEN_DESK_NO_LIST.asks],
+      ['undated', { dated: [] }, OPEN_DESK_NO_LIST.undated],
+      ['nudge', { outgoingAsks: [{ essayId: 'e1', of: 'Ms. Rivera', days: 6 }], dated: [upcoming] }, OPEN_DESK_NO_LIST.nudge],
+      ['solo', { othersInWorkspace: 0, dated: [upcoming] }, OPEN_DESK_NO_LIST.solo],
+      // 'other' is the fallback no known input reaches (no existing spec does either);
+      // its no-list line is covered by the constant scan below.
+    ]
+    for (const [label, over, want] of states) {
+      const b = composeBrief(base({ schools: allIn, ...over }))
+      expect({ h: b.headline, d: b.deck }, label).toEqual({ h: want.headline, d: want.deck })
+      expect(deckAndItems(b), label).not.toMatch(/\bsorted\b/)
+      // The same state with a categorised list keeps the OPEN_DESK line.
+      const sorted = composeBrief(base({ schools: allIn.map((s) => ({ ...s, category: 'target' as const })), ...over }))
+      expect(sorted.headline, label).toBe(OPEN_DESK[label as keyof typeof OPEN_DESK].headline)
+    }
+    for (const v of Object.values(OPEN_DESK_NO_LIST)) expect(`${v.headline} ${v.deck}`).not.toMatch(/sorted/)
+  })
+
+  test('done 4: desk fact reads "4 listed" with no unsorted / all sorted tail', () => {
+    expect(listDeskFact(allIn, false)).toBe('4 listed')
+    expect(listDeskFact(maya, true)).toBe('4 listed')
+    expect(listDeskFact(maya, false)).toBe('4 listed · 1 unsorted')
+    const choosing = [
+      school({ id: 'p', category: null, app_status: 'considering' }),
+      school({ id: 'q', category: null, app_status: 'considering', position: 1 }),
+    ]
+    expect(listDeskFact(choosing, false)).toBe('2 listed · 2 unsorted')
+    expect(listDeskFact([school()], false)).toBe('1 listed · all sorted')
+    expect(listDeskFact([], false)).toBeNull()
+  })
+
+  test('the shared predicate: category empty AND considering/applying AND no commitment', () => {
+    expect(needsSorting(school({ category: null, app_status: 'considering' }), false)).toBe(true)
+    expect(needsSorting(school({ category: null, app_status: 'applying' }), false)).toBe(true)
+    expect(needsSorting(school({ category: null, app_status: 'submitted' }), false)).toBe(false)
+    expect(needsSorting(school({ category: null, app_status: 'decided' }), false)).toBe(false)
+    expect(needsSorting(school({ category: null, app_status: 'applying' }), true)).toBe(false)
+    expect(needsSorting(school({ category: 'reach', app_status: 'applying' }), false)).toBe(false)
+  })
+
+  test('Today wiring: StudentDashboard reads committed from its decisions fetch and passes it through', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/app/dash/StudentDashboard.tsx', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    expect(src).toMatch(/from\('decisions'\)\.select\('outcome, committed'\)/)
+    expect(src).toMatch(/committed,?\s/)
+    expect(src).toMatch(/listDeskFact\(schools, committed\)/)
+    expect(src).not.toMatch(/unsorted/)
+  })
 })

@@ -21,7 +21,7 @@
  */
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
-  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
   spell, todayKey, TURNS,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
@@ -108,6 +108,10 @@ export interface BriefInput {
   /** The workspace's class year; picks which cycle the season line names.
       null only when no class year is saved (#97). */
   gradYear: number | null
+  /** True when any decision in the workspace is committed (#165). Once the
+      student has committed, no school needs sorting. Leave out when the
+      caller can't see decisions: no commitment is assumed. */
+  committed?: boolean
 }
 
 /* ------------------------------------------------------------------ *
@@ -257,7 +261,11 @@ export function composeBrief(input: BriefInput): Brief {
   const ws = waves(input.schools, now)
   const wave = ws[0]
   const batch = suggestedBatch(openWriting.length, wave?.daysAway ?? null)
-  const unsorted = input.schools.filter((s) => !s.category)
+  const committed = input.committed ?? false
+  const unsorted = input.schools.filter((s) => needsSorting(s, committed))
+  // "Sorted" is only true when every school has a category; a list with nothing
+  // left to sort can still be uncategorised (#165), and must not be called sorted.
+  const allSorted = input.schools.every((s) => !!s.category)
 
   const items: BriefItem[] = []
   let spotlightUsed = false
@@ -466,7 +474,7 @@ export function composeBrief(input: BriefInput): Brief {
       ],
       action: { label: 'Sort the list', to: '/app/schools' },
     })
-  } else {
+  } else if (allSorted) {
     items.push({
       lane: 'shape',
       eyebrow: 'The list',
@@ -529,7 +537,7 @@ export function composeBrief(input: BriefInput): Brief {
        nothing is late, no writing is open and the list is sorted — but a lane
        can still be open (an ask, a solo workspace, nothing dated yet). */
     headline = ALL_CLEAR.headline(input.firstName)
-    deck = ALL_CLEAR.deck
+    deck = allSorted ? ALL_CLEAR.deck : ALL_CLEAR.deckNoList
     // The one place a flourish may fire — a rare state, behind the tone gate.
     if (flourishAllowed({ overdue: overdue.length, peopleWaiting, lastFlourishOn: input.lastFlourishOn, today })) {
       headline = `${headline} ${pick(FLOURISH.allClear, `${seedBase}:flourish`)}`
@@ -538,11 +546,13 @@ export function composeBrief(input: BriefInput): Brief {
     // Someone waiting outranks a first date; a first date outranks a nudge
     // or an invite, which are the student's own call.
     const workOpen = items.some((i) => i.lane === 'work' && !i.done)
-    const open = input.incomingAsks > 0 ? OPEN_DESK.asks
-      : workOpen && input.dated.length === 0 ? OPEN_DESK.undated
-      : staleAsk ? OPEN_DESK.nudge
-      : input.othersInWorkspace === 0 ? OPEN_DESK.solo
-      : OPEN_DESK.other
+    // #165: every OPEN_DESK line says the list is sorted; only true when it is.
+    const desk = allSorted ? OPEN_DESK : OPEN_DESK_NO_LIST
+    const open = input.incomingAsks > 0 ? desk.asks
+      : workOpen && input.dated.length === 0 ? desk.undated
+      : staleAsk ? desk.nudge
+      : input.othersInWorkspace === 0 ? desk.solo
+      : desk.other
     headline = open.headline
     deck = open.deck
   }
@@ -636,18 +646,43 @@ export function shortName(name: string): string {
     .trim() || name
 }
 
-export function listBalance(schools: ListSchool[]): {
-  reach: number; target: number; safety: number; unsorted: number; lightOnSafeties: boolean
+/**
+ * Does this school still need a reach/target/safety category (#165)? Sorting only
+ * helps while the student is choosing where to apply: once a school is submitted
+ * or decided, or anything in the workspace is committed, it doesn't. Today's shape
+ * lane, its deck and its desk fact all use this, so they can't disagree.
+ */
+export function needsSorting(s: Pick<ListSchool, 'category' | 'app_status'>, committed: boolean): boolean {
+  return !s.category && (s.app_status === 'considering' || s.app_status === 'applying') && !committed
+}
+
+/**
+ * `unsorted` counts every school with no category (the Schools page's own count,
+ * where sorting happens). `toSort` counts only the ones Today should nudge about.
+ */
+export function listBalance(schools: ListSchool[], committed = false): {
+  reach: number; target: number; safety: number; unsorted: number; toSort: number; lightOnSafeties: boolean
 } {
   const c = { reach: 0, target: 0, safety: 0 }
   let unsorted = 0
+  let toSort = 0
   for (const s of schools) {
     if (s.category === 'reach') c.reach++
     else if (s.category === 'target') c.target++
     else if (s.category === 'safety') c.safety++
     else unsorted++
+    if (needsSorting(s, committed)) toSort++
   }
-  return { ...c, unsorted, lightOnSafeties: schools.length >= 6 && c.safety < 2 }
+  return { ...c, unsorted, toSort, lightOnSafeties: schools.length >= 6 && c.safety < 2 }
+}
+
+/** Today's desk "The list" fact: "N listed", plus "· N unsorted" while something
+    needs sorting, or "· all sorted" only when every school has a category (#165). */
+export function listDeskFact(schools: ListSchool[], committed: boolean): string | null {
+  if (!schools.length) return null
+  const b = listBalance(schools, committed)
+  const tail = b.toSort ? ` · ${b.toSort} unsorted` : b.unsorted === 0 ? ' · all sorted' : ''
+  return `${schools.length} listed${tail}`
 }
 
 export { decayed }
