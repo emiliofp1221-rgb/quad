@@ -10,6 +10,8 @@
  * - done 4 (once per arrival): after the user moves on, a realtime refetch
  *   (a new comment lands) does not pull focus or scroll back.
  * - done 5: no hash, no scroll and no focus move (scrollY stays 0).
+ * - #161 done 4: with room below, the rail lands within 24px under the
+ *   masthead (the masthead offset is counted once, not twice).
  * - done 6: an essay with no comments still opens on #feedback, with no
  *   error, and the Feedback tab gets focus.
  *
@@ -109,9 +111,12 @@ async function tabSight(page: Page) {
   return page.evaluate(() => {
     const tab = Array.from(document.querySelectorAll<HTMLElement>('.editor-rail [role="tab"]'))[0]
     const r = tab.getBoundingClientRect()
+    const rail = document.querySelector<HTMLElement>('.editor-rail')!.getBoundingClientRect()
     const chrome = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chrome-h')) || 0
     return {
       top: r.top,
+      railTop: rail.top,
+      atBottom: Math.ceil(window.scrollY + window.innerHeight) >= document.documentElement.scrollHeight - 1,
       bottom: r.bottom,
       chrome,
       innerHeight: window.innerHeight,
@@ -127,6 +132,11 @@ async function expectLandedOnFeedback(page: Page) {
   await expect(feedbackTab(page)).toBeFocused()
   const s = await tabSight(page)
   expect(s.top, 'tab top is below the app chrome').toBeGreaterThanOrEqual(s.chrome - 1)
+  // #161: html's scroll-padding-top clears the masthead; the rail lands just
+  // under it, not a second masthead lower (no double count).
+  expect(s.railTop - s.chrome, 'rail top just under the app chrome').toBeGreaterThanOrEqual(-1)
+  // When the essay is short the page bottoms out first and the rail sits lower.
+  if (!s.atBottom) expect(s.railTop - s.chrome, 'rail top just under the app chrome').toBeLessThanOrEqual(24)
   expect(s.bottom, 'tab is inside the viewport').toBeLessThanOrEqual(s.innerHeight)
   expect(s.scrollY, 'the page scrolled to the panel').toBeGreaterThan(0)
   expect(s.focusVisible, 'focus ring shows').toBe(true)
@@ -168,6 +178,24 @@ test('opening the #feedback URL directly lands on the panel, once per arrival (d
   const s = await tabSight(page)
   expect(s.focused, 'focus not taken again').toBe(false)
   expect(s.scrollY, 'not scrolled again').toBe(0)
+})
+
+test('#feedback with room below: the rail lands just under the masthead, not a masthead lower (#161 done 4)', async ({ page }) => {
+  // The fixture essay is short, so the page bottoms out before the rail
+  // reaches the top. Give it room below, so where the rail lands shows how
+  // much offset was applied (html's scroll-padding-top, counted once).
+  await page.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const room = document.createElement('style')
+      room.textContent = 'body { padding-bottom: 2000px }'
+      document.head.appendChild(room)
+    })
+  })
+  await login(page, { email: studentEmail, password: PASSWORD, role: 'student' })
+  await page.goto(essayFeedbackPath(essayA))
+  await expectLandedOnFeedback(page)
+  const s = await tabSight(page)
+  expect(s.atBottom, 'the page had room to put the rail at the top').toBe(false)
 })
 
 test('no hash: the essay opens at the top and focus stays put (done 5)', async ({ page }) => {
