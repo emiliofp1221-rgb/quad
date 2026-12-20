@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { logActivity } from './activity'
+import { listBalanceAdvice } from './list-balance'
 import type { StudentScores } from './profile'
 import type { AcademicProfile, CatalogSchool, ListSchool, RequirementType } from './types'
 
@@ -212,16 +213,8 @@ export function selectivity(rate: number | null): string | null {
   return 'Broadly admitting'
 }
 
-/** Balance advice for the list — a gentle flag, never an alarm. */
+/** Balance advice for the list — a gentle flag, never an alarm. The rule lives in
+    list-balance.ts so Today's "The list" card uses the same one (#174). */
 export function listBalance(schools: ListSchool[]): string | null {
-  const total = schools.length
-  if (total < 4) return null
-  const counts = { reach: 0, target: 0, safety: 0, none: 0 }
-  for (const s of schools) counts[s.category ?? 'none']++
-  if (counts.safety === 0) return 'No safeties yet — most balanced lists have at least one or two.'
-  if (counts.reach > counts.target + counts.safety)
-    return 'Your list leans heavily toward reaches — consider another target or safety.'
-  if (counts.none >= Math.ceil(total / 2))
-    return 'Several schools aren’t categorized yet — sorting them keeps the balance readable.'
-  return null
+  return listBalanceAdvice(schools)
 }

@@ -22,7 +22,7 @@
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
-  spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE,
+  spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
@@ -34,6 +34,7 @@ import { CHAT_COPY } from './chat-copy'
 import { PENDING_OUTCOME_COPY } from '../app/decisions-copy'
 import type { Essay, ListSchool } from './types'
 import { ucCampusFor } from './uc-facts'
+import { balanceConcern } from './list-balance'
 import type { DatedItem } from './deadlines'
 
 /** #29: the longest task or deadline title that may appear in a headline.
@@ -494,9 +495,7 @@ export function composeBrief(input: BriefInput): Brief {
           plural(balance.target, 'target'),
           plural(balance.safety, 'safety', 'safeties'),
         ])}. `,
-        balance.lightOnSafeties
-          ? 'Still light on safeties, which is a real choice rather than an oversight.'
-          : 'That is a shape you could defend to anyone.',
+        listShapeLine(input.schools),
       ],
       action: { label: 'Look at the list', to: '/app/schools' },
     })
@@ -669,7 +668,7 @@ export function needsSorting(s: Pick<ListSchool, 'category' | 'app_status'>, com
  * where sorting happens). `toSort` counts only the ones Today should nudge about.
  */
 export function listBalance(schools: ListSchool[], committed = false): {
-  reach: number; target: number; safety: number; unsorted: number; toSort: number; lightOnSafeties: boolean
+  reach: number; target: number; safety: number; unsorted: number; toSort: number
 } {
   const c = { reach: 0, target: 0, safety: 0 }
   let unsorted = 0
@@ -681,7 +680,17 @@ export function listBalance(schools: ListSchool[], committed = false): {
     else unsorted++
     if (needsSorting(s, committed)) toSort++
   }
-  return { ...c, unsorted, toSort, lightOnSafeties: schools.length >= 6 && c.safety < 2 }
+  return { ...c, unsorted, toSort }
+}
+
+/** The closing sentence of "The list" card for a fully sorted list (#174). It comes
+    from balanceConcern, the rule Schools' advice uses, so Today never praises a
+    list Schools flags. A sorted list can't raise 'unsorted'. */
+function listShapeLine(schools: ListSchool[]): string {
+  const concern = balanceConcern(schools)
+  if (concern === 'noSafety') return LIST_SHAPE.noSafety
+  if (concern === 'reachHeavy') return LIST_SHAPE.reachHeavy
+  return LIST_SHAPE.defend
 }
 
 /** Today's desk "The list" fact: "N listed", plus "· N unsorted" while something

@@ -23,8 +23,9 @@ import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK, OPEN_DESK_NO_LIST,
   COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
-  TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap,
+  TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap, LIST_SHAPE,
 } from '../src/lib/brief-copy'
+import { balanceConcern, listBalanceAdvice, LIST_BALANCE_ADVICE } from '../src/lib/list-balance'
 import type { Essay, ListSchool } from '../src/lib/types'
 import { UC_CAMPUSES, ucCampusFor } from '../src/lib/uc-facts'
 import { Dateline } from '../src/app/dash/BriefParts'
@@ -255,12 +256,16 @@ test("Today's list section names unsorted UC campuses by their UC label", () => 
 })
 
 test('list balance counts unsorted separately and flags thin safeties', () => {
-  const l = listBalance([
+  const list = [
     school({ id: '1', category: 'reach' }), school({ id: '2', category: 'reach' }),
     school({ id: '3', category: 'target' }), school({ id: '4', category: 'target' }),
     school({ id: '5', category: 'target' }), school({ id: '6', category: null }),
-  ])
-  expect(l).toMatchObject({ reach: 2, target: 3, safety: 0, unsorted: 1, lightOnSafeties: true })
+  ]
+  const l = listBalance(list)
+  expect(l).toMatchObject({ reach: 2, target: 3, safety: 0, unsorted: 1 })
+  // Thin safeties are flagged by the shared rule Schools uses (#174), not by brief.ts.
+  expect(l).not.toHaveProperty('lightOnSafeties')
+  expect(balanceConcern(list)).toBe('noSafety')
 })
 
 /* ---------------- 6. the lanes ---------------- */
@@ -1577,5 +1582,101 @@ test.describe('#165 sorting advice only while still choosing', () => {
     expect(src).toMatch(/committed,?\s/)
     expect(src).toMatch(/listDeskFact\(schools, committed\)/)
     expect(src).not.toMatch(/unsorted/)
+  })
+})
+
+/* ---------------- #174: Today's list card agrees with Schools' balance advice ---------------- */
+
+test.describe('#174 Today and Schools agree on a sorted list', () => {
+  const sorted = (cats: Array<'reach' | 'target' | 'safety'>) =>
+    cats.map((category, i) => school({ id: `s${i}`, name: `School ${i}`, category }))
+  const shapeLine = (schools: ListSchool[]) => {
+    const item = shapeItem(composeBrief(base({ schools })))
+    return { item, text: bodyText(item) }
+  }
+
+  test('2 reach + 2 target + 0 safety: Today names the missing safety, as Schools does', () => {
+    const list = sorted(['reach', 'reach', 'target', 'target'])
+    // Hard-coded seed facts, so the rule under test can't supply its own "want".
+    expect(list).toHaveLength(4)
+    expect(list.filter((s) => s.category === 'safety')).toHaveLength(0)
+    expect(listBalanceAdvice(list)).toBe(LIST_BALANCE_ADVICE.noSafety)
+    const { item, text } = shapeLine(list)
+    expect(text).toContain(LIST_SHAPE.noSafety)
+    expect(text).not.toContain(LIST_SHAPE.defend)
+    expect(LIST_SHAPE.noSafety).toMatch(/\bsafety\b/)
+    expect(item.action).toMatchObject({ to: '/app/schools' })
+  })
+
+  test('5 schools with 0 safeties: same rule, no praise', () => {
+    const list = sorted(['reach', 'reach', 'target', 'target', 'target'])
+    expect(listBalanceAdvice(list)).toBe(LIST_BALANCE_ADVICE.noSafety)
+    expect(shapeLine(list).text).toContain(LIST_SHAPE.noSafety)
+    expect(shapeLine(list).text).not.toContain(LIST_SHAPE.defend)
+  })
+
+  test('3 reach + 1 target + 1 safety: reach-heavy on both screens, no praise on Today', () => {
+    const list = sorted(['reach', 'reach', 'reach', 'target', 'safety'])
+    expect(list.filter((s) => s.category === 'reach')).toHaveLength(3)
+    expect(listBalanceAdvice(list)).toBe(LIST_BALANCE_ADVICE.reachHeavy)
+    const { item, text } = shapeLine(list)
+    expect(text).toContain(LIST_SHAPE.reachHeavy)
+    expect(text).not.toContain(LIST_SHAPE.defend)
+    expect(item.action).toMatchObject({ to: '/app/schools' })
+  })
+
+  test('balanced sorted lists Schools leaves alone still get the praise line', () => {
+    for (const cats of [
+      ['reach', 'target', 'target', 'safety'],
+      ['reach', 'reach', 'target', 'safety'],
+      ['reach', 'reach', 'target', 'target', 'safety', 'target'],
+      ['reach', 'reach', 'reach', 'target', 'target', 'safety'],
+    ] as Array<Array<'reach' | 'target' | 'safety'>>) {
+      const list = sorted(cats)
+      expect(list.some((s) => s.category === 'safety')).toBe(true)
+      expect(listBalanceAdvice(list), cats.join(',')).toBeNull()
+      const { text } = shapeLine(list)
+      expect(text, cats.join(',')).toContain(LIST_SHAPE.defend)
+      expect(text).not.toContain(LIST_SHAPE.noSafety)
+      expect(text).not.toContain(LIST_SHAPE.reachHeavy)
+    }
+  })
+
+  test('invariant: no sorted list of 1-8 schools where Schools advises and Today praises', () => {
+    const cats = ['reach', 'target', 'safety'] as const
+    let checked = 0
+    for (let n = 1; n <= 8; n++) {
+      for (let r = 0; r <= n; r++) {
+        for (let t = 0; t <= n - r; t++) {
+          const sa = n - r - t
+          const list = sorted([
+            ...Array(r).fill(cats[0]), ...Array(t).fill(cats[1]), ...Array(sa).fill(cats[2]),
+          ])
+          const advice = listBalanceAdvice(list)
+          const text = shapeLine(list).text
+          const label = `${r}r ${t}t ${sa}s`
+          if (advice) expect(text, label).not.toContain(LIST_SHAPE.defend)
+          else expect(text, label).toContain(LIST_SHAPE.defend)
+          checked++
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(100)
+  })
+
+  test('under 4 schools Today keeps its praise line, as before', () => {
+    const list = sorted(['reach', 'target', 'target'])
+    expect(balanceConcern(list)).toBeNull()
+    expect(shapeLine(list).text).toContain(LIST_SHAPE.defend)
+  })
+
+  test('brief.ts decides the shape with the shared rule and keeps no threshold of its own', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    expect(src).toMatch(/from '\.\/list-balance'/)
+    expect(src).toMatch(/balanceConcern\(/)
+    expect(src).not.toMatch(/lightOnSafeties/)
+    expect(src).not.toMatch(/schools\.length\s*>=\s*\d/)
   })
 })
