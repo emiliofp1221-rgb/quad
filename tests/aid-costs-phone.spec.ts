@@ -373,3 +373,56 @@ for (const [who, member] of [
     })
   })
 }
+
+/**
+ * The focused control, measured against the sticky School column: is any of it
+ * underneath the column, and is the control the topmost thing at its own left
+ * edge? (WCAG 2.4.11, review #1037.)
+ */
+async function focusedClearOfSchool(page: Page) {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement
+    const head = document.querySelector('.aid-costs th:first-child')!.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.x + 2, r.y + r.height / 2)
+    return {
+      name: el.getAttribute('aria-label') ?? el.tagName,
+      clear: r.x >= head.right - 0.5,
+      onTop: !!hit && (hit === el || el.contains(hit)),
+    }
+  })
+}
+
+for (const width of [320, 375]) {
+  test.describe(`keyboard focus stays clear of the School column at ${width} px (#157)`, () => {
+    test.use({ viewport: { width, height: 812 } })
+
+    test('Tab and Shift+Tab through a row never leave the focused control under the School column', async ({ page }) => {
+      await openAid(page)
+      const [first, second] = [SCHOOLS[0].name, SCHOOLS[1].name]
+      const forward = [COST_ROW_NAMES.waived(second), COST_ROW_NAMES.netPrice(second)]
+      const back = [COST_ROW_NAMES.waived(second), COST_ROW_NAMES.appFee(second)]
+      // Start on the row above's net price, so the scroller sits fully right,
+      // as it does when a student has just filled that row in.
+      await costTable(page).getByRole('spinbutton', { name: COST_ROW_NAMES.netPrice(first), exact: true }).focus()
+      await page.keyboard.press('Tab')
+      const seen: string[] = []
+      const check = async () => {
+        const f = await focusedClearOfSchool(page)
+        seen.push(f.name)
+        expect(f.clear, `${f.name} is not under the School column`).toBe(true)
+        expect(f.onTop, `${f.name} is on top at its left edge`).toBe(true)
+      }
+      await check()
+      for (const _ of forward) {
+        await page.keyboard.press('Tab')
+        await check()
+      }
+      for (const _ of back) {
+        await page.keyboard.press('Shift+Tab')
+        await check()
+      }
+      expect(seen).toEqual([COST_ROW_NAMES.appFee(second), ...forward, ...back])
+    })
+  })
+}
