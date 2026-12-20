@@ -5,7 +5,8 @@ import { useWorkspace } from '../../lib/workspace-context'
 import { readinessPct, daysUntil, type CaseloadRow } from '../../lib/caseload'
 import { cls, fmtDate } from '../../lib/utils'
 import { PLANNER_LINKS } from '../../lib/deadlines-shape'
-import { PARENT_TODAY } from '../../lib/brief-copy'
+import { parentTodayLine } from '../../lib/brief-copy'
+import { useChatUnreadCount } from '../chat-unread'
 import { Avatar, EmptyState, Spinner } from '../../components/ui'
 import { SectionHead, useCaseload } from './parts'
 
@@ -111,6 +112,8 @@ function StudentCard({ row }: { row: CaseloadRow }) {
 export default function ParentDashboard() {
   const { profile, me } = useWorkspace()
   const { rows, loading, error } = useCaseload()
+  // The Messages badge's own count (#162): null until it lands.
+  const unread = useChatUnreadCount()
 
   const myTasks = useMemo(() => rows.reduce((n, r) => n + r.tasks_assigned_to_me, 0), [rows])
 
@@ -141,6 +144,8 @@ export default function ParentDashboard() {
 
   const first = profile?.name.split(' ')[0] ?? 'there'
   const one = rows.length === 1 ? rows[0] : null
+  // Never "Nothing needs you" while a message is unread, or before we know.
+  const line = parentTodayLine(myTasks, unread, first)
 
   return (
     <div className="psheet page rise-in">
@@ -149,9 +154,7 @@ export default function ParentDashboard() {
           <h1 className="page-title">
             {one ? `${one.student_name.split(' ')[0]}'s application` : 'Your students'}
           </h1>
-          <p className="ph-sub">
-            {myTasks > 0 ? PARENT_TODAY.tasks(myTasks) : PARENT_TODAY.none(first)}
-          </p>
+          {line && <p className="ph-sub">{line}</p>}
         </div>
       </div>
 

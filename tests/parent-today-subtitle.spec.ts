@@ -42,7 +42,8 @@ test.describe('parent Today subtitle (#149)', () => {
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/(^|[^:])\/\/.*$/gm, '$1')
     expect(src).not.toMatch(/needs? you/)
-    expect(src).toMatch(/PARENT_TODAY\.tasks\(/)
-    expect(src).toMatch(/PARENT_TODAY\.none\(/)
+    // #162: the line is picked by parentTodayLine (brief-copy.ts), which
+    // returns the PARENT_TODAY constants (parent-today-unread.spec).
+    expect(src).toMatch(/parentTodayLine\(/)
   })
 })
