@@ -67,7 +67,7 @@ test.beforeAll(async () => {
   ids.parent = await mk(`unread-p-${stamp}@quadtest.dev`, 'Pat Reyes')
 
   const ws = async (name: string, owner: string) =>
-    (must(await admin.from('workspaces').insert({ name, owner_id: owner }).select().single()) as { id: string }).id
+    (must(await admin.from('workspaces').insert({ name, owner_id: owner, grad_year: 2027 }).select().single()) as { id: string }).id
   ids.anaWs = await ws(`Ana ${stamp}`, ids.ana)
   ids.benWs = await ws(`Ben ${stamp}`, ids.ben)
   must(

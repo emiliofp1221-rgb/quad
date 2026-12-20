@@ -59,7 +59,7 @@ test.beforeAll(async () => {
   const sana = await mk(studentEmail, 'Sana Student')
   const eli = await mk(editorEmail, 'Eli Editor')
 
-  const ws = must(await admin.from('workspaces').insert({ name: 'Feedback count', owner_id: sana }).select().single()) as { id: string }
+  const ws = must(await admin.from('workspaces').insert({ name: 'Feedback count', owner_id: sana, grad_year: 2027 }).select().single()) as { id: string }
   must(await admin.from('workspace_members').insert([
     { workspace_id: ws.id, user_id: sana, role: 'owner', perms: {} },
     { workspace_id: ws.id, user_id: eli, role: 'advisor', perms: { essays: 'edit' } },

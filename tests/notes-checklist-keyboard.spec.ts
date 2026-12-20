@@ -60,7 +60,7 @@ test.beforeAll(async () => {
 
   const { data: ws, error: wsErr } = await admin
     .from('workspaces')
-    .insert({ name: 'Checklist keys', owner_id: a.data.user!.id })
+    .insert({ name: 'Checklist keys', owner_id: a.data.user!.id, grad_year: 2027 })
     .select()
     .single()
   if (wsErr) throw new Error(wsErr.message)

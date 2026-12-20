@@ -62,7 +62,7 @@ test.beforeAll(async () => {
     return r.data
   }
   const ws = must(
-    await admin.from('workspaces').insert({ name: 'Entry rows', owner_id: student }).select().single(),
+    await admin.from('workspaces').insert({ name: 'Entry rows', owner_id: student, grad_year: 2027 }).select().single(),
   ) as { id: string }
   must(
     await admin.from('workspace_members').insert([

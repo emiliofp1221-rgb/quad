@@ -41,7 +41,7 @@ test.beforeAll(async () => {
   // The Students page offers "Add a student" only to someone who advises a workspace.
   const { data: ws, error: wsErr } = await admin
     .from('workspaces')
-    .insert({ name: 'Email help test', owner_id: student })
+    .insert({ name: 'Email help test', owner_id: student, grad_year: 2027 })
     .select()
     .single()
   if (wsErr) throw new Error(wsErr.message)

@@ -42,7 +42,7 @@ test.beforeAll(async ({ browser }) => {
   userId = u.data.user!.id
   const { data: ws, error: wsErr } = await admin
     .from('workspaces')
-    .insert({ name: 'Paste test', owner_id: userId })
+    .insert({ name: 'Paste test', owner_id: userId, grad_year: 2027 })
     .select()
     .single()
   if (wsErr) throw new Error(wsErr.message)

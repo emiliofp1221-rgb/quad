@@ -68,7 +68,7 @@ test.beforeAll(async () => {
     if (r.error) throw new Error(r.error.message)
     return r.data
   }
-  const ws = must(await admin.from('workspaces').insert({ name: 'Over limit', owner_id: sana }).select().single()) as {
+  const ws = must(await admin.from('workspaces').insert({ name: 'Over limit', owner_id: sana, grad_year: 2027 }).select().single()) as {
     id: string
   }
   must(

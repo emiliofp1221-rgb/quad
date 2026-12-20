@@ -63,7 +63,7 @@ test.beforeAll(async () => {
 
   const { data: ws, error: wsErr } = await admin
     .from('workspaces')
-    .insert({ name: 'Comment tools test', owner_id: userId })
+    .insert({ name: 'Comment tools test', owner_id: userId, grad_year: 2027 })
     .select()
     .single()
   if (wsErr) throw new Error(wsErr.message)

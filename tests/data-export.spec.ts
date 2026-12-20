@@ -223,8 +223,8 @@ test.describe('export against the local backend', () => {
     }
     const { a, b, c } = ids
 
-    const ws = await must('workspaces', db.from('workspaces').insert({ name: 'Export W', owner_id: a }).select().single())
-    const wsC = await must('workspaces C', db.from('workspaces').insert({ name: 'Export C', owner_id: c }).select().single())
+    const ws = await must('workspaces', db.from('workspaces').insert({ name: 'Export W', owner_id: a, grad_year: 2027 }).select().single())
+    const wsC = await must('workspaces C', db.from('workspaces').insert({ name: 'Export C', owner_id: c, grad_year: 2027 }).select().single())
     ids.ws = (ws as Row).id as string
     const W = ids.ws
     // Every row names its perms: a bulk upsert sends null for a column some rows omit,

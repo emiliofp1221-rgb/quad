@@ -67,7 +67,7 @@ test.beforeAll(async () => {
   ids.student = await mk(`upc-s-${stamp}@quadtest.dev`, `Ben Park ${stamp}`)
   ids.ortiz = await mk(emails.ortiz, 'Mr Ortiz')
   ids.other = await mk(emails.other, 'Ms Kim')
-  ids.ws = (must(await admin.from('workspaces').insert({ name: `Ben ${stamp}`, owner_id: ids.student }).select().single()) as { id: string }).id
+  ids.ws = (must(await admin.from('workspaces').insert({ name: `Ben ${stamp}`, owner_id: ids.student, grad_year: 2027 }).select().single()) as { id: string }).id
   must(await admin.from('workspace_members').upsert([
     { workspace_id: ids.ws, user_id: ids.student, role: 'owner', perms: {} },
     { workspace_id: ids.ws, user_id: ids.ortiz, role: 'advisor', perms: {} },
