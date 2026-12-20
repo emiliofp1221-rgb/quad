@@ -4,7 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
 import {
-  composeBrief, daysBetween, isOpenWriting, listBalance, onDeckToday, waves, weekAhead,
+  composeBrief, daysBetween, isOpenWriting, listDeskFact, onDeckToday, waves, weekAhead,
 } from '../../lib/brief'
 import { DESK_PLANNER, plural, todayKey } from '../../lib/brief-copy'
 import { DESK_DECISIONS, DESK_ORDER, countOutcomes } from '../decisions-copy'
@@ -61,7 +61,7 @@ export default function Dashboard() {
   const [drafts, setDrafts] = useState<Array<Pick<EssayDraft, 'id' | 'essay_id' | 'draft_number' | 'frozen'>>>([])
   const [asks, setAsks] = useState<AskRow[]>([])
   const [suggestions, setSuggestions] = useState(0)
-  const [outcomes, setOutcomes] = useState<Array<Pick<Decision, 'outcome'>>>([])
+  const [outcomes, setOutcomes] = useState<Array<Pick<Decision, 'outcome' | 'committed'>>>([])
   const [loaded, setLoaded] = useState(false)
 
   const uid = session?.user.id
@@ -104,7 +104,8 @@ export default function Dashboard() {
       // #127: outcomes for the Decisions fact. Same guard as the student file:
       // no decisions view, no request, and the fact stays a quiet line.
       canView('decisions')
-        ? supabase.from('decisions').select('outcome').eq('workspace_id', wsId)
+        // #165: committed too, so Today stops asking a committed senior to sort.
+        ? supabase.from('decisions').select('outcome, committed').eq('workspace_id', wsId)
         : Promise.resolve({ data: [] }),
       // #136: the version each essay opens on, so Today counts what its rail shows.
       seeEssays
@@ -119,7 +120,7 @@ export default function Dashboard() {
     setAsks((rr.data as AskRow[]) ?? [])
     setSuggestions(sg.count ?? 0)
     setDated(dt)
-    setOutcomes((dc.data as Array<Pick<Decision, 'outcome'>>) ?? [])
+    setOutcomes((dc.data as Array<Pick<Decision, 'outcome' | 'committed'>>) ?? [])
     setLoaded(true)
   }, [wsId, canView])
 
@@ -186,6 +187,9 @@ export default function Dashboard() {
     [members, uid],
   )
 
+  // #165: no decisions view means no rows, so no commitment is assumed.
+  const committed = outcomes.some((d) => d.committed)
+
   const brief = useMemo(
     () =>
       composeBrief({
@@ -201,8 +205,9 @@ export default function Dashboard() {
         now: new Date(),
         lastFlourishOn: uid ? lastFlourishOn(uid) : null,
         gradYear: workspace?.grad_year ?? null,
+        committed,
       }),
-    [firstName, schools, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year],
+    [firstName, schools, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year, committed],
   )
 
   // Record the day a flourish fired so the rare line never lands twice running.
@@ -220,7 +225,6 @@ export default function Dashboard() {
   const letters = useMemo(() => incoming.slice(0, 3), [incoming])
   const openWriting = essays.filter(isOpenWriting).length
   const onDesk = onDeckToday(essays).length
-  const balance = listBalance(schools)
   const nextWave = waves(schools, new Date())[0]
   const done = reqs.filter((r) => r.status === 'done' || r.status === 'na').length
   const openDated = dated.filter((d) => !d.done).length
@@ -324,9 +328,7 @@ export default function Dashboard() {
         rows={[
           {
             mod: 'Schools',
-            fact: schools.length
-              ? `${schools.length} listed${balance.unsorted ? ` · ${balance.unsorted} unsorted` : ' · all sorted'}`
-              : 'none yet',
+            fact: listDeskFact(schools, committed) ?? 'none yet',
             to: '/app/schools',
           },
           {
