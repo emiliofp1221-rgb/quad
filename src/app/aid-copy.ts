@@ -31,3 +31,17 @@ export const COST_ROW_NAMES = {
 export const HOME_STATE_PROMPT = {
   link: 'Say where you live',
 } as const
+
+/**
+ * "Application fees due" leaves UC campuses out once a UC is on the list: the
+ * "UC application (estimate)" row just below is the only place UC fees are
+ * described, because it alone knows UC's per-campus and waiver rules (work
+ * item #180). The pointer always goes last, after waived and not tracked.
+ * `nonUcNoun` replaces "this school" / "any of these schools" in the
+ * "Not tracked" line when a UC is on the list; n is the number of non-UC
+ * schools. Wording by the copywriter on #180.
+ */
+export const UC_FEES_COPY = {
+  pointer: ' · UC campuses are in the row below',
+  nonUcNoun: (n: number) => (n === 1 ? 'the non-UC school' : 'any non-UC school'),
+} as const
