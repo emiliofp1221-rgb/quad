@@ -7,7 +7,7 @@ import { test, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { decisionRecipients } from '../src/lib/decision-recipients'
+import { decisionRecipients, outcomeNoticeRecipients } from '../src/lib/decision-recipients'
 import type { WorkspaceMember } from '../src/lib/types'
 
 type M = Pick<WorkspaceMember, 'user_id' | 'role' | 'perms'>
@@ -49,9 +49,40 @@ test('DecisionsPage: every notification and outcome/commit activity row goes thr
   const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/app/DecisionsPage.tsx'), 'utf8')
   const notifies = src.split('notifyUsers({').slice(1)
   expect(notifies.length).toBeGreaterThanOrEqual(2)
-  for (const call of notifies) expect(call.slice(0, call.indexOf('})'))).toMatch(/userIds:\s*decisionRecipients\(members\)/)
+  for (const call of notifies)
+    expect(call.slice(0, call.indexOf('})'))).toMatch(/userIds:\s*(decisionRecipients\(members\)|outcomeNoticeRecipients\(members,)/)
   expect(src).not.toMatch(/members\.map\(\(m\)\s*=>\s*m\.user_id\)/)
   const logs = src.split('logActivity({').slice(1)
   expect(logs.length).toBeGreaterThanOrEqual(3)
   for (const call of logs) expect(call.slice(0, call.indexOf('})'))).toMatch(/entityType:\s*'decision'/)
+})
+
+// #153: deferred, waitlisted and denied go only to advisors who can view Decisions.
+const everyone = (): M[] => [
+  m('student', 'owner'),
+  m('counselor', 'advisor'),
+  m('blocked', 'advisor', { decisions: 'none' }),
+  m('parent', 'supporter'),
+  m('teacher', 'teacher'),
+  m('observer', 'viewer'),
+]
+
+test('#153 deferred, waitlisted, denied: only advisors with Decisions view', () => {
+  for (const o of ['deferred', 'waitlisted', 'denied'] as const) {
+    expect(outcomeNoticeRecipients(everyone(), o)).toEqual(['counselor'])
+    // An advisor explicitly given view, comment or edit is in; none is out.
+    expect(
+      outcomeNoticeRecipients(
+        [m('a', 'advisor', { decisions: 'edit' }), m('b', 'advisor', { decisions: 'comment' }), m('c', 'advisor', { decisions: 'none' })],
+        o,
+      ),
+    ).toEqual(['a', 'b'])
+    // A parent given edit on Decisions still never gets a pending or denial notice.
+    expect(outcomeNoticeRecipients([m('p', 'supporter', { decisions: 'edit' }), m('v', 'viewer', { decisions: 'edit' })], o)).toEqual([])
+  }
+})
+
+test('#153 accepted keeps #154 recipients: everyone who can view Decisions', () => {
+  expect(outcomeNoticeRecipients(everyone(), 'accepted')).toEqual(decisionRecipients(everyone()))
+  expect(outcomeNoticeRecipients(everyone(), 'accepted')).toEqual(['student', 'counselor', 'parent', 'teacher', 'observer'])
 })
