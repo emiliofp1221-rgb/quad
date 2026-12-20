@@ -38,4 +38,21 @@ export const PAGE_TITLES = {
   login: 'Sign in · Quad',
   signup: 'Create your account · Quad',
   onboarding: 'Welcome · Quad',
+  classYear: 'Your grade · Quad',
+} as const
+
+/**
+ * The one-question step a student sees after joining from a counselor invite
+ * (#170), when their workspace has no class year yet. The field itself is
+ * GRADE_COPY, the same as self-signup.
+ */
+export const CLASS_YEAR_STEP = {
+  heading: 'One last question',
+  sub: 'We use your grade to set your deadlines. Your counselor sees your class year on their list.',
+  submit: 'Continue to Quad',
+  saving: 'Saving…',
+  saveFailed: 'We couldn’t save your grade. Check your connection and try again.',
+  /** The way out on a shared computer: "Signed in as <email>. Sign out". */
+  signedInAs: 'Signed in as',
+  signOut: 'Sign out',
 } as const

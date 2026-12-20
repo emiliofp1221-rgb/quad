@@ -55,7 +55,7 @@ async function signedIn(who: Who): Promise<SupabaseClient> {
 async function makeWorkspace(name: string): Promise<string> {
   const { data: ws, error } = await admin
     .from('workspaces')
-    .insert({ name, owner_id: ids.owner })
+    .insert({ name, owner_id: ids.owner, grad_year: 2027 })
     .select()
     .single()
   if (error) throw new Error(error.message)

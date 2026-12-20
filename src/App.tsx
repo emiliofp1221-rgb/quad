@@ -8,6 +8,8 @@ import AuthCallback from './auth/AuthCallback'
 import JoinPage from './auth/JoinPage'
 import CounselorJoinPage from './auth/CounselorJoinPage'
 import OnboardingPage from './auth/OnboardingPage'
+import ClassYearPage from './auth/ClassYearPage'
+import { CLASS_YEAR_PATH, needsClassYear } from './auth/class-year-gate'
 import AgeConfirmPage from './auth/AgeConfirmPage'
 import { RequireAgeConfirmed } from './auth/ageGate'
 import AppShell from './app/AppShell'
@@ -101,6 +103,11 @@ function WorkspaceGate({ children }: { children: ReactNode }) {
   if (memberships.length === 0) {
     return <Navigate to="/onboarding" replace />
   }
+  // Joined from a counselor invite and never answered the grade question (#170):
+  // ask it before Today, on every visit until it is answered.
+  if (needsClassYear(profile, memberships)) {
+    return <Navigate to={CLASS_YEAR_PATH} replace />
+  }
   return <>{children}</>
 }
 
@@ -131,6 +138,17 @@ export default function App() {
                 <RequireAuth>
                   <RequireAgeConfirmed>
                     <OnboardingPage />
+                  </RequireAgeConfirmed>
+                </RequireAuth>
+              }
+            />
+            {/* Not inside WorkspaceGate: the gate sends people here (#170). */}
+            <Route
+              path={CLASS_YEAR_PATH}
+              element={
+                <RequireAuth>
+                  <RequireAgeConfirmed>
+                    <ClassYearPage />
                   </RequireAgeConfirmed>
                 </RequireAuth>
               }

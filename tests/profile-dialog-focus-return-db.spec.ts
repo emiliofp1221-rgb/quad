@@ -74,7 +74,7 @@ test.beforeAll(async () => {
   const student = await mk(EMAIL.student, 'Maya Student')
   const editor = await mk(EMAIL.editor, 'Eda Editor')
   const viewer = await mk(EMAIL.viewer, 'Vic Viewer')
-  const ws = must(await admin.from('workspaces').insert({ name: 'Focus return', owner_id: student }).select().single()) as {
+  const ws = must(await admin.from('workspaces').insert({ name: 'Focus return', owner_id: student, grad_year: 2027 }).select().single()) as {
     id: string
   }
   wsId = ws.id

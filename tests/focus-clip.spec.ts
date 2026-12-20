@@ -57,7 +57,7 @@ test.beforeAll(async () => {
 
   const { data: ws, error: wsErr } = await admin
     .from('workspaces')
-    .insert({ name: 'Focus clip test', owner_id: student })
+    .insert({ name: 'Focus clip test', owner_id: student, grad_year: 2027 })
     .select()
     .single()
   if (wsErr) throw new Error(wsErr.message)
