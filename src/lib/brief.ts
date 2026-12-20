@@ -22,7 +22,7 @@
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
-  spell, todayKey, TURNS,
+  spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
@@ -242,6 +242,14 @@ export function shufflePick(
  * The composer
  * ------------------------------------------------------------------ */
 
+/** Last sentence for the lone open piece of writing (#166). Never "no hurry"
+    while the next wave is NEAR_WAVE_DAYS away or fewer. */
+function loneWritingTail(wave: Wave | undefined, seedBase: string): string {
+  if (wave && wave.daysAway === 0) return WRITING_NEAR_WAVE.dueToday
+  if (wave && wave.daysAway <= NEAR_WAVE_DAYS) return WRITING_NEAR_WAVE.near(wave.label)
+  return `${cap(pick(TURNS.noHurry, `${seedBase}:writing`))}.`
+}
+
 export function composeBrief(input: BriefInput): Brief {
   const now = input.now
   const today = todayKey(now)
@@ -411,7 +419,7 @@ export function composeBrief(input: BriefInput): Brief {
             : '',
           openWriting.length > 1
             ? `Pick ${batch === 1 ? 'one' : `${spell(batch)} or so`} for tonight.`
-            : `${cap(pick(TURNS.noHurry, `${seedBase}:writing`))}.`,
+            : loneWritingTail(wave, seedBase),
         ],
         action: { label: 'Open the draft', to: `/app/essays/${headliner.id}`, spotlight: spotlight() },
         alt: openSupps.length > 0 ? { label: 'See the pile', to: '/app/essays' } : undefined,
