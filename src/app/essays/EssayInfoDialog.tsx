@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { BookOpen } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useWorkspace } from '../../lib/workspace-context'
 import { COMMON_APP_PROMPTS } from '../../lib/essays'
+import { ESSAY_KIND_LABELS } from '../../lib/essay-copy'
 import { logActivity } from '../../lib/activity'
 import { Dialog, useToast } from '../../components/ui'
 import type { Essay, ListSchool } from '../../lib/types'
@@ -26,6 +27,7 @@ export function EssayInfoDialog({
   essay,
   copyFrom,
   defaultKind,
+  defaultTitle,
   defaultSchoolId,
   onSaved,
   onClose,
@@ -34,6 +36,8 @@ export function EssayInfoDialog({
   essay?: Essay
   copyFrom?: Essay
   defaultKind?: Essay['kind']
+  /** Prefill Title on a new, blank essay (never derived from defaultKind, #168). */
+  defaultTitle?: string
   /** Pre-select a school (e.g. opened from that school's page). */
   defaultSchoolId?: string
   /** Edit mode only — hands back the saved row so the caller can update. */
@@ -44,9 +48,19 @@ export function EssayInfoDialog({
   const toast = useToast()
   const navigate = useNavigate()
   const src = essay ?? copyFrom
+  // Only a new, blank essay takes the caller's default; edit and Adapt keep theirs.
+  const seeded = !essay && !copyFrom && !!defaultTitle
   const [title, setTitle] = useState(
-    essay ? essay.title : copyFrom ? `${copyFrom.title} (adapted)` : '',
+    essay ? essay.title : copyFrom ? `${copyFrom.title} (adapted)` : seeded ? defaultTitle! : '',
   )
+  const titleRef = useRef<HTMLInputElement>(null)
+  // A prefilled Title opens fully selected, so the first keystroke replaces it
+  // and Tab or Create keeps it (#168). autoFocus alone leaves the caret at the end.
+  useEffect(() => {
+    if (seeded) titleRef.current?.select()
+    // Mount only: a Type change or a re-render never re-selects or rewrites Title.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [kind, setKind] = useState<Essay['kind']>(src?.kind ?? defaultKind ?? 'supplement')
   const [prompt, setPrompt] = useState(src?.prompt ?? '')
   const [wordLimit, setWordLimit] = useState<string>(src?.word_limit?.toString() ?? '')
@@ -167,6 +181,7 @@ export function EssayInfoDialog({
         <input
           className="input"
           value={title}
+          ref={titleRef}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Common App personal statement, Why Cornell?…"
           autoFocus
@@ -176,10 +191,11 @@ export function EssayInfoDialog({
         <label className="field" style={{ flex: 1, minWidth: 130 }}>
           <span className="field-label">Type</span>
           <select className="select" value={kind} onChange={(e) => setKind(e.target.value as Essay['kind'])}>
-            <option value="personal">Personal statement</option>
-            <option value="supplement">Supplement</option>
-            <option value="scholarship">Scholarship</option>
-            <option value="other">Other</option>
+            {(Object.keys(ESSAY_KIND_LABELS) as (keyof typeof ESSAY_KIND_LABELS)[]).map((k) => (
+              <option key={k} value={k}>
+                {ESSAY_KIND_LABELS[k]}
+              </option>
+            ))}
           </select>
         </label>
         <label className="field" style={{ flex: 1, minWidth: 130 }}>

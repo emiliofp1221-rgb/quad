@@ -16,6 +16,7 @@ import { UC_PIQ_CHOOSE, UC_PIQ_WORD_LIMIT, ucCampusFor, ucSchools } from '../../
 import { cls, fmtAgo, fmtDate, toDateOnly, wordCount } from '../../lib/utils'
 import { EmptyState, useToast } from '../../components/ui'
 import { EssayInfoDialog } from './EssayInfoDialog'
+import { PERSONAL_STATEMENT_TITLE } from '../../lib/essay-copy'
 import type { Comment, Essay, EssayDraft, EssayReview, ListSchool } from '../../lib/types'
 
 type LinkedEntry = { id: string; kind: 'activity' | 'honor'; title: string }
@@ -32,7 +33,7 @@ export default function EssaysPage() {
   const [draftsById, setDraftsById] = useState<Map<string, EssayDraft>>(new Map())
   const [versionCounts, setVersionCounts] = useState<Map<string, number>>(new Map())
   const [entries, setEntries] = useState<LinkedEntry[]>([])
-  const [dialog, setDialog] = useState<{ copyFrom?: Essay; kind?: Essay['kind'] } | null>(null)
+  const [dialog, setDialog] = useState<{ copyFrom?: Essay; kind?: Essay['kind']; title?: string } | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [schoolList, setSchoolList] = useState<ListSchool[]>([])
   const toast = useToast()
@@ -376,7 +377,7 @@ export default function EssaysPage() {
             title="No essays yet"
             action={
               editable ? (
-                <button className="btn btn-accent" onClick={() => setDialog({ kind: 'personal' })}>
+                <button className="btn btn-accent" onClick={() => setDialog({ kind: 'personal', title: PERSONAL_STATEMENT_TITLE })}>
                   <Plus /> {isSupportingAdult ? 'Start the personal statement' : 'Start your personal statement'}
                 </button>
               ) : undefined
@@ -556,6 +557,7 @@ export default function EssaysPage() {
         <EssayInfoDialog
           copyFrom={dialog.copyFrom}
           defaultKind={dialog.kind}
+          defaultTitle={dialog.title}
           onClose={() => setDialog(null)}
         />
       )}
