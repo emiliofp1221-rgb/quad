@@ -23,7 +23,7 @@ import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK, OPEN_DESK_NO_LIST,
   COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
-  TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap, LIST_SHAPE,
+  TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap, LIST_SHAPE, OPEN_WRITING_HEADLINE, waveDistance,
 } from '../src/lib/brief-copy'
 import { balanceConcern, listBalanceAdvice, LIST_BALANCE_ADVICE } from '../src/lib/list-balance'
 import type { Essay, ListSchool } from '../src/lib/types'
@@ -1678,5 +1678,77 @@ test.describe('#174 Today and Schools agree on a sorted list', () => {
     expect(src).toMatch(/balanceConcern\(/)
     expect(src).not.toMatch(/lightOnSafeties/)
     expect(src).not.toMatch(/schools\.length\s*>=\s*\d/)
+  })
+})
+
+/* ---------------- #176 the open-writing headline names the date and the distance once ---------------- */
+
+test.describe('#176 open-writing headline with a deadline wave', () => {
+  const SUPPS_176 = [
+    essay({ id: 'q1', title: 'Why Tufts?', list_school_id: 's1', status: 'drafting' as Essay['status'] }),
+    essay({ id: 'q2', title: 'Tufts community', list_school_id: 's1', status: 'not_started' }),
+  ]
+  const PS_176 = essay({ id: 'ps', title: 'Personal statement', kind: 'personal', list_school_id: null, word_limit: 650, status: 'drafting' as Essay['status'], content: Array(28).fill('word').join(' ') })
+  const schoolsAt = (iso: string | null) => [
+    school({ id: 's1', round: 'rd', round_date: iso, category: 'reach' }),
+    school({ id: 's2', name: 'Boston University', round: 'rd', round_date: iso, category: 'target' }),
+  ]
+  const BRANCHES = {
+    supplements: { essays: SUPPS_176, n: 2, line: OPEN_WRITING_HEADLINE.supplements },
+    writing: { essays: [PS_176], n: 1, line: OPEN_WRITING_HEADLINE.writing },
+  } as const
+  const headlineAt = (branch: keyof typeof BRANCHES, iso: string | null) =>
+    composeBrief(base({ now: NOW_166, userId: 'u176', essays: [...BRANCHES[branch].essays], schools: schoolsAt(iso) })).headline
+  const RELDAY_FROM = /\b(today|tomorrow|ago|days?|weeks?) from\b/i
+
+  test('#176 fixtures: the day counts are the ones the plan names', () => {
+    expect(isoDaysOut(345)).toBe('2027-11-30') // Maya: RD November 30, from December 20
+    for (const d of [0, 1, 5, 21, 22, 337, 345]) expect(daysBetween(NOW_166, isoDaysOut(d))).toBe(d)
+  })
+
+  for (const branch of Object.keys(BRANCHES) as (keyof typeof BRANCHES)[]) {
+    for (const d of [0, 1, 5, 21, 22, 337, 345]) {
+      test(`#176 ${branch} branch, wave ${d} days out: the headline is the copy constant`, () => {
+        const iso = isoDaysOut(d)
+        const label = labelOf(iso)
+        const h = headlineAt(branch, iso)
+        expect(h).toBe(BRANCHES[branch].line(BRANCHES[branch].n, { label, daysAway: d }))
+        expect(h).toContain(waveDistance(label, d))
+        // The date is named once.
+        expect(h.split(label).length - 1).toBe(1)
+        expect(h).not.toMatch(RELDAY_FROM)
+      })
+    }
+
+    test(`#176 ${branch} branch with no wave keeps the plain line`, () => {
+      const h = headlineAt(branch, null)
+      expect(h).toBe(BRANCHES[branch].line(BRANCHES[branch].n))
+      expect(h).not.toContain(',')
+    })
+
+    test(`#176 invariant (${branch}): for every wave 0..400 days out, no relative day is followed by " from "`, () => {
+      for (let d = 0; d <= 400; d++) {
+        const h = headlineAt(branch, isoDaysOut(d))
+        expect(h, `day ${d}`).not.toMatch(RELDAY_FROM)
+        expect(h, `day ${d}`).toBe(BRANCHES[branch].line(BRANCHES[branch].n, { label: labelOf(isoDaysOut(d)), daysAway: d }))
+      }
+    })
+  }
+
+  test('#176 waveDistance never says one or two weeks, and spells every number', () => {
+    for (let d = 0; d <= 400; d++) {
+      const s = waveDistance('November 30', d)
+      expect(s.startsWith('November 30 is ')).toBe(true)
+      expect(s.slice('November 30'.length)).not.toMatch(/\d/)
+      expect(s).not.toMatch(/ is in (one|two) weeks?$/)
+      expect(s).not.toMatch(RELDAY_FROM)
+    }
+  })
+
+  test('#176 source: no relDay() call in brief.ts is followed by " from "', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    expect(src).not.toMatch(/relDay\([^)]*\)\}?\s*from\b/)
   })
 })

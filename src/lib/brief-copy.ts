@@ -191,6 +191,21 @@ export const WRITING_NEAR_WAVE = {
   dueToday: 'You have a deadline today, so put this first.',
 }
 
+/** How far off the next deadline wave is, as a clause (#176). Never follows relDay(). */
+export const waveDistance = (label: string, days: number): string =>
+  days === 0 ? `${label} is today`
+  : days === 1 ? `${label} is tomorrow`
+  : days <= 21 ? `${label} is in ${plural(days, 'day')}`
+  : `${label} is in ${plural(Math.round(days / 7), 'week')}`
+
+/** Student Today headline when writing is open and nothing is late (#176). */
+export const OPEN_WRITING_HEADLINE = {
+  supplements: (n: number, wave?: { label: string; daysAway: number }) =>
+    `${cap(plural(n, 'supplement'))} open${wave ? `, and ${waveDistance(wave.label, wave.daysAway)}` : ''}.`,
+  writing: (n: number, wave?: { label: string; daysAway: number }) =>
+    `${cap(plural(n, 'piece'))} of writing still open${wave ? `, and ${waveDistance(wave.label, wave.daysAway)}` : ''}.`,
+}
+
 /* ------------------------------------------------------------------ *
  * Flourishes — rare, gated, silent by default.
  *
