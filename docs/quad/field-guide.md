@@ -76,18 +76,24 @@ Kinds of spec on `main` today:
 | Pure logic, imports `src/` | `urls`, `deadlines`, `tuition`, `uc`, `spellcheck`, `cost-basis`, `brief` | nothing |
 | Rendered guest pages and source scans | `ai-claims`, `student-pay-claims`, `deletion-claims`, `essay-claims`, `student-tour-tabs`, `auth-mobile-brand` | the browser |
 | Supabase stubbed in the browser with `page.route` | `onboarding-focus`, `a11y-form-errors`, `auth-errors`, `account-deletion-sweep` | the browser |
-| Real backend (signs up users, service key) | `e2e`, `notes`, `essay-collab`, `essay-share` | the local Supabase |
+| Real backend (signs up users, service key) | any `*-db.spec.ts` (e.g. `app-landmarks-db`), plus others such as `e2e`, `data-export`, `essay-collab` | the local Supabase |
 
 The local Supabase, when your role has `local-db`, answers on `127.0.0.1:54321` (API) and `54322` (Postgres), but
 only through `with-local-db`. Your commands run in a sandbox whose `127.0.0.1` is its own, so without `with-local-db`
-that port refuses the connection (curl gives `000`, Playwright `ECONNREFUSED`). Run the four backend specs (`e2e`,
-`notes`, `essay-collab`, `essay-share`) like this:
+that port refuses the connection (curl gives `000`, Playwright `ECONNREFUSED`). A spec needs the backend when its
+file name ends in `-db.spec.ts`, or it signs up users or uses the service key. List them with
+`grep -lE "SERVICE_ROLE|createTestUser|54321" tests/*.spec.ts` (on 2026-12-20: every `-db` spec plus 15 others,
+e.g. `e2e`, `data-export`, `invite-forgery`, `notes`). Run them like this:
 
 - `with-local-db npx playwright test tests/<name>.spec.ts --retries=0`
 
+For SQL-level checks without Supabase, `tests/db/run.sh tests/db/<test>.sql` starts a throwaway Postgres with a
+Supabase stub, applies every migration, and runs that SQL test (add a migration file name as a second argument to
+stop after it).
+
 Check the backend first with `with-local-db curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:54321/auth/v1/health`
 (`200` means it is up). When it is up, a backend spec failure is a real failure, not an environment gap. Open bugs
-on those specs: #46 (sign-in sometimes hangs on the local backend). The school catalog is
+on those specs: #133 (parked; sign-in sometimes hangs or gets 429 on the local backend). The school catalog is
 seeded automatically (below). The `quad-testing` skill says what to do when the backend doesn't answer.
 
 The school catalog is seeded automatically for local runs. Playwright's `globalSetup` (`tests/global-setup.ts`, set in
@@ -159,8 +165,6 @@ Quad's Playwright suite, so green CI doesn't replace step b.
 
 ## Known gaps (dated; remove each when it is fixed)
 
-- 2026-12-11: `tests/db/run.sh` (a throwaway Postgres with a Supabase stub that applies every migration and runs a SQL
-  test) exists only on open branches (items #15, #23), not on `main`.
 - 2026-12-14: in role sandboxes `scripts/` is read-only (`touch scripts/x` gives "Read-only file system"), and so
   are `package.json` and `package-lock.json`. Filed as #53. When `main` has changed any of them, `git merge
   origin/main` stops with "unable to create file scripts/…" and leaves files from `main` untracked in `src/` and
