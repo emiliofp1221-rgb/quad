@@ -906,9 +906,15 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     const when = lead.due === null ? null : lead.due <= 0 ? 'already past' : lead.due === 1 ? 'due tomorrow' : `due in ${plural(lead.due, 'day')}`
     const name = headlineName(lead.row.student_name)
     const title = lead.row.next_deadline_title
-    headline = title && title.length <= HEADLINE_TITLE_MAX && when
-      ? COUNSELOR_HEADLINE.startWith(name, COUNSELOR_HEADLINE.deadlineSubject(title), when)
-      : `Start with ${name}.`
+    // #175: a deadline past or in the week names the deadline; otherwise
+    // past-due work is why this student leads, and the h1 says so (as the
+    // people card and the roster do). A deadline weeks out is not urgent.
+    const deadlineThisWeek = lead.due !== null && lead.due <= 7
+    headline = lead.late > 0 && !deadlineThisWeek
+      ? COUNSELOR_HEADLINE.pastDue(name, lead.late)
+      : title && title.length <= HEADLINE_TITLE_MAX && when
+        ? COUNSELOR_HEADLINE.startWith(name, COUNSELOR_HEADLINE.deadlineSubject(title), when)
+        : `Start with ${name}.`
     const others = Math.max(0, needy.length - 1)
     const queue = input.queueLength ? COUNSELOR_DECK.queueSits(input.queueLength) : COUNSELOR_DECK.queueClear
     // #45: only name "the other N students" when there are some.
