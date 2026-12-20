@@ -324,8 +324,10 @@ test.describe('Suggest mode: pick, then send', () => {
     await noteField(page).press('Enter')
     // Busy: still focusable (aria-disabled, not disabled), and a click does nothing.
     await expect(sendButton(page, CSULB.name)).toHaveAttribute('aria-disabled', 'true')
-    await expect(sendButton(page, CSULB.name)).toBeEnabled()
-    await sendButton(page, CSULB.name).click()
+    // (Playwright counts aria-disabled as disabled, so check the attribute and
+    // force the click past its actionability wait.)
+    await expect(sendButton(page, CSULB.name)).not.toHaveAttribute('disabled', /.*/)
+    await sendButton(page, CSULB.name).click({ force: true })
     await expect(dialog(page)).toHaveCount(0)
     await settle(page)
     expect(fake.suggestionPosts).toBe(1)

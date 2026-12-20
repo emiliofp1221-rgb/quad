@@ -962,6 +962,22 @@
   flex-direction: column;
 }
 
+/* #184: the one school picked in Suggest mode, shown before it sends. */
+.school-selected {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.school-selected strong {
+  overflow-wrap: anywhere;
+}
+.school-selected .btn {
+  flex-shrink: 0;
+}
+
 .school-result-stats {
   display: flex;
   gap: 14px;
