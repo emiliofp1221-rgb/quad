@@ -51,7 +51,7 @@ const json = (route: Route, body: unknown, status = 200, headers: Record<string,
 
 /** Signs in and opens /app/decisions. Returns the list of decision_aid writes. */
 async function open(page: Page, aid: Aid, opts: { readOnly?: boolean } = {}) {
-  const saves: Aid[] = []
+  const saves: Array<Partial<Aid>> = []
   const membership = {
     workspace_id: WS_ID,
     user_id: USER_ID,
@@ -121,7 +121,10 @@ async function open(page: Page, aid: Aid, opts: { readOnly?: boolean } = {}) {
     if (req.method() === 'POST' && path.endsWith('/decision_aid')) {
       const body = req.postDataJSON()
       const row = Array.isArray(body) ? body[0] : body
-      saves.push({ coa: row.coa, aid_grants: row.aid_grants, aid_work_study: row.aid_work_study, aid_loans: row.aid_loans })
+      // Only the figures this save sent (#158: a save carries just the changed one).
+      const sent: Partial<Aid> = {}
+      for (const k of ['coa', 'aid_grants', 'aid_work_study', 'aid_loans'] as const) if (k in row) sent[k] = row[k]
+      saves.push(sent)
       return route.fulfill({ status: 201, body: '' })
     }
     if (req.method() === 'HEAD') return route.fulfill({ status: 200, headers: { 'content-range': '*/0' }, body: '' })
@@ -152,7 +155,7 @@ const shown = (input: Locator) =>
     return `${visible ? prefix!.textContent : ''}${el.value}`
   })
 
-const lastSave = (saves: Aid[]) => saves[saves.length - 1]
+const lastSave = (saves: Array<Partial<Aid>>) => saves[saves.length - 1]
 const net = (page: Page) =>
   page.locator('.offer-fields .field', { hasText: 'True net / yr' }).locator('.sat-total')
 

@@ -91,14 +91,15 @@ export default function DecisionsPage() {
       toast(DECISION_COPY.saveFailed)
       return false
     }
-    if (FINANCE_KEYS.some((k) => k in fields)) {
+    // Write only the figures this save changed (#158). A partial upsert keeps
+    // the other columns, so two saves in flight can't put each other's old
+    // value back; a new row gets null for the figures not sent.
+    const aid = FINANCE_KEYS.filter((k) => k in fields)
+    if (aid.length) {
       const { error: ae } = await supabase.from('decision_aid').upsert({
         list_school_id: next.list_school_id,
         workspace_id: next.workspace_id,
-        coa: next.coa ?? null,
-        aid_grants: next.aid_grants ?? null,
-        aid_work_study: next.aid_work_study ?? null,
-        aid_loans: next.aid_loans ?? null,
+        ...Object.fromEntries(aid.map((k) => [k, fields[k] ?? null])),
       })
       if (ae) toast('Could not save aid')
     }
