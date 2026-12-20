@@ -27,7 +27,7 @@ import {
   type BuiltinBragTemplate,
 } from '../lib/bragsheets'
 import { DOCUMENT_ROW_NAMES, RECOMMENDER_ROW_NAMES } from './row-actions-copy'
-import { BRAG_CONTROL_NAMES, RECOMMENDER_UC_NO_LETTERS } from './materials-copy'
+import { BRAG_CONTROL_NAMES, RECOMMENDER_EMPTY_BODY, RECOMMENDER_UC_NO_LETTERS } from './materials-copy'
 import { isUCSchool, ucSchools } from '../lib/uc'
 import { recSubmittedSummary } from '../lib/activity-actor'
 import type {
@@ -605,8 +605,7 @@ export default function MaterialsPage() {
 
       {recs.length === 0 ? (
         <EmptyState icon={<Mail />} title="No recommenders tracked">
-          Track {isSupportingAdult ? 'who’s been asked' : 'who you’ve asked'}, who agreed,
-          and who has submitted — with gentle nudges when a follow-up is due.
+          {isSupportingAdult ? RECOMMENDER_EMPTY_BODY.supportingAdult : RECOMMENDER_EMPTY_BODY.student}
         </EmptyState>
       ) : (
         <div className="u-stack" style={{ gap: 10 }}>
