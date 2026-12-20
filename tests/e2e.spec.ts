@@ -8,6 +8,7 @@ import { config } from 'dotenv'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GRADE_COPY } from '../src/lib/auth-copy'
+import { SUGGEST_COPY } from '../src/lib/school-copy'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -208,6 +209,8 @@ test.describe('sign-up journeys (need the local test database)', () => {
     await parent.getByRole('button', { name: 'Suggest' }).click()
     await parent.getByPlaceholder(/Search 1,900/).fill('University of Vermont')
     await parent.getByRole('button', { name: /University of Vermont/ }).first().click()
+    // Suggest mode selects first; the dialog's Suggest button sends (#184).
+    await parent.getByRole('dialog').getByRole('button', { name: new RegExp(`^${SUGGEST_COPY.send} University of Vermont`) }).click()
 
     // Student sees the pending suggestion arrive live (realtime)
     await page.getByRole('link', { name: 'Schools' }).first().click()

@@ -11,6 +11,7 @@
  * really read the list again.
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { SUGGEST_COPY } from '../src/lib/school-copy'
 
 const USER_ID = '00000000-0000-4000-8000-000000000001'
 const OWNER_ID = '00000000-0000-4000-8000-000000000002'
@@ -205,6 +206,8 @@ test('suggest mode: the pending suggestion shows with no realtime event', async 
   await expect(page.getByRole('dialog')).toBeVisible()
   await searchBox(page).fill('Harvard')
   await page.getByRole('button', { name: /Harvard University/ }).click()
+  // Suggest mode selects first, then sends (#184).
+  await page.getByRole('dialog').getByRole('button', { name: `${SUGGEST_COPY.send} ${CATALOG.name}` }).click()
 
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.suggestion-card')).toHaveCount(1)
