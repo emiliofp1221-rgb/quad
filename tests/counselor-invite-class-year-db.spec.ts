@@ -222,6 +222,11 @@ test('an existing student whose workspace has a year accepts straight into /app,
   if (error) throw error
   const token = await newInvite('Esme')
 
+  // Every URL the tab shows, so a detour through the question can't hide.
+  const visited: string[] = []
+  page.on('framenavigated', (f) => {
+    if (f === page.mainFrame()) visited.push(new URL(f.url()).pathname)
+  })
   await page.goto(`/counselor-invite/${token}`)
   await page.getByRole('button', { name: 'Sign in' }).first().click()
   await page.getByPlaceholder('you@example.com').fill(email)
@@ -230,8 +235,11 @@ test('an existing student whose workspace has a year accepts straight into /app,
   await page.getByRole('button', { name: 'Accept & start' }).click({ timeout: 30_000 })
   await page.waitForURL((u) => u.pathname === '/app', { timeout: 30_000 })
   await expect(page.locator('.masthead')).toBeVisible({ timeout: 20_000 })
-  expect(page.url()).not.toContain(CLASS_YEAR_PATH)
-  expect((await ownedWorkspace(await uidOf(email))).grad_year).toBe(2028)
+  expect(visited).not.toContain(CLASS_YEAR_PATH)
+  const uid = await uidOf(email)
+  expect((await ownedWorkspace(uid)).grad_year).toBe(2028)
+  const { data: prof } = await admin().from('profiles').select('onboarded').eq('id', uid).single()
+  expect(prof?.onboarded).toBe(true)
 })
 
 test('an onboarded student whose workspace has no year is asked after accepting', async ({ page }) => {
