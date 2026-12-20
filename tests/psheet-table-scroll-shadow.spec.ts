@@ -120,7 +120,8 @@ async function openMaterials(page: Page) {
 async function openAid(page: Page) {
   await signIn(page)
   await page.goto('/app/aid')
-  await expect(page.locator('table').filter({ has: page.getByRole('columnheader', { name: 'Yearly cost' }) })).toBeVisible()
+  // By class: below 768px the Aid table hides its header row (#178).
+  await expect(page.locator('table.aid-costs')).toBeVisible()
 }
 
 /** The vault table: the one whose header row names the Document column. */
