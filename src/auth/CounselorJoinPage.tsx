@@ -8,6 +8,7 @@ import { AuthForm } from './AuthPage'
 import { QuadMark } from '../components/QuadMark'
 import { Spinner } from '../components/ui'
 import { RoleDisclosure } from '../components/RoleDisclosure'
+import { CLASS_YEAR_PATH } from './class-year-gate'
 
 interface CInviteInfo {
   valid: boolean
@@ -105,13 +106,21 @@ export default function CounselorJoinPage() {
     setError(null)
     try {
       const wsId = await acceptCounselorInvite(token)
-      // The student now owns a workspace, so skip the student onboarding flow.
-      await supabase.from('profiles').update({ onboarded: true }).eq('id', session!.user.id)
+      // The student now owns a workspace, so skip the rest of student onboarding.
+      // But a workspace made by the invite has no class year, and self-signup's
+      // grade question was never asked (#170). Ask the database, not the loaded
+      // memberships, which are stale inside this closure. A year already set is
+      // never asked about again, so it is never overwritten.
+      const { data: ws } = await supabase.from('workspaces').select('grad_year').eq('id', wsId).maybeSingle()
+      const needsYear = !ws || (ws as { grad_year: number | null }).grad_year == null
+      // onboarded stays false until the year is saved: the /app guard reads it,
+      // so a reload, Back or a later sign-in returns to the question.
+      await supabase.from('profiles').update({ onboarded: !needsYear }).eq('id', session!.user.id)
       await refreshProfile()
       await refreshMemberships()
       setWsId(wsId)
       await refreshEntitlement()
-      navigate('/app', { replace: true })
+      navigate(needsYear ? CLASS_YEAR_PATH : '/app', { replace: true })
     } catch (e) {
       const msg = e instanceof Error ? e.message : ''
       setError(

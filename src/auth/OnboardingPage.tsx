@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate } from 'react-router-dom'
 import {
   BackpackIcon,
   Briefcase,
@@ -18,6 +18,7 @@ import { QuadMark } from '../components/QuadMark'
 import { COUNSELOR_INVITE_NAME, PAGE_TITLES, WORKSPACE_CREATE_FAILED } from '../lib/auth-copy'
 import { classYearFor, type Grade } from '../lib/school-year'
 import { GradeField } from './GradeField'
+import { CLASS_YEAR_PATH, needsClassYear } from './class-year-gate'
 import { ROLE_LABELS, roleWithArticle } from '../lib/permissions'
 import { usePageTitle } from '../lib/usePageTitle'
 import { Spinner, useToast } from '../components/ui'
@@ -270,6 +271,12 @@ export default function OnboardingPage() {
       return
     }
     navigate(`/join/${token}`)
+  }
+
+  // An invited student who owes the grade question resumes there, not on
+  // "Invite your people", whose "Skip for now" would finish without a year (#170).
+  if (membershipsReady && createdWsId === null && needsClassYear(profile, memberships)) {
+    return <Navigate to={CLASS_YEAR_PATH} replace />
   }
 
   // Until we know whether this account owns a workspace, show no step at all:
