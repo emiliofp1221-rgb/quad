@@ -5,6 +5,7 @@ import { notifyUsers } from '../../../lib/activity'
 import { versionLabel } from '../../../lib/essays'
 import { Avatar, Dialog, useToast } from '../../../components/ui'
 import type { EssayDraft, EssayReviewRequest } from '../../../lib/types'
+import { ASK_ALREADY_ASKED, askButtonLabel } from './ask-copy'
 
 /* "Please read this." The half of the review loop that was missing.
 
@@ -143,7 +144,7 @@ export default function RequestReviewDialog({
             onClick={send}
             disabled={picked.size === 0 || sending}
           >
-            <Send /> {sending ? 'Sending…' : `Ask ${picked.size || ''}`.trim()}
+            <Send /> {sending ? 'Sending…' : askButtonLabel(picked.size)}
           </button>
         </>
       }
@@ -206,7 +207,7 @@ export default function RequestReviewDialog({
                     {p.name}
                   </span>
                   {sameVersion ? (
-                    <span className="u-xs u-faint">Already asked</span>
+                    <span className="u-xs u-faint">{ASK_ALREADY_ASKED}</span>
                   ) : (
                     otherVersion && (
                       <span className="u-xs u-faint">Asked about {otherVersion} — re-point</span>
