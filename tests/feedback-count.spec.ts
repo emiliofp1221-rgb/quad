@@ -228,6 +228,7 @@ const brief = (incoming: BriefInput['incomingComments']) =>
     now: new Date('2026-10-13T18:00:00'),
     lastFlourishOn: null,
     gradYear: null,
+    committed: false,
   })
 
 const fb = (essayId: string, author = 'Ms. Rivera') => ({ essayId, author, body: 'x', at: '' })

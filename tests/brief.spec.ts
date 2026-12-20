@@ -63,6 +63,7 @@ const base = (over: Partial<BriefInput> = {}): BriefInput => ({
   now: new Date('2026-10-13T18:00:00'),
   lastFlourishOn: null,
   gradYear: null,
+  committed: false,
   ...over,
 })
 

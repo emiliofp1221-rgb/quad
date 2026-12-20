@@ -109,9 +109,9 @@ export interface BriefInput {
       null only when no class year is saved (#97). */
   gradYear: number | null
   /** True when any decision in the workspace is committed (#165). Once the
-      student has committed, no school needs sorting. Leave out when the
-      caller can't see decisions: no commitment is assumed. */
-  committed?: boolean
+      student has committed, no school needs sorting. false when the caller
+      can't see decisions: no commitment is assumed. */
+  committed: boolean
 }
 
 /* ------------------------------------------------------------------ *
@@ -261,7 +261,7 @@ export function composeBrief(input: BriefInput): Brief {
   const ws = waves(input.schools, now)
   const wave = ws[0]
   const batch = suggestedBatch(openWriting.length, wave?.daysAway ?? null)
-  const committed = input.committed ?? false
+  const committed = input.committed
   const unsorted = input.schools.filter((s) => needsSorting(s, committed))
   // "Sorted" is only true when every school has a category; a list with nothing
   // left to sort can still be uncategorised (#165), and must not be called sorted.
