@@ -14,6 +14,7 @@ import { MoneyInput } from '../components/MoneyInput'
 import type { Decision, ListSchool } from '../lib/types'
 import { DECISION_COPY, OUTCOMES, appStatusForOutcome, decisionGroupLabel, decisionRowStatus } from './decisions-copy'
 import { decisionsRow } from './decisions-row'
+import { AID_SAVE_DELAY_MS, latestSaver } from './latest-save'
 
 const ENROLL_TASKS = [
   'Pay the enrollment deposit',
@@ -77,6 +78,50 @@ export default function DecisionsPage() {
   }, [load, version])
 
   const FINANCE_KEYS: Array<keyof Decision> = ['coa', 'aid_grants', 'aid_work_study', 'aid_loans']
+
+  // The newest decisions, for saves that run after the render that queued them.
+  const latest = useRef(decisions)
+  useEffect(() => {
+    latest.current = decisions
+  }, [decisions])
+
+  /**
+   * Offer figures save once typing pauses, on blur, and before Commit (#160),
+   * one save per figure in flight at a time, each sending the newest figure.
+   * So a burst sends one save, and an earlier, shorter figure never lands last.
+   */
+  const [aidSaver] = useState(() =>
+    latestSaver<{ schoolId: string; workspaceId: string; key: keyof Decision; n: number | null }>(
+      async (_k, { schoolId, workspaceId, key, n }) => {
+        // decision_aid references the decisions row, so write that first, as before.
+        const d = latest.current.get(schoolId) ?? ({ list_school_id: schoolId, workspace_id: workspaceId } as Decision)
+        const { error } = await supabase.from('decisions').upsert(decisionsRow(d))
+        if (error) {
+          toast(DECISION_COPY.saveFailed)
+          return
+        }
+        // Only this figure (#158): a partial upsert keeps the other columns.
+        const { error: ae } = await supabase
+          .from('decision_aid')
+          .upsert({ list_school_id: schoolId, workspace_id: workspaceId, [key]: n })
+        if (ae) toast('Could not save aid')
+      },
+      AID_SAVE_DELAY_MS,
+    ),
+  )
+  const figureKey = (schoolId: string, key: keyof Decision) => `${schoolId}:${key}`
+  // Leaving the page saves what was typed.
+  useEffect(() => () => void aidSaver.flushAll(), [aidSaver])
+
+  function setFigure(school: ListSchool, key: keyof Decision, n: number | null) {
+    if (!wsId) return
+    const workspaceId = wsId
+    setDecisions((prev) => {
+      const d = prev.get(school.id) ?? ({ list_school_id: school.id, workspace_id: workspaceId } as Decision)
+      return new Map(prev).set(school.id, { ...d, [key]: n })
+    })
+    aidSaver.set(figureKey(school.id, key), { schoolId: school.id, workspaceId, key, n })
+  }
 
   /** Saves the decision. Returns false when the decisions write failed (it already toasted). */
   async function upsert(school: ListSchool, fields: Partial<Decision>): Promise<boolean> {
@@ -176,6 +221,8 @@ export default function DecisionsPage() {
 
   async function commit(school: ListSchool) {
     if (!wsId || !session) return
+    // Save any figure still being typed for this school first (#160).
+    await aidSaver.flushAll((k) => k.startsWith(`${school.id}:`))
     // Only one commitment at a time. Every write sends only the `decisions`
     // columns (the aid figures live in decision_aid), and the screen changes
     // only after the writes succeed (#155): never "Committed" on a failed save.
@@ -353,7 +400,8 @@ export default function DecisionsPage() {
                           disabled={!editable}
                           value={d?.[key] as number | null | undefined}
                           placeholder="—"
-                          onValue={(n) => upsert(s, { [key]: n } as Partial<Decision>)}
+                          onValue={(n) => setFigure(s, key, n)}
+                          onBlur={() => void aidSaver.flush(figureKey(s.id, key))}
                         />
                       </label>
                     ))}
