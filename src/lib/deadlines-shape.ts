@@ -9,9 +9,11 @@
    module wholesale, so `from './deadlines'` still works everywhere. */
 
 import { plural, spell } from './brief-copy'
-import type { ListSchool, WsEvent } from './types'
+import { TEST_DATE_LABEL, TEST_KIND_LABELS } from './sat-copy'
+import type { ListSchool, TestScore, WsEvent } from './types'
 
-export type DeadlineKind = 'round' | 'requirement' | 'task' | 'event' | 'scholarship' | 'essay'
+export type DeadlineKind =
+  | 'round' | 'requirement' | 'task' | 'event' | 'scholarship' | 'essay' | 'test'
 
 export interface DatedItem {
   /** Prefixed, unique across kinds — safe as a React key. */
@@ -60,6 +62,8 @@ export const KIND_LABEL: Record<DeadlineKind, string> = {
   event: 'Event',
   scholarship: 'Scholarship',
   essay: 'Essay',
+  // A planned test_scores row (#182): the student's own plan, so it says so.
+  test: TEST_DATE_LABEL.planned,
 }
 
 /** The sheet's tag colour per kind. Shared so the Planner's schedule, the
@@ -73,6 +77,9 @@ export const KIND_TAG: Record<DeadlineKind, string> = {
   // Ink on paper, and deliberately the quietest of the six: an essay date is a
   // target the student chose for themselves, not a deadline a school set.
   essay: 'tag-stone',
+  // The same ivy as an event of type "Test date", so a test date looks the same
+  // whichever screen it was entered on (#182).
+  test: 'tag-ivy',
 }
 
 /** The same six kinds as a colour, for the month grid's entry rules. */
@@ -83,6 +90,7 @@ export const KIND_COLOR: Record<DeadlineKind, string> = {
   event: 'var(--ivy-600)',
   scholarship: 'var(--plum)',
   essay: 'var(--stone-600)',
+  test: 'var(--ivy-600)',
 }
 
 /**
@@ -126,6 +134,28 @@ export function itemLabel(it: DatedItem): string {
  */
 export function isCalendarEvent(it: DatedItem): boolean {
   return it.kind === 'event'
+}
+
+/* ---------- planned test dates (#182) ---------- */
+
+/** The columns a test score contributes to the stream — never its scores. */
+export type PlannedTestRow = Pick<TestScore, 'id' | 'kind' | 'subject' | 'test_date' | 'planned'>
+
+export function plannedTestItems(
+  _rows: PlannedTestRow[],
+  _events: DatedItem[],
+  _today: string,
+): DatedItem[] {
+  return []
+}
+
+/** The plural noun the day sheet uses for a borrowed (read-only) kind. */
+export function borrowedNoun(it: DatedItem): string {
+  return `${KIND_LABEL[it.kind].toLowerCase()}s`
+}
+
+export function dropPastPlannedTests(items: DatedItem[], _today: string): DatedItem[] {
+  return items
 }
 
 /* ---------- the day-collapse rule ---------- */
