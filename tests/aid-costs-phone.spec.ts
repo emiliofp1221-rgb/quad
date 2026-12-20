@@ -72,9 +72,9 @@ const school = (i: number, name: string, state: string, cost: number, costIn: nu
   net_price: null,
 })
 
-// The tester's four CA schools (#178). One fee waived, two priced, one not
-// tracked, so "Application fees due" carries its longest note
-// ("across 2 of 4 · 1 waived · 1 not tracked"), and two UCs bring the UC row.
+// The tester's four CA schools (#178). Since #180 the UCs leave "Application
+// fees due": it covers the two CSUs (one priced, one not tracked) and ends with
+// the UC pointer, its longest note. The two UCs (one waived) bring the UC row.
 const SCHOOLS = [
   { ...school(1, 'University of California, Los Angeles', 'CA', 68000, 38000, null), app_fee: 80, fee_waived: true },
   { ...school(2, 'University of California, Davis', 'CA', 70500, 40200, 'coa'), app_fee: 80 },
@@ -344,7 +344,7 @@ for (const [width, height] of [
 test.describe('at 1280px the table is as it was before #178', () => {
   test.use({ viewport: { width: 1280, height: 900 } })
 
-  test('five column headers in order, no cell labels, no sideways scroll, same column widths', async ({ page }) => {
+  test('five column headers in order, no cell labels, no sideways scroll, column widths as measured on main', async ({ page }) => {
     await openAid(page)
     const heads = costTable(page).locator('thead th')
     await expect(heads).toHaveText(['School', 'App fee', 'Waived?', 'Yearly cost', 'Your net price est.'])
@@ -377,7 +377,7 @@ test.describe('at 1280px the table is as it was before #178', () => {
   })
 })
 
-/** Rendered widths of the fixed columns at 1280 on main 5964368, before #178. */
+/** Measured (not declared) rendered widths of the fixed columns at 1280 on main 5964368, before #178. */
 const WIDE_WIDTHS = { fee: 110, waived: 80, net: 147 }
 
 /* ---- #157: every control in a cost row is named after its school. ---- */

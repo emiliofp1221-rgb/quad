@@ -5,6 +5,14 @@
     campus (#102). UC asks for no letters (src/lib/uc-facts.ts). */
 export const RECOMMENDER_UC_NO_LETTERS = 'UC campuses don’t take letters of recommendation.'
 
+/** Body of the Recommenders empty state on Materials (#177). Names only what
+    Quad stores (Asked, Agreed, Submitted). No promise of nudges or reminders:
+    Quad sends none for recommenders. Each version is one whole string. */
+export const RECOMMENDER_EMPTY_BODY = {
+  student: 'Track who you’ve asked, who agreed, and who has submitted.',
+  supportingAdult: 'Track who’s been asked, who agreed, and who has submitted.',
+} as const
+
 /** "Humanities brag sheet" stays as is; "Debate team" becomes "Debate team brag sheet".
     Never "brag sheet brag sheet". Empty name falls back to "brag sheet". (#147) */
 export function bragSheetName(name: string): string {
