@@ -23,6 +23,7 @@ import {
   daysUntil,
   daysSince,
   studentLastSeenAt,
+  toReadCount,
   type CaseloadRow,
   queueItemPath,
   type ReviewQueueRow,
@@ -283,7 +284,7 @@ export function RosterTable({
         <tbody>
           {rows.map((r) => {
             const risk = triageFor(r)
-            const waiting = r.drafts_awaiting + r.my_pending_requests
+            const waiting = toReadCount(r)
             return (
               <tr key={r.workspace_id}>
                 <td><StudentCell row={r} /></td>
