@@ -23,7 +23,7 @@ import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK, OPEN_DESK_NO_LIST,
   COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
-  TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap, LIST_SHAPE,
+  TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap, LIST_SHAPE, COUNSELOR_HEADLINE,
 } from '../src/lib/brief-copy'
 import { balanceConcern, listBalanceAdvice, LIST_BALANCE_ADVICE } from '../src/lib/list-balance'
 import type { Essay, ListSchool } from '../src/lib/types'
@@ -1679,4 +1679,86 @@ test.describe('#174 Today and Schools agree on a sorted list', () => {
     expect(src).not.toMatch(/lightOnSafeties/)
     expect(src).not.toMatch(/schools\.length\s*>=\s*\d/)
   })
+})
+
+/* #175: the counselor h1 named a deadline 15 days out for a student who leads
+   because of past-due work ("Start with Ana Lopez — the Tufts University
+   deadline is due in fifteen days"). Rule: a deadline past or within 7 days
+   names the deadline; otherwise past-due work names the past-due count;
+   otherwise the existing line. */
+const inDays = (n: number) => {
+  const d = new Date('2026-10-13T12:00:00')
+  d.setDate(d.getDate() + n)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+const lateLead = (late: number, due: number | null, title = 'Tufts University deadline') => row({
+  workspace_id: 'ana', student_id: 'u-ana', student_name: 'Ana Lopez',
+  reqs_overdue: late, overdue_total: late,
+  overdue_oldest: late > 0 ? inDays(-3) : null, overdue_title: late > 0 ? 'Finish BU supplement' : null,
+  next_deadline: due === null ? null : inDays(due), next_deadline_title: due === null ? null : title,
+})
+const calmRow = (i: number) => row({ workspace_id: `c${i}`, student_id: `u-c${i}`, student_name: `Calm Student${i}` })
+const ortiz = (lead: CaseloadRow) => composeCounselorBrief(cbase({
+  counselorFirstName: 'Ortiz', rows: [lead, calmRow(1), calmRow(2), calmRow(3), calmRow(4)],
+}))
+
+test('#175 fixture: the deadline offsets are what the spec says they are', () => {
+  const now = new Date('2026-10-13T18:00:00')
+  for (const n of [-1, 1, 2, 7, 8, 15, 20, 40]) expect(daysBetween(now, inDays(n))).toBe(n)
+})
+
+test('#175 a lead with one past-due thing and a deadline 15 days out leads with the past-due work', () => {
+  const b = ortiz(lateLead(1, 15))
+  expect(b.headline).toBe(COUNSELOR_HEADLINE.pastDue('Ana Lopez', 1))
+  expect(b.headline).not.toContain('Tufts')
+  expect(b.headline.toLowerCase()).not.toContain('deadline')
+  expect(b.headline).not.toContain('fifteen')
+  // It agrees with the roster's word.
+  expect(b.headline).toContain('past due')
+})
+
+test('#175 three past-due things and a deadline 20 days out use the plural form', () => {
+  const b = ortiz(lateLead(3, 20))
+  expect(b.headline).toBe(COUNSELOR_HEADLINE.pastDue('Ana Lopez', 3))
+  expect(COUNSELOR_HEADLINE.pastDue('Ana Lopez', 3)).toContain(`${spell(3)} things are past due`)
+  expect(COUNSELOR_HEADLINE.pastDue('Ana Lopez', 1)).toContain(`${spell(1)} thing is past due`)
+  expect(b.headline).not.toMatch(/thing past dues|thing iss|things is\b/)
+  expect(b.headline.toLowerCase()).not.toContain('deadline')
+})
+
+test('#175 a deadline within the week or already past still wins over past-due work', () => {
+  const two = ortiz(lateLead(1, 2))
+  expect(two.headline).toBe(COUNSELOR_HEADLINE.startWith('Ana Lopez', COUNSELOR_HEADLINE.deadlineSubject('Tufts University deadline'), `due in ${plural(2, 'day')}`))
+  const one = ortiz(lateLead(1, 1))
+  expect(one.headline).toContain('due tomorrow')
+  const seven = ortiz(lateLead(2, 7))
+  expect(seven.headline).toContain('Tufts University deadline')
+  const past = ortiz(lateLead(1, -1))
+  expect(past.headline).toContain('already past')
+  expect(past.headline).toContain('Tufts University deadline')
+})
+
+test('#175 with nothing past due, the headline keeps the behaviour from main', () => {
+  // triageFor() makes a student urgent only through past-due work or a
+  // deadline within 7 days, so with nothing past due and a deadline 15 days
+  // out nobody leads, and the h1 is not a "Start with" line (as on main).
+  const far = ortiz(lateLead(0, 15))
+  expect(far.headline.startsWith('Start with')).toBe(false)
+  expect(far.headline).not.toContain('Tufts')
+  // A deadline in the week with nothing past due: main's deadline line.
+  const near = ortiz(lateLead(0, 5))
+  expect(near.headline).toBe(COUNSELOR_HEADLINE.startWith('Ana Lopez', COUNSELOR_HEADLINE.deadlineSubject('Tufts University deadline'), `due in ${plural(5, 'day')}`))
+})
+
+test('#175 invariant: past-due work with no deadline in the week never yields a deadline headline', () => {
+  for (const late of [1, 2, 5]) {
+    for (const due of [8, 15, 40, null]) {
+      const b = ortiz(lateLead(late, due))
+      const at = `late=${late} due=${due}`
+      expect(b.headline, at).toBe(COUNSELOR_HEADLINE.pastDue('Ana Lopez', late))
+      expect(b.headline.toLowerCase(), at).not.toContain('deadline')
+      expect(b.headline, at).not.toContain('Tufts')
+      expect(b.headline, at).not.toMatch(/\bdue in\b|already past|due tomorrow/)
+    }
+  }
 })
