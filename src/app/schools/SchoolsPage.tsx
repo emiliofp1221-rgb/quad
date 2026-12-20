@@ -90,21 +90,14 @@ export function SchoolPickerDialog({
   const [selected, setSelected] = useState<{ cat: CatalogSchool | null; name: string } | null>(null)
   // Holds synchronously, so a double press or Enter plus a click sends once.
   const busyRef = useRef(false)
-  const searchRef = useRef<HTMLInputElement>(null)
   const noteRef = useRef<HTMLInputElement>(null)
-  // Set once a school has been selected, so Change (not the first open,
-  // which keeps autoFocus) moves focus back to the search box.
-  const wasSelected = useRef(false)
   const formId = useId()
   const selectedId = useId()
 
+  // A pick moves focus to the note. Change needs no effect: the search box
+  // mounts again with autoFocus, which puts focus back in it.
   useEffect(() => {
-    if (selected) {
-      wasSelected.current = true
-      noteRef.current?.focus()
-    } else if (wasSelected.current) {
-      searchRef.current?.focus()
-    }
+    if (selected) noteRef.current?.focus()
   }, [selected])
 
   useEffect(() => {
@@ -253,7 +246,6 @@ export function SchoolPickerDialog({
       <div className="school-search">
         <Search />
         <input
-          ref={searchRef}
           className="input"
           placeholder="Search 1,900+ U.S. colleges…"
           value={q}

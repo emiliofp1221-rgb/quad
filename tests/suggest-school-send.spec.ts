@@ -316,6 +316,22 @@ test.describe('Suggest mode: pick, then send', () => {
     expect(fake.notifications).toHaveLength(1)
   })
 
+  test('two clicks in the same tick insert one row and send one bell (C5, the ref guard)', async ({ page }) => {
+    const fake = await openDialog(page, 'supporter')
+    await selectCsulb(page)
+    await noteField(page).fill('Once')
+    // No render can happen between these two clicks, so only a synchronous
+    // guard (a ref, not React state) can stop the second send.
+    await sendButton(page, CSULB.name).evaluate((b: HTMLButtonElement) => {
+      b.click()
+      b.click()
+    })
+    await expect(dialog(page)).toHaveCount(0)
+    await settle(page)
+    expect(fake.suggestionPosts).toBe(1)
+    expect(fake.notifications).toHaveLength(1)
+  })
+
   test('Enter and then a click while busy inserts one row and sends one bell (C5)', async ({ page }) => {
     const fake = await openDialog(page, 'supporter')
     fake.delayMs = 700
