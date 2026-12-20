@@ -25,6 +25,7 @@ import { chatUnreadTotal } from '../lib/chat'
 import { ChatUnreadContext } from './chat-unread'
 import { ROLE_LABELS } from '../lib/permissions'
 import { fmtAgo, safeNextPath } from '../lib/utils'
+import { A11Y_COPY } from '../lib/a11y-copy'
 import { Avatar, Menu, useClickOutside } from '../components/ui'
 import { QuadMark } from '../components/QuadMark'
 import JoinWorkspaceDialog from './JoinWorkspaceDialog'
@@ -236,10 +237,17 @@ function useRailScroll(pathname: string, count: number) {
   }, [count])
 
   useEffect(() => {
-    const active = ref.current?.querySelector<HTMLElement>('.mast-link.active')
-    // `block: 'nearest'` so centring the section horizontally never scrolls
-    // the page vertically out from under the reader.
-    active?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+    const el = ref.current
+    const active = el?.querySelector<HTMLElement>('.mast-link.active')
+    if (!el || !active) return
+    // Scroll the rail itself, never scrollIntoView: in Chrome scrollIntoView
+    // moves the sequential-focus starting point to the active link, so the
+    // first Tab would skip the "Skip to content" link (#138). Scrolling only
+    // the rail also never moves the page vertically.
+    const a = active.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    const left = el.scrollLeft + (a.left - r.left) - (r.width - a.width) / 2
+    el.scrollTo({ left: Math.max(0, left), behavior: 'smooth' })
   }, [pathname, count])
 
   return { ref, edges }
@@ -298,6 +306,21 @@ export default function AppShell() {
   return (
     <div className="shell shell-masthead">
       <div className="main">
+        {/* First stop for the keyboard on every /app page (WCAG 2.4.1, #138).
+            A plain fragment link would go through the router as a POP with a
+            hash, so move focus by hand; the href keeps it a real link. */}
+        <a
+          href="#app-content"
+          className="skip-link"
+          onClick={(e) => {
+            e.preventDefault()
+            const main = document.getElementById('app-content')
+            main?.focus({ preventScroll: true })
+            main?.scrollIntoView({ block: 'start', behavior: 'instant' })
+          }}
+        >
+          {A11Y_COPY.skipToContent}
+        </a>
         <header className="masthead">
           <div className="mast-top">
             <span className="mast-brand">
@@ -449,9 +472,14 @@ export default function AppShell() {
           </nav>
         </header>
 
-        <ChatUnreadContext.Provider value={chatUnread}>
-          <Outlet />
-        </ChatUnreadContext.Provider>
+        {/* The one main landmark for every /app page (#138). Pages render a
+            div or section, never their own <main>. tabIndex -1 lets the skip
+            link put focus here, so the next Tab starts in the page. */}
+        <main id="app-content" className="app-content" tabIndex={-1}>
+          <ChatUnreadContext.Provider value={chatUnread}>
+            <Outlet />
+          </ChatUnreadContext.Provider>
+        </main>
       </div>
 
       {showJoin && <JoinWorkspaceDialog onClose={() => setShowJoin(false)} />}

@@ -67,6 +67,7 @@ export default function TipTapDoc({
   caretUser,
   editable,
   placeholder,
+  label,
   spellOn,
   onSpellToggle,
   onEditor,
@@ -78,6 +79,8 @@ export default function TipTapDoc({
   caretUser?: { name: string; color: string }
   editable: boolean
   placeholder: string
+  /** The editor's accessible name (#138): the essay title, or "Essay text". */
+  label: string
   /** Quad's checker. When off, the browser's own is handed back. */
   spellOn: boolean
   onSpellToggle: () => void
@@ -157,6 +160,12 @@ export default function TipTapDoc({
   useEffect(() => {
     editor?.view.dom.setAttribute('spellcheck', spellOn ? 'false' : 'true')
   }, [editor, spellOn])
+
+  /* The textbox needs a name (#138, WCAG 4.1.2). Same route as spellcheck: on
+     the DOM node, so a title change never rebuilds the editor. */
+  useEffect(() => {
+    editor?.view.dom.setAttribute('aria-label', label)
+  }, [editor, label])
 
   const marks = useEditorState({
     editor,

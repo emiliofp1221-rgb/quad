@@ -6246,6 +6246,38 @@ html:has(.shell-masthead) {
 .shell-masthead { flex-direction: column; }
 .shell-masthead .main { width: 100%; }
 
+/* The one main landmark (#138). It takes the place .main had for pages, so
+   they still fill the column. It is focused only by the skip link, as a
+   jump target, so it draws no ring of its own. */
+.app-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-content:focus { outline: none; }
+
+/* "Skip to content": off-screen until it has focus, then a raised chip at the
+   top left, above the sticky masthead (WCAG 2.4.1). */
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 60;
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  font-weight: var(--fw-medium);
+  text-decoration: none;
+  transform: translateY(calc(-100% - 16px));
+}
+.skip-link:focus { transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .skip-link { transition: transform 120ms ease-out; }
+}
+
 /* Essays: the row's quiet affordances. The desk button and the adapt/reuse
    action only surface on hover at pointer widths — the list is for reading
    first, acting second — but stay permanently visible on touch, where there

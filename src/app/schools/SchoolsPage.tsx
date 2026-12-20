@@ -824,7 +824,7 @@ export default function SchoolsPage() {
   })()
 
   return (
-    <main className="psheet wide page rise-in">
+    <div className="psheet wide page rise-in">
       <div className="ph">
         <div>
           <h1 className="page-title">Schools</h1>
@@ -1092,6 +1092,6 @@ export default function SchoolsPage() {
           existingNames={existingNames}
         />
       )}
-    </main>
+    </div>
   )
 }
