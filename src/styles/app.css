@@ -4940,6 +4940,51 @@ a.aw-box:hover {
    scrolls inside .table-scroll, whose edge shadow then says so (#72). */
 .aid-costs { min-width: 720px; }
 
+/* At phone widths a student who scrolled to Net price est. could no longer see
+   which school the row was (#157). The School column stays put and the other
+   columns pass under it — the compare table's pattern (.compare-label above).
+   The cover is --paper, the colour the sheet paints behind this de-carded
+   card (see `.psheet .card.table-scroll`), so at desktop widths, where nothing
+   scrolls, the column looks exactly as before. */
+.aid-costs th:first-child,
+.aid-costs td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--paper);
+}
+
+/* The edge line. Not a box-shadow as on the compare table: in this
+   border-collapse table Chrome paints no shadow on a cell, so it is drawn by
+   the cell itself and travels with it. Only where the table can scroll: the
+   card is the viewport less 44px (up to 1056px), so the 720px table first
+   scrolls below a 764px viewport. Wider than that, nothing passes under the
+   column and the table looks as it always did. */
+@media (max-width: 767px) {
+  /* Focus scrolling must stop clear of the sticky column, or a Tabbed-to App
+     fee or Waived switch lands underneath it (WCAG 2.4.11, #157). The column
+     gets a fixed width and the scroller a padding 1rem wider: change them
+     together. The spare rem matters at 320px, where the net price input is
+     wider than the room beside the column; Chrome then lines up its start
+     edge with the padding, so its left end stays readable, not hidden.
+     No narrower than 11rem: at 10rem the Yearly cost column widens enough for
+     its sub-lines to run together and break mid-word ("in-/state"). */
+  .aid-costs th:first-child,
+  .aid-costs td:first-child { width: 11rem; }
+  .aid-costs-scroll { scroll-padding-left: 12rem; }
+
+  .aid-costs th:first-child::after,
+  .aid-costs td:first-child::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--line);
+  }
+}
+
 .roster .chip { white-space: nowrap; }
 
 /* ============================================================

@@ -10,6 +10,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { stickerCost } from '../src/lib/tuition'
+import { COST_ROW_NAMES } from '../src/app/aid-copy'
 
 const USER_ID = '00000000-0000-4000-8000-000000000001'
 const WS_ID = '00000000-0000-4000-8000-0000000000aa'
@@ -76,7 +77,7 @@ const SCHOOLS = [
 const json = (route: Route, body: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
 
-async function openAid(page: Page) {
+async function openAid(page: Page, member: typeof membership = membership) {
   await page.route('**/auth/v1/**', (route) => {
     const url = route.request().url()
     if (url.includes('/token'))
@@ -90,7 +91,7 @@ async function openAid(page: Page) {
     const one = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object')
     if (path === '/rest/v1/rpc/age_confirmed') return json(route, true)
     if (path.endsWith('/profiles')) return json(route, one ? profile : [profile])
-    if (path.endsWith('/workspace_members')) return json(route, one ? membership : [membership])
+    if (path.endsWith('/workspace_members')) return json(route, one ? member : [member])
     if (path.endsWith('/list_schools') && req.method() === 'GET') return json(route, one ? SCHOOLS[0] : SCHOOLS)
     if (path.endsWith('/list_schools') && req.method() === 'HEAD')
       return route.fulfill({ status: 200, headers: { 'content-range': `*/${SCHOOLS.length}` }, body: '' })
@@ -228,4 +229,200 @@ test.describe('at 1360px', () => {
     expect(Math.abs(b.mid - b.right)).toBeLessThan(2)
     expect(Math.abs(b.mid - b.left)).toBeLessThan(2)
   })
+
+  test('the School column draws no edge line where nothing scrolls under it (#157)', async ({ page }) => {
+    await openAid(page)
+    const lines = await edgeLines(page)
+    expect(lines.length).toBeGreaterThan(SCHOOLS.length)
+    expect(lines).toEqual(Array(lines.length).fill(false))
+  })
 })
+
+/* ---- #157: every control in a cost row is named after its school, and the
+   School column stays in view while the other columns scroll under it. ---- */
+
+/** A supporting adult who may see money and schools but not edit them. */
+const supporter = {
+  ...membership,
+  role: 'supporter',
+  perms: { finance: 'view', schools: 'view' },
+  workspace: { ...membership.workspace, owner_id: '00000000-0000-4000-8000-0000000000ff' },
+} as unknown as typeof membership
+
+/**
+ * For each School-column cell, whether a line is painted on its right edge:
+ * the cell's last pixel column is darker than a pixel 4px in, which is still
+ * inside the cell's 12px padding, so it is background, never text.
+ */
+async function edgeLines(page: Page): Promise<boolean[]> {
+  const cells = await costTable(page).locator('th:first-child, td:first-child').all()
+  const out: boolean[] = []
+  for (const c of cells) {
+    const b = (await c.boundingBox())!
+    const png = await page.screenshot({ clip: { x: Math.ceil(b.x + b.width) - 5, y: Math.floor(b.y + b.height / 2), width: 5, height: 1 } })
+    const px = await page.evaluate(async (s) => {
+      const i = new Image()
+      i.src = `data:image/png;base64,${s}`
+      await i.decode()
+      const cv = document.createElement('canvas')
+      cv.width = i.width
+      cv.height = 1
+      const x = cv.getContext('2d')!
+      x.drawImage(i, 0, 0)
+      const d = x.getImageData(0, 0, i.width, 1).data
+      return Array.from({ length: i.width }, (_, k) => (d[k * 4] + d[k * 4 + 1] + d[k * 4 + 2]) / 3)
+    }, png.toString('base64'))
+    out.push(px[0] - Math.min(...px.slice(-2)) > 6)
+  }
+  return out
+}
+
+/** Controls in the cost table whose accessible name is empty. */
+async function unnamedControls(page: Page) {
+  const snap = await costTable(page).ariaSnapshot()
+  // A named control renders as `- spinbutton "Name"`; an unnamed one has no quoted name.
+  return snap.split('\n').filter((l) => /^\s*- (spinbutton|switch)\b(?! ")/.test(l))
+}
+
+for (const [who, member] of [
+  ['the student', membership],
+  ['a supporting adult (read-only)', supporter],
+] as const) {
+  test.describe(`cost row names, as ${who}`, () => {
+    test.use({ viewport: { width: 375, height: 812 } })
+
+    test('the App fee and net price inputs are named after their school, and no control is unnamed', async ({ page }) => {
+      await openAid(page, member)
+      for (const s of [SCHOOLS[0], SCHOOLS[2]]) {
+        const fee = costTable(page).getByRole('spinbutton', { name: COST_ROW_NAMES.appFee(s.name), exact: true })
+        const net = costTable(page).getByRole('spinbutton', { name: COST_ROW_NAMES.netPrice(s.name), exact: true })
+        await expect(fee).toHaveCount(1)
+        await expect(net).toHaveCount(1)
+        if (member === supporter) {
+          await expect(fee).toBeDisabled()
+          await expect(net).toBeDisabled()
+        }
+      }
+      await expect(costTable(page).getByRole('spinbutton')).toHaveCount(SCHOOLS.length * 2)
+      await expect(costTable(page).getByRole('switch')).toHaveCount(SCHOOLS.length)
+      expect(await unnamedControls(page)).toEqual([])
+    })
+
+    test('scrolled fully right, the School header and every school name stay in view beside the net price input', async ({ page }) => {
+      await openAid(page, member)
+      const box = scroller(page)
+      await box.evaluate((el) => (el.scrollLeft = el.scrollWidth - el.clientWidth))
+      expect(await box.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+      const wrap = (await box.boundingBox())!
+      const inside = (r: { x: number; width: number }) => r.x >= wrap.x - 0.5 && r.x + r.width <= wrap.x + wrap.width + 0.5
+
+      const head = (await costTable(page).getByRole('columnheader', { name: 'School' }).boundingBox())!
+      expect(inside(head)).toBe(true)
+
+      for (const s of SCHOOLS) {
+        const row = costTable(page).getByRole('row').filter({ has: page.getByText(s.name, { exact: true }) })
+        const name = row.locator('td').first()
+        const net = row.getByRole('spinbutton', { name: COST_ROW_NAMES.netPrice(s.name), exact: true })
+        const [nb, ib] = [(await name.boundingBox())!, (await net.boundingBox())!]
+        expect(inside(nb), `${s.name} cell inside the scroller`).toBe(true)
+        expect(inside(ib), `${s.name} net price inside the scroller`).toBe(true)
+        // Beside it, not underneath it.
+        expect(ib.x).toBeGreaterThanOrEqual(nb.x + nb.width - 0.5)
+        // Nothing from another column is painted over the name: the topmost
+        // element at the name's centre is inside the School cell.
+        const top = await name.evaluate((td) => {
+          const r = td.querySelector('strong')!.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+          return !!hit && td.contains(hit)
+        })
+        expect(top, `${s.name} is the topmost thing in its cell`).toBe(true)
+      }
+    })
+
+    test('the School column is opaque with an edge line, and the fees total label stays readable', async ({ page }) => {
+      await openAid(page, member)
+      const box = scroller(page)
+      await box.evaluate((el) => (el.scrollLeft = el.scrollWidth - el.clientWidth))
+      const firstCells = costTable(page).locator('th:first-child, td:first-child')
+      const styles = await firstCells.evaluateAll((els) =>
+        els.map((el) => {
+          const cs = getComputedStyle(el)
+          return { position: cs.position, bg: cs.backgroundColor }
+        }),
+      )
+      expect(styles.length).toBeGreaterThan(SCHOOLS.length)
+      // The edge line is painted (not just declared) at the column's right edge.
+      expect(await edgeLines(page)).toEqual(Array(styles.length).fill(true))
+      for (const st of styles) {
+        expect(st.position).toBe('sticky')
+        // Opaque: rgb(...) or rgba(..., 1), never transparent.
+        expect(st.bg).toMatch(/^rgb\(|rgba\([^)]*,\s*1\)$/)
+      }
+      // The "Application fees due" label is the first cell of the row after
+      // the schools; it stays inside the scroller and on top.
+      const total = costTable(page).locator('tbody tr').nth(SCHOOLS.length).locator('td').first()
+      const [tb, wrap] = [(await total.boundingBox())!, (await box.boundingBox())!]
+      expect(tb.x).toBeGreaterThanOrEqual(wrap.x - 0.5)
+      expect(tb.x + tb.width).toBeLessThanOrEqual(wrap.x + wrap.width + 0.5)
+      const onTop = await total.evaluate((td) => {
+        const r = td.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.x + Math.min(20, r.width / 2), r.y + r.height / 2)
+        return !!hit && td.contains(hit)
+      })
+      expect(onTop).toBe(true)
+    })
+  })
+}
+
+/**
+ * The focused control, measured against the sticky School column: is any of it
+ * underneath the column, and is the control the topmost thing at its own left
+ * edge? (WCAG 2.4.11, review #1037.)
+ */
+async function focusedClearOfSchool(page: Page) {
+  return page.evaluate(() => {
+    const el = document.activeElement as HTMLElement
+    const head = document.querySelector('.aid-costs th:first-child')!.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.x + 2, r.y + r.height / 2)
+    return {
+      name: el.getAttribute('aria-label') ?? el.tagName,
+      clear: r.x >= head.right - 0.5,
+      onTop: !!hit && (hit === el || el.contains(hit)),
+    }
+  })
+}
+
+for (const width of [320, 375]) {
+  test.describe(`keyboard focus stays clear of the School column at ${width} px (#157)`, () => {
+    test.use({ viewport: { width, height: 812 } })
+
+    test('Tab and Shift+Tab through a row never leave the focused control under the School column', async ({ page }) => {
+      await openAid(page)
+      const [first, second] = [SCHOOLS[0].name, SCHOOLS[1].name]
+      const forward = [COST_ROW_NAMES.waived(second), COST_ROW_NAMES.netPrice(second)]
+      const back = [COST_ROW_NAMES.waived(second), COST_ROW_NAMES.appFee(second)]
+      // Start on the row above's net price, so the scroller sits fully right,
+      // as it does when a student has just filled that row in.
+      await costTable(page).getByRole('spinbutton', { name: COST_ROW_NAMES.netPrice(first), exact: true }).focus()
+      await page.keyboard.press('Tab')
+      const seen: string[] = []
+      const check = async () => {
+        const f = await focusedClearOfSchool(page)
+        seen.push(f.name)
+        expect(f.clear, `${f.name} is not under the School column`).toBe(true)
+        expect(f.onTop, `${f.name} is on top at its left edge`).toBe(true)
+      }
+      await check()
+      for (const _ of forward) {
+        await page.keyboard.press('Tab')
+        await check()
+      }
+      for (const _ of back) {
+        await page.keyboard.press('Shift+Tab')
+        await check()
+      }
+      expect(seen).toEqual([COST_ROW_NAMES.appFee(second), ...forward, ...back])
+    })
+  })
+}

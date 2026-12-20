@@ -8,7 +8,7 @@ import { costBasesMixed, MIXED_BASIS_NOTE } from '../lib/cost-basis'
 import { fmtDate, fmtDaysUntil, fmtMoney, safeExternalUrl } from '../lib/utils'
 import { UC_FEE_WAIVER_CAMPUSES, ucFees, ucSchools } from '../lib/uc'
 import { hasTwoRates } from '../lib/tuition'
-import { HOME_STATE_PROMPT, SCHOLARSHIP_ROW_NAMES } from './aid-copy'
+import { COST_ROW_NAMES, HOME_STATE_PROMPT, SCHOLARSHIP_ROW_NAMES } from './aid-copy'
 import { HOME_STATE_SETTINGS_PATH } from '../lib/settings-tabs'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { StickerCost } from '../components/StickerCost'
@@ -313,7 +313,7 @@ export default function AidPage() {
           Add schools to the list and their costs will gather here.
         </EmptyState>
       ) : (
-        <div className="card table-scroll">
+        <div className="card table-scroll aid-costs-scroll">
           <table className="table aid-costs">
             <thead>
               <tr>
@@ -338,6 +338,7 @@ export default function AidPage() {
                       disabled={!schoolEditable}
                       value={s.app_fee ?? ''}
                       placeholder="—"
+                      aria-label={COST_ROW_NAMES.appFee(s.name)}
                       onChange={(e) =>
                         patchSchool(s.id, { app_fee: e.target.value === '' ? null : Number(e.target.value) })
                       }
@@ -350,7 +351,7 @@ export default function AidPage() {
                       aria-checked={s.fee_waived}
                       disabled={!schoolEditable}
                       onClick={() => patchSchool(s.id, { fee_waived: !s.fee_waived })}
-                      aria-label={`Fee waived for ${s.name}`}
+                      aria-label={COST_ROW_NAMES.waived(s.name)}
                     />
                   </td>
                   <td className="u-tabular">
@@ -364,6 +365,7 @@ export default function AidPage() {
                       disabled={!schoolEditable}
                       value={s.net_price ?? ''}
                       placeholder="run NPC →"
+                      aria-label={COST_ROW_NAMES.netPrice(s.name)}
                       onChange={(e) =>
                         patchSchool(s.id, { net_price: e.target.value === '' ? null : Number(e.target.value) })
                       }
