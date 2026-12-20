@@ -7,6 +7,7 @@ import { fmtAgo } from '../lib/utils'
 import { Avatar, ConfirmDialog, useToast } from './ui'
 import type { Comment, CommentEntity, Module } from '../lib/types'
 import { COMMENT_ROW_NAMES } from '../app/row-actions-copy'
+import { A11Y_COPY } from '../lib/a11y-copy'
 
 const ENTITY_MODULE: Record<CommentEntity, Module> = {
   essay: 'essays',
@@ -119,11 +120,12 @@ export function MentionComposer({
         {allowPrivate && (
           <button
             className={`btn btn-ghost btn-sm ${isPrivate ? 'private-on' : ''}`}
+            aria-label={A11Y_COPY.privateNote}
             aria-pressed={isPrivate}
             data-tip={isPrivate ? 'Only you will see this' : 'Make private note'}
             onClick={() => setIsPrivate((p) => !p)}
           >
-            <Lock /> {isPrivate ? 'Private' : ''}
+            <Lock /> {A11Y_COPY.privateNote}
           </button>
         )}
         <button

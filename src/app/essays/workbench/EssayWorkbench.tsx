@@ -97,6 +97,7 @@ import { revealFocusedTab } from '../../../lib/tabs'
 import { essayFeedbackPath, FEEDBACK_HASH } from '../../../lib/essay-links'
 import { openFeedback, openVersionId, unreadFeedback } from '../../../lib/feedback'
 import { COMMENT_ROW_NAMES } from '../../row-actions-copy'
+import { essayEditorName } from '../../../lib/a11y-copy'
 
 type FeedbackFilter = 'all' | 'comments' | 'suggestions' | 'praise' | 'questions' | 'unread'
 
@@ -1561,6 +1562,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
           ) : (
             <button
               className="btn btn-ghost btn-sm reply-btn"
+              aria-label={COMMENT_ROW_NAMES.reply(personName(c.author_id), c.body)}
               onClick={(e) => {
                 e.stopPropagation()
                 setReplyTo(c.id)
@@ -1576,7 +1578,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   return (
     <div className={cls('editor-layout', expanded && 'is-expanded')}>
       <div className="editor-main">
-        <header className="editor-head">
+        <div className="editor-head">
           {ctx.backTo && (
             <Link to={ctx.backTo} className="crumb" style={{ margin: 0 }}>
               <ArrowLeft /> Essays
@@ -1686,7 +1688,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
               </button>
             )}
           </div>
-        </header>
+        </div>
 
         {(liveVersions.length > 1 || editable) && (
           <div className="version-bar">
@@ -1853,6 +1855,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             placeholder={
               editable ? 'Start writing. Every save keeps the full history — nothing is ever lost.' : 'Nothing here yet.'
             }
+            label={essayEditorName(essay.title)}
             spellOn={spellOn}
             onSpellToggle={toggleSpell}
             onEditor={handleEditor}
@@ -2159,6 +2162,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                         <button
                           className="btn btn-ghost btn-sm"
                           style={{ marginTop: 6 }}
+                          aria-label={COMMENT_ROW_NAMES.resolve(name, c.body)}
                           onClick={(e) => {
                             e.stopPropagation()
                             resolveComment(c, true)
