@@ -9,8 +9,10 @@ import {
 import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import {
+  borrowedNoun,
   collapseDay,
   deleteCalendarEvent,
+  dropPastPlannedTests,
   edConflicts,
   fetchDatedItems,
   isCalendarEvent,
@@ -43,8 +45,10 @@ const monthOf = (day: string) => {
 export default function CalendarPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { wsId, canView, canEdit, members, isSupportingAdult, ownerName, session } = useWorkspace()
   const toast = useToast()
-  const version = useTableVersion('list_schools', 'requirements', 'tasks', 'events', 'scholarships', 'essays')
-  const [items, setItems] = useState<DatedItem[]>([])
+  const version = useTableVersion(
+    'list_schools', 'requirements', 'tasks', 'events', 'scholarships', 'essays', 'test_scores',
+  )
+  const [fetched, setItems] = useState<DatedItem[]>([])
   const [schools, setSchools] = useState<ListSchool[]>([])
   /* Embedded, the Planner owns the view switch and its Schedule view IS the
      agenda — so this page is month-only there. Standalone on a phone the
@@ -67,7 +71,11 @@ export default function CalendarPage({ embedded = false }: { embedded?: boolean 
   const load = useCallback(async () => {
     if (!wsId) return
     const [all, ls] = await Promise.all([
-      fetchDatedItems(wsId, canView('finance'), canView('essays')),
+      // Calendar shows the student's planned test dates (#182); Today never does.
+      fetchDatedItems(wsId, canView('finance'), canView('essays'), {
+        includeTests: true,
+        includeProfile: canView('profile'),
+      }),
       supabase.from('list_schools').select('*').eq('workspace_id', wsId),
     ])
     setItems(all)
@@ -77,6 +85,10 @@ export default function CalendarPage({ embedded = false }: { embedded?: boolean 
   useEffect(() => {
     load()
   }, [load, version])
+
+  // A planned test is never overdue: once its day passes it leaves (#182).
+  const todayDate = toDateOnly(new Date())
+  const items = useMemo(() => dropPastPlannedTests(fetched, todayDate), [fetched, todayDate])
 
   const byDay = useMemo(() => {
     const map = new Map<string, DatedItem[]>()
@@ -167,7 +179,7 @@ export default function CalendarPage({ embedded = false }: { embedded?: boolean 
     // Remove control reads as deliberate rather than broken.
     const borrowed = [
       ...new Set(
-        list.filter((it) => !isCalendarEvent(it)).map((it) => `${KIND_LABEL[it.kind].toLowerCase()}s`),
+        list.filter((it) => !isCalendarEvent(it)).map(borrowedNoun),
       ),
     ]
     return (
@@ -360,7 +372,8 @@ export default function CalendarPage({ embedded = false }: { embedded?: boolean 
           )}
 
           <div className="cal-legend">
-            {Object.entries(KIND_LABEL).map(([k, l]) => (
+            {/* A planned test shares the event's ivy, so it has no swatch of its own (#182). */}
+            {Object.entries(KIND_LABEL).filter(([k]) => k !== 'test').map(([k, l]) => (
               <span key={k} className="cal-legend-item">
                 <span className="cal-entry-rule" style={{ background: KIND_COLOR[k as DatedItem['kind']] }} />
                 {l}
