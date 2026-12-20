@@ -460,9 +460,31 @@ export const ROSTER_NEXT_DEADLINE = {
  * The parent Today subtitle under the page title (ParentDashboard).
  *   · tasks  n ≥ 1 tasks assigned to this parent. The verb agrees with
  *            the noun: "1 thing needs you", "2 things need you" (#149).
- *   · none   nothing assigned; addressed by first name.
+ *   · unread n ≥ 1 unread messages: the Messages badge count
+ *            (chatUnreadTotal) for this student (#162).
+ *   · both   tasks and unread both above 0, in one line.
+ *   · none   nothing assigned and nothing unread; addressed by first name.
+ * Words approved by the copywriter on #162.
  * ------------------------------------------------------------------ */
+const parentTasks = (n: number) => (n === 1 ? '1 thing needs you' : `${n} things need you`)
+const parentUnread = (n: number) => (n === 1 ? '1 unread message' : `${n} unread messages`)
+
 export const PARENT_TODAY = {
-  tasks: (n: number) => (n === 1 ? '1 thing needs you' : `${n} things need you`),
+  tasks: parentTasks,
+  /** Unread = the Messages badge count (chatUnreadTotal) for this student. */
+  unread: parentUnread,
+  /** Both counts above 0: "1 thing needs you · 2 unread messages". */
+  both: (tasks: number, unread: number) => `${parentTasks(tasks)} · ${parentUnread(unread)}`,
   none: (first: string) => `Nothing needs you right now, ${first}.`,
 } as const
+
+/** Which parent Today subtitle renders (#162). `unread` is null until the
+    unread count has arrived: then only the task line shows, or nothing, and
+    never `none`, which would claim nothing is waiting before we know. */
+export function parentTodayLine(tasks: number, unread: number | null, first: string): string | null {
+  if (unread === null) return tasks > 0 ? PARENT_TODAY.tasks(tasks) : null
+  if (tasks > 0 && unread > 0) return PARENT_TODAY.both(tasks, unread)
+  if (tasks > 0) return PARENT_TODAY.tasks(tasks)
+  if (unread > 0) return PARENT_TODAY.unread(unread)
+  return PARENT_TODAY.none(first)
+}

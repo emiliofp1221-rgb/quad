@@ -22,6 +22,7 @@ import {
 import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import { chatUnreadTotal } from '../lib/chat'
+import { ChatUnreadContext } from './chat-unread'
 import { ROLE_LABELS } from '../lib/permissions'
 import { fmtAgo, safeNextPath } from '../lib/utils'
 import { Avatar, Menu, useClickOutside } from '../components/ui'
@@ -121,25 +122,27 @@ function NotificationsBell() {
   )
 }
 
-/** Unread chat count for the active workspace, refetched on realtime changes. */
-function useChatUnread(): number {
+/** Unread chat count for the active workspace, refetched on realtime changes
+    and on every navigation (reading a conversation writes chat_reads, which
+    has no realtime, so coming back from Messages must refetch: #162).
+    null until the first count for this workspace lands. */
+function useChatUnread(): number | null {
   const { wsId } = useWorkspace()
+  const { pathname } = useLocation()
   const version = useTableVersion('chat_messages')
-  const [count, setCount] = useState(0)
+  const [count, setCount] = useState<{ ws: string; n: number } | null>(null)
   useEffect(() => {
-    if (!wsId) {
-      setCount(0)
-      return
-    }
+    if (!wsId) return
     let alive = true
     chatUnreadTotal(wsId).then((n) => {
-      if (alive) setCount(n)
+      if (alive) setCount({ ws: wsId, n })
     })
     return () => {
       alive = false
     }
-  }, [wsId, version])
-  return count
+  }, [wsId, version, pathname])
+  if (!wsId) return 0
+  return count && count.ws === wsId ? count.n : null
 }
 
 /**
@@ -438,7 +441,7 @@ export default function AppShell() {
                 {n.to === '/app/essays' && reviewAsks > 0 && (
                   <span className="mast-count">{reviewAsks > 9 ? '9+' : reviewAsks}</span>
                 )}
-                {n.to === '/app/chat' && chatUnread > 0 && (
+                {n.to === '/app/chat' && chatUnread !== null && chatUnread > 0 && (
                   <span className="mast-count">{chatUnread > 9 ? '9+' : chatUnread}</span>
                 )}
               </NavLink>
@@ -446,7 +449,9 @@ export default function AppShell() {
           </nav>
         </header>
 
-        <Outlet />
+        <ChatUnreadContext.Provider value={chatUnread}>
+          <Outlet />
+        </ChatUnreadContext.Provider>
       </div>
 
       {showJoin && <JoinWorkspaceDialog onClose={() => setShowJoin(false)} />}
