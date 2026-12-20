@@ -23,6 +23,7 @@ import {
   flourishAllowed, pick, spell, plural, andList, todayKey, PEOPLE_CLEAR, PEOPLE_SOLO,
   ALL_CLEAR, FLOURISH, OPEN_DESK,
   COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
+  TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 import { UC_CAMPUSES, ucCampusFor } from '../src/lib/uc-facts'
@@ -1347,4 +1348,102 @@ test('#151 brief.ts takes the feedback deck from PEOPLE_COMMENTS.deck, not a lit
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
   expect(src).toMatch(/deck = PEOPLE_COMMENTS\.deck\(total, liveItems - 1\)/)
   expect(src).not.toMatch(/Answer (them|it) tonight/)
+})
+
+/* ---------------- #166 the lone open piece and a near deadline ---------------- */
+
+const NOW_166 = new Date('2026-12-20T18:00:00')
+const isoDaysOut = (d: number): string => {
+  const t = new Date(NOW_166.getFullYear(), NOW_166.getMonth(), NOW_166.getDate() + d, 12)
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`
+}
+const labelOf = (iso: string): string =>
+  new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+const laneText = (b: ReturnType<typeof composeBrief>): string => {
+  const work = b.items.find((i) => i.lane === 'work')
+  expect(work, 'there is a work lane').toBeTruthy()
+  return work!.body.map((s) => (typeof s === 'string' ? s : s.text)).join('')
+}
+// Enough user ids to land on every TURNS.noHurry variant (checked below).
+const SEEDS_166 = Array.from({ length: 24 }, (_, i) => `u166-${i}`)
+const LONE_166 = {
+  personal: essay({ id: 'ps', title: 'Personal statement', kind: 'personal', list_school_id: null, word_limit: 650, status: 'drafting' as Essay['status'], content: Array(53).fill('word').join(' ') }),
+  other: essay({ id: 'sc', title: 'Rotary scholarship', kind: 'scholarship', list_school_id: null, word_limit: 500, status: 'drafting' as Essay['status'], content: 'a few words here' }),
+}
+const brief166 = (piece: Essay, schools: ListSchool[], userId: string) =>
+  composeBrief(base({ now: NOW_166, userId, essays: [piece], schools }))
+
+test('#166 seeds: the user ids cover every TURNS.noHurry variant', () => {
+  const today = todayKey(NOW_166)
+  const hit = new Set(SEEDS_166.map((u) => pick(TURNS.noHurry, `${u}:${today}:writing`)))
+  expect(hit.size).toBe(TURNS.noHurry.length)
+})
+
+test('#166 the BU case: one personal statement, RD 15 days out, names January 4 and never says no hurry', () => {
+  const iso = isoDaysOut(15)
+  expect(iso).toBe('2027-01-04')
+  expect(daysBetween(NOW_166, iso)).toBe(15)
+  for (const u of SEEDS_166) {
+    const text = laneText(brief166(LONE_166.personal, [school({ name: 'Boston University', round: 'rd', round_date: iso })], u))
+    for (const p of TURNS.noHurry) expect(text.toLowerCase()).not.toContain(p.toLowerCase())
+    expect(text).toContain(WRITING_NEAR_WAVE.near(labelOf(iso)))
+    expect(text).toContain('January 4')
+  }
+})
+
+test('#166 invariant: no lone open piece is told "no hurry" while a wave is 0..NEAR_WAVE_DAYS out', () => {
+  expect(NEAR_WAVE_DAYS).toBe(30)
+  for (const piece of [LONE_166.personal, LONE_166.other]) {
+    for (let d = 0; d <= NEAR_WAVE_DAYS; d++) {
+      const iso = isoDaysOut(d)
+      expect(daysBetween(NOW_166, iso)).toBe(d)
+      // A later wave on the list must not hide the near one.
+      const schools = [school({ id: 'far', round_date: isoDaysOut(90) }), school({ id: 'near', round_date: iso })]
+      for (const u of SEEDS_166) {
+        const text = laneText(brief166(piece, schools, u))
+        for (const p of TURNS.noHurry) expect(text.toLowerCase(), `${piece.kind} d=${d} ${u}`).not.toContain(p.toLowerCase())
+        if (d === 0) {
+          expect(text).toContain(WRITING_NEAR_WAVE.dueToday)
+          expect(text).not.toContain(labelOf(iso))
+          expect(text).not.toMatch(/\bbefore\b/)
+        } else {
+          expect(text).toContain(WRITING_NEAR_WAVE.near(labelOf(iso)))
+        }
+      }
+    }
+  }
+})
+
+test('#166 a far wave (31+ days) or no future date keeps the no-hurry line', () => {
+  const today = todayKey(NOW_166)
+  const cases: Array<[string, ListSchool[]]> = [
+    ['31 days', [school({ round_date: isoDaysOut(31) })]],
+    ['90 days', [school({ round_date: isoDaysOut(90) })]],
+    ['past date only', [school({ round_date: isoDaysOut(-3) })]],
+    ['no date', [school({ round_date: null })]],
+    ['no schools', []],
+  ]
+  for (const piece of [LONE_166.personal, LONE_166.other]) {
+    for (const [name, schools] of cases) {
+      for (const u of SEEDS_166) {
+        const text = laneText(brief166(piece, schools, u))
+        const want = cap(pick(TURNS.noHurry, `${u}:${today}:writing`))
+        expect(text, `${piece.kind} ${name} ${u}`).toMatch(new RegExp(`${want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.$`))
+        expect(text).not.toContain(WRITING_NEAR_WAVE.dueToday)
+        expect(text).not.toContain('Your next deadline')
+      }
+    }
+  }
+  // Hard-coded seed check, so "want" isn't only the helper under test.
+  expect(TURNS.noHurry).toContain('no hurry')
+})
+
+test('#166 the multi-piece branch is unchanged: still "Pick … for tonight", no near-wave line', () => {
+  const two = [LONE_166.personal, { ...LONE_166.other, id: 'sc2' }]
+  for (const d of [0, 15, 31]) {
+    const text = laneText(composeBrief(base({ now: NOW_166, essays: two, schools: [school({ round_date: isoDaysOut(d) })] })))
+    expect(text).toMatch(/Pick (one|\w+ or so) for tonight\.$/)
+    expect(text).not.toContain(WRITING_NEAR_WAVE.dueToday)
+    expect(text).not.toContain('Your next deadline')
+  }
 })

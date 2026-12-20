@@ -180,6 +180,17 @@ export const TURNS = {
   noHurry: ['no hurry', 'whenever you have the appetite', 'today or tomorrow, both fine'],
 } as const
 
+/** A wave this many days out or fewer counts as near (#166): the lone open
+    piece of writing is never told "no hurry" then. */
+export const NEAR_WAVE_DAYS = 30
+
+/** Last sentence of the work lane when exactly one piece of writing is open
+    and the next deadline wave is near (#166). Full sentences: no cap(). */
+export const WRITING_NEAR_WAVE = {
+  near: (label: string) => `Your next deadline is ${label}, so keep it moving.`,
+  dueToday: 'You have a deadline today, so put this first.',
+}
+
 /* ------------------------------------------------------------------ *
  * Flourishes — rare, gated, silent by default.
  *
