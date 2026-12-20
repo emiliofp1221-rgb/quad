@@ -86,8 +86,9 @@ when every input is right. Implied negatives count: a branch reached only becaus
 | Id | Shows when | Asserts | Loaded from | Sibling loads it another way | Gap | ≥2 |
 |---|---|---|---|---|---|---|
 | S-shape-empty | no schools | the list is empty | schools | desk Schools fact "none yet" | no | no |
-| S-shape-unsorted | a school has no category | up to two names and the unsorted count | schools | desk Schools fact "· N unsorted" via `listBalance` | no | no |
+| S-shape-unsorted | a school `needsSorting`: no category, still considering or applying, and nothing committed (#165) | up to two names and the to-sort count | schools, committed (decisions) | desk Schools fact "· N unsorted" via `listDeskFact` (same predicate) | no | no |
 | S-shape-sorted | every school has a category | total, reach / target / safety counts, light on safeties | schools via `listBalance` | desk Schools fact "all sorted" | no | yes |
+| (no lane) | nothing needs sorting, but a school has no category (#165) | nothing: the lane is dropped, and the deck/headlines below use `ALL_CLEAR.deckNoList` and `OPEN_DESK_NO_LIST`, which say nothing about the list | schools, committed | desk Schools fact "N listed" with no tail | no | no |
 
 ### Headline and deck (one pair per brief, first match wins)
 
@@ -97,13 +98,15 @@ when every input is right. Implied negatives count: a branch reached only becaus
 | S-head-late | no notes; something late | how many late (or the one title); deck: nobody is waiting on a reply, open supplement count | dated, now, essays; "nobody waiting" is implied by no notes only. incomingAsks and the stale ask are not read here | S-people-asks / S-people-nudge in the same brief | no | yes |
 | S-head-writing | no notes, nothing late; desk or open writing | desk count, or open supplements / pieces and the wave; deck: nothing late and nobody waiting | essays, schools, now; "nobody waiting" as in S-head-late | S-people-asks / S-people-nudge; desk Essays fact | no | yes |
 | S-head-dayone | none of the above; no schools | first name; nothing late because nothing is listed | firstName, schools | S-shape-empty, desk Schools fact | no | yes |
-| S-head-unsorted | none of the above; a school unsorted | nothing late, nobody waiting on you; deck: unsorted count | schools; "nobody waiting" as in S-head-late | S-shape-unsorted, S-people-asks | no | yes |
+| S-head-unsorted | none of the above; a school `needsSorting` (#165) | nothing late, nobody waiting on you; deck: unsorted count | schools; "nobody waiting" as in S-head-late | S-shape-unsorted, S-people-asks | no | yes |
 | S-head-allclear | none of the above; every lane done | no feedback waiting, nothing late, list sorted; flourish only when the gate allows | lanes, firstName, lastFlourishOn, now | none | yes (`lastFlourishOn?`, closed) | yes |
 | S-head-open-asks | none of the above; a lane open; incomingAsks > 0 | nothing late; someone is waiting on a read; list sorted, no writing open | incomingAsks, lanes | S-people-asks | no | yes |
 | S-head-open-undated | as above; no asks; work lane open and nothing dated | list sorted; no school has a deadline | dated, schools | S-work-undated, desk Planner fact | no | yes |
 | S-head-open-nudge | as above; a stale outgoing ask | nothing late, list sorted; a read hasn't come back | outgoingAsks | S-people-nudge | no | yes |
 | S-head-open-solo | as above; alone in the workspace | nothing late, list sorted; one thing open (who else should see this) | othersInWorkspace | S-people-solo, desk People fact | no | yes |
 | S-head-open-other | as above; any other open lane | nothing late, list sorted; one thing open | lanes | none | no | yes |
+
+"list sorted" in S-head-allclear and S-head-open-* holds only when every school has a category. When nothing needs sorting but a school is uncategorised (past applying, or a commitment), the same rows use `ALL_CLEAR.deckNoList` and `OPEN_DESK_NO_LIST`, the same lines with the list clause cut (#165).
 
 ## Season line only: `seasonMarker(now, gradYear)`
 

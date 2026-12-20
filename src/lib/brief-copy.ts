@@ -260,6 +260,10 @@ export const PEOPLE_SOLO = {
 export const ALL_CLEAR = {
   headline: (firstName: string): string => `Everything that needed you today is done, ${firstName}.`,
   deck: 'No feedback is waiting, nothing is late, and the list is sorted.',
+  /** Deck when no school needs sorting but the list isn't categorised either
+   *  (every uncategorised school is past applying, or there's a commitment), #165.
+   *  Says nothing about the list, so it can't claim the list is sorted. */
+  deckNoList: 'No feedback is waiting and nothing is late.',
 } as const
 
 /* ------------------------------------------------------------------ *
@@ -317,6 +321,18 @@ export const OPEN_DESK = {
     deck: 'One thing below is still open.',
   },
 } as const
+
+/** OPEN_DESK for a list with nothing left to sort that isn't categorised either
+ *  (every uncategorised school is past applying, or there's a commitment), #165.
+ *  Each line is the OPEN_DESK line with its list clause cut, the same rule as
+ *  ALL_CLEAR.deckNoList, so it can't claim the list is sorted. */
+export const OPEN_DESK_NO_LIST = {
+  asks: { headline: OPEN_DESK.asks.headline, deck: 'No writing is open, so start with what you were asked to read.' },
+  undated: { headline: 'No school has a deadline yet.', deck: OPEN_DESK.undated.deck },
+  nudge: { headline: 'Nothing is late.', deck: OPEN_DESK.nudge.deck },
+  solo: { headline: 'Nothing is late.', deck: OPEN_DESK.solo.deck },
+  other: { headline: 'Nothing is late.', deck: OPEN_DESK.other.deck },
+} as const satisfies Record<keyof typeof OPEN_DESK, { headline: string; deck: string }>
 
 /* ------------------------------------------------------------------ *
  * The counselor Today deck, when a student leads the headline.

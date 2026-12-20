@@ -38,6 +38,7 @@ const input: BriefInput = {
   now: new Date('2026-10-14T18:00:00'),
   lastFlourishOn: null,
   gradYear: null,
+  committed: false,
 }
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
