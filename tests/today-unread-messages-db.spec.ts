@@ -133,7 +133,7 @@ async function openToday(page: Page) {
     if (r.url().includes('/rest/v1/rpc/caseload_summary')) calls.caseload++
   })
   await page.goto('/app')
-  await expect(page.locator('main.cboard h1')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('main .cboard h1')).toBeVisible({ timeout: 30_000 })
   // The roster is drawn, so the counts have loaded (Today waits for both).
   await expect(rosterMessage(page, CHAT_COPY.message(ANA))).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('quad:ws')), 'masthead on Ana').toBe(ids.anaWs)
@@ -192,7 +192,7 @@ test('(c) opening Ben’s DM and going back to Today clears his row and the sect
 
   // Landing on Messages (the family group opens by default) does not clear it.
   await page.getByRole('link', { name: 'Today', exact: true }).click()
-  await expect(page.locator('main.cboard h1')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('main .cboard h1')).toBeVisible({ timeout: 30_000 })
   await expect(section(page).getByRole('link')).toHaveCount(1)
 
   // Now open Ben's DM itself, wait for the read marker, and go back by the nav.
@@ -205,7 +205,7 @@ test('(c) opening Ben’s DM and going back to Today clears his row and the sect
   await dm.click()
   await marked
   await page.getByRole('link', { name: 'Today', exact: true }).click()
-  await expect(page.locator('main.cboard h1')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('main .cboard h1')).toBeVisible({ timeout: 30_000 })
   await expect(rosterMessage(page, CHAT_COPY.message(BEN))).toBeVisible()
   await expect(section(page)).toHaveCount(0)
 })

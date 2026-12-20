@@ -349,7 +349,7 @@ export default function EssaysPage() {
   )
 
   return (
-    <main className="psheet page rise-in">
+    <div className="psheet page rise-in">
       <div className="ph">
         <div>
           <h1 className="page-title">Essays</h1>
@@ -559,6 +559,6 @@ export default function EssaysPage() {
           onClose={() => setDialog(null)}
         />
       )}
-    </main>
+    </div>
   )
 }

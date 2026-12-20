@@ -182,7 +182,7 @@ export default function PlannerPage() {
   }
 
   return (
-    <main className="psheet page rise-in">
+    <div className="psheet page rise-in">
       <div className="ph">
         <div>
           <h1 className="page-title">Planner</h1>
@@ -296,7 +296,7 @@ export default function PlannerPage() {
           onClose={() => setRemoving(null)}
         />
       )}
-    </main>
+    </div>
   )
 }
 

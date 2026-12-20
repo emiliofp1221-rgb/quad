@@ -240,7 +240,7 @@ export default function CounselorDashboard() {
   }
 
   return (
-    <main className="cboard page rise-in">
+    <div className="cboard page rise-in">
       <Dateline brief={brief} />
       <h1 className="brief-headline page-title">{brief.headline}</h1>
       <p className="brief-deck">{brief.deck}</p>
@@ -547,7 +547,7 @@ export default function CounselorDashboard() {
       </p>
 
       {showAdd && <AddStudentDialog onClose={() => setShowAdd(false)} />}
-    </main>
+    </div>
   )
 }
 

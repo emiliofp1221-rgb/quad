@@ -237,7 +237,7 @@ export default function Dashboard() {
   }
 
   return (
-    <main className="brief-sheet page rise-in">
+    <div className="brief-sheet page rise-in">
       <BriefHead brief={brief} />
 
       <div className="brief-items">
@@ -378,6 +378,6 @@ export default function Dashboard() {
       <p className="brief-foot">
         QUAD v{__APP_VERSION__} · {workspace?.name?.toUpperCase()} · PRINTED FRESH AT EVERY VISIT
       </p>
-    </main>
+    </div>
   )
 }
