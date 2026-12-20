@@ -18,3 +18,12 @@ export const EDIT_REQUIREMENT_TIP = 'Edit this requirement'
 
 /** Hint under "No catalog match for “<q>”." in the Add and Suggest dialogs (#143). Same in both modes. */
 export const SCHOOL_NO_MATCH_HINT = 'Try the school’s full name, like “California State University Long Beach”.'
+
+/** Suggest a school, pick first and then send (#184). The school's name after
+    `send` is data, added in a visually hidden span so the button's accessible
+    name is "Suggest <school>". */
+export const SUGGEST_COPY = {
+  noteLabel: 'Why this school? (optional)',
+  change: 'Change',
+  send: 'Suggest',
+} as const
