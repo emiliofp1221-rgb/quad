@@ -20,7 +20,7 @@ import {
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
-import { studentChatPath, studentLastSeenAt, studentPlannerPath, taskHolders, unreadStudents } from '../../lib/caseload-signals'
+import { studentChatPath, studentLastSeenAt, studentPlannerPath, taskHolders, toReadCount, unreadStudents, withToRead } from '../../lib/caseload-signals'
 import { lastSeenText } from '../../lib/roster-copy'
 import { CHAT_COPY, messageName } from '../../lib/chat-copy'
 import { COUNSELOR_PLANNER_ROW, HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
@@ -114,8 +114,10 @@ export default function CounselorDashboard() {
 
   const totals = useMemo(() => totalsFor(rows), [rows])
   const shown = useMemo(
-    () => sortCaseload(filterCaseload(rows, filter), sort),
-    [rows, filter, sort],
+    // #169: the roster's to-read cell, filter and sort count the same queue
+    // "Waiting on you" and the "Essays to read" figure show.
+    () => sortCaseload(filterCaseload(withToRead(rows, queue), filter), sort),
+    [rows, queue, filter, sort],
   )
   const uid = session?.user.id ?? 'anon'
 
@@ -387,7 +389,7 @@ export default function CounselorDashboard() {
               {shown.map((r) => {
                 const triage = triageFor(r)
                 const [word, tone] = statusOf(triage.level)
-                const waiting = r.drafts_awaiting + r.my_pending_requests
+                const waiting = toReadCount(r)
                 const to = `/app/students/${r.workspace_id}`
                 return (
                   <tr key={r.workspace_id} onClick={() => nav(to)}>
