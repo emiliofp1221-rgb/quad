@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { Send } from 'lucide-react'
 import { notifyUsers } from '../../../lib/activity'
 import { versionLabel } from '../../../lib/essays'
 import { Avatar, Dialog, useToast } from '../../../components/ui'
 import type { EssayDraft, EssayReviewRequest } from '../../../lib/types'
+import { ASK_ALREADY_ASKED, askButtonLabel } from './ask-copy'
 
 /* "Please read this." The half of the review loop that was missing.
 
@@ -50,7 +51,25 @@ export default function RequestReviewDialog({
   // only appears when there's more than one version to choose between.
   const [targetDraft, setTargetDraft] = useState<string | null>(draftId)
 
+  // True only once the pending query has come back without an error. Until
+  // then we can't know who is already asked, so nobody is pre-ticked.
+  const [pendingOk, setPendingOk] = useState(false)
+  // Set when the person ticks or unticks a box; a load that lands later
+  // leaves their choice alone.
+  const touched = useRef(false)
+
   const others = people.filter((p) => p.user_id !== userId)
+
+  /* With exactly one other person, and no pending ask of theirs on this
+     essay (any version), that one name is the only sensible pick: start it
+     ticked. Anything else — several people, an ask already out (which would
+     make Ask a re-send or a silent re-point), or a load that hasn't
+     succeeded — starts with nobody. Nothing is sent until Ask is pressed. */
+  function initialPick(ok: boolean, rows: EssayReviewRequest[]): Set<string> {
+    if (!ok || others.length !== 1) return new Set()
+    const only = others[0].user_id
+    return rows.some((r) => r.requested_of === only) ? new Set() : new Set([only])
+  }
 
   useEffect(() => {
     client
@@ -58,7 +77,14 @@ export default function RequestReviewDialog({
       .select('*')
       .eq('essay_id', essayId)
       .eq('status', 'pending')
-      .then(({ data }) => setPending((data as EssayReviewRequest[]) ?? []))
+      .then(({ data, error }) => {
+        const rows = (data as EssayReviewRequest[]) ?? []
+        setPending(rows)
+        setPendingOk(!error)
+        if (!touched.current) setPicked(initialPick(!error, rows))
+      })
+    // initialPick reads `others`, which only matters when this load lands.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, essayId])
 
   // A person may hold at most one pending ask per essay (partial unique index);
@@ -70,6 +96,7 @@ export default function RequestReviewDialog({
   }
 
   function toggle(id: string) {
+    touched.current = true
     setPicked((s) => {
       const next = new Set(s)
       next.has(id) ? next.delete(id) : next.add(id)
@@ -143,7 +170,7 @@ export default function RequestReviewDialog({
             onClick={send}
             disabled={picked.size === 0 || sending}
           >
-            <Send /> {sending ? 'Sending…' : `Ask ${picked.size || ''}`.trim()}
+            <Send /> {sending ? 'Sending…' : askButtonLabel(picked.size)}
           </button>
         </>
       }
@@ -171,7 +198,7 @@ export default function RequestReviewDialog({
                 onChange={(e) => {
                   // Who you're asking is per-version; a fresh version starts a fresh pick.
                   setTargetDraft(e.target.value || null)
-                  setPicked(new Set())
+                  setPicked(initialPick(pendingOk, pending))
                 }}
               >
                 {versions.map((v) => (
@@ -206,7 +233,7 @@ export default function RequestReviewDialog({
                     {p.name}
                   </span>
                   {sameVersion ? (
-                    <span className="u-xs u-faint">Already asked</span>
+                    <span className="u-xs u-faint">{ASK_ALREADY_ASKED}</span>
                   ) : (
                     otherVersion && (
                       <span className="u-xs u-faint">Asked about {otherVersion} — re-point</span>
