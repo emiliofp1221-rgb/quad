@@ -215,6 +215,23 @@ const textRects = (page: Page, sel: ReturnType<Page['locator']>) =>
     return [...r.getClientRects()].filter((q) => q.width > 0).map((q) => ({ left: q.left, right: q.right }))
   })
 
+/** Wait until the page has stopped scrolling (two animation frames in a row at the same scrollY). */
+const settle = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let last = -1
+        let still = 0
+        const tick = () => {
+          still = window.scrollY === last ? still + 1 : 0
+          last = window.scrollY
+          if (still >= 3) done()
+          else requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      }),
+  )
+
 for (const [width, height] of [
   [375, 812],
   [320, 568],
@@ -286,6 +303,8 @@ for (const [width, height] of [
       await costTable(page).getByRole('spinbutton', { name: order[0], exact: true }).focus()
       const seen: string[] = []
       const check = async () => {
+        // The page scrolls smoothly (base.css), so judge where focus comes to rest.
+        await settle(page)
         const f = await page.evaluate(() => {
           const el = document.activeElement as HTMLElement
           const r = el.getBoundingClientRect()
