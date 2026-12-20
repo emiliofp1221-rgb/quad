@@ -35,25 +35,27 @@ export function latestSaver<V>(send: (key: string, value: V) => Promise<void>, d
       clearTimeout(s.timer)
       s.timer = undefined
     }
-    if (!s.running) {
-      s.running = (async () => {
+    if (s.running) return s.running
+    const slot = s
+    const run = (async () => {
+      // A value typed during a save waits for that save, then goes on its
+      // own timer (or now, if flushed meanwhile).
+      while (slot.dirty && slot.timer === undefined) {
+        slot.dirty = false
         try {
-          // A value typed during a save waits for that save, then goes on its
-          // own timer (or now, if flushed meanwhile).
-          while (s.dirty && s.timer === undefined) {
-            s.dirty = false
-            try {
-              await send(key, s.value)
-            } catch {
-              // send reports its own failure; keep later values flowing.
-            }
-          }
-        } finally {
-          s.running = undefined
+          await send(key, slot.value)
+        } catch {
+          // send reports its own failure; keep later values flowing.
         }
-      })()
-    }
-    return s.running
+      }
+    })()
+    // Cleared after it settles. Not inside the loop: with nothing to send it
+    // finishes before `running` is assigned, and would stay "running" forever.
+    slot.running = run
+    void run.then(() => {
+      if (slot.running === run) slot.running = undefined
+    })
+    return run
   }
 
   return {
