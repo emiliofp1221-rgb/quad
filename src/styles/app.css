@@ -3198,8 +3198,9 @@ button.review-ask-version.is-link:hover {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  /* #feedback scrolls the rail to the top of the screen; clear the app chrome. */
-  scroll-margin-top: var(--chrome-h);
+  /* #feedback scrolls the rail to the top of the screen. html's
+     scroll-padding-top already clears the app chrome (#161), so no
+     scroll-margin here: it would count the masthead twice. */
 }
 
 .editor-rail .tabs {
@@ -6067,6 +6068,14 @@ a.aw-box:hover {
    promising. The rail replaced a "More" dropdown and a phone "More"
    sheet, which between them hid seven of twelve destinations.
    ============================================================ */
+
+/* #161: the masthead is sticky, so when the browser scrolls a focused
+   control (or an anchor) to the top of the window, keep it clear of the
+   masthead plus a small gap. Scoped to pages that have the app shell, so
+   the marketing site's own scroll-margin-top offsets are unchanged. */
+html:has(.shell-masthead) {
+  scroll-padding-top: calc(var(--chrome-h) + 1rem);
+}
 
 .masthead {
   display: flex;
