@@ -305,6 +305,18 @@ export const PEOPLE_COMMENTS = {
     : 'Nothing else needs you today.',
 } as const
 
+/** The closing sentence of Today's "The list" card once every school is sorted
+ *  (#174). Which one shows comes from balanceConcern (list-balance.ts), the rule
+ *  Schools' advice uses, so Today never praises a list Schools flags. */
+export const LIST_SHAPE = {
+  /** Schools has no balance advice for this list. */
+  defend: 'That is a shape you could defend to anyone.',
+  /** No safety on a list of 4 or more (Schools: "No safeties yet"). */
+  noSafety: 'It has no safety yet. Add one or two so you have a school you’re likely to get into.',
+  /** Reaches outnumber targets and safeties together (Schools: "leans heavily toward reaches"). */
+  reachHeavy: 'It leans heavily toward reaches. Add another target or safety to balance it.',
+} as const
+
 export const OPEN_DESK = {
   /** Someone asked the student to read something. */
   asks: {
