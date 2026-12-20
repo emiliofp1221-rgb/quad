@@ -21,6 +21,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { login } from './support/login'
 import { DECISION_COPY, outcomeLabel } from '../src/app/decisions-copy'
+import { studentDecisionsPath } from '../src/lib/caseload-signals'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 
@@ -150,7 +151,8 @@ test('Accepted, Commit, Uncommit: only members who can view Decisions hear about
     DECISION_COPY.notice('accepted', studentName, SCHOOL),
     DECISION_COPY.notice('committed', studentName, SCHOOL),
   ])
-  expect(c.every((n) => n.link === '/app/decisions')).toBe(true)
+  // #153: the accepted notice opens this student's Decisions; commit keeps /app/decisions.
+  expect(c.map((n) => n.link)).toEqual([studentDecisionsPath(wsId), '/app/decisions'])
   expect(c[1].body).toBeTruthy()
 
   // Done 1, 2, 5: the parent has no decision notification at all.

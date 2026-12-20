@@ -88,13 +88,16 @@ export const DECISION_COPY = {
    * Bell titles for a decision (#131). `student` is always the workspace's
    * student, never the person who pressed the button, so the line reads the
    * same for an adult and for the student. A missing name falls back to
-   * `noticeNoName`. #121 slice 2 adds deferred/waitlisted/denied here.
+   * `noticeNoName`. Deferred, waitlisted and denied (#153) are neutral: no
+   * emoji, and only advisors get them (outcomeNoticeRecipients).
    */
   notice: (event: DecisionNotice, student: string | null | undefined, school: string) =>
     NOTICE_WORDS[event](student?.trim() || DECISION_NOTICE_NO_NAME, school),
+  /** Toast when a write to `decisions` fails (same words as before #155). */
+  saveFailed: 'Could not save',
 }
 
-export type DecisionNotice = 'accepted' | 'committed'
+export type DecisionNotice = Outcome | 'committed'
 
 /** Who the bell line names when the student's name is unknown. */
 export const DECISION_NOTICE_NO_NAME = 'A student'
@@ -102,6 +105,9 @@ export const DECISION_NOTICE_NO_NAME = 'A student'
 const NOTICE_WORDS: Record<DecisionNotice, (who: string, school: string) => string> = {
   accepted: (who, school) => `${who} was accepted at ${school} 🎉`,
   committed: (who, school) => `${who} committed to ${school} 🎓`,
+  deferred: (who, school) => `${who} was deferred at ${school}`,
+  waitlisted: (who, school) => `${who} was waitlisted at ${school}`,
+  denied: (who, school) => `${who} was denied by ${school}`,
 }
 
 /**

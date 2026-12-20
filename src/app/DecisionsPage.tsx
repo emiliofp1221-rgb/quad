@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Flag, Milestone, PartyPopper, RotateCcw } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import { logActivity, notifyUsers } from '../lib/activity'
-import { decisionRecipients } from '../lib/decision-recipients'
+import { decisionRecipients, outcomeNoticeRecipients } from '../lib/decision-recipients'
+import { studentDecisionsPath } from '../lib/caseload-signals'
 import { cls, fmtMoney } from '../lib/utils'
 import { PLANNER_LINKS } from '../lib/deadlines-shape'
 import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
@@ -12,6 +13,7 @@ import { confettiBurst } from '../components/confetti'
 import { MoneyInput } from '../components/MoneyInput'
 import type { Decision, ListSchool } from '../lib/types'
 import { DECISION_COPY, OUTCOMES, appStatusForOutcome, decisionGroupLabel, decisionRowStatus } from './decisions-copy'
+import { decisionsRow } from './decisions-row'
 
 const ENROLL_TASKS = [
   'Pay the enrollment deposit',
@@ -84,17 +86,9 @@ export default function DecisionsPage() {
     setDecisions(new Map(decisions).set(school.id, next))
     // Non-finance fields go to `decisions`; the aid figures go to the
     // finance-gated `decision_aid` child table (MED-1). Split the write.
-    const { error } = await supabase.from('decisions').upsert({
-      list_school_id: next.list_school_id,
-      workspace_id: next.workspace_id,
-      outcome: next.outcome ?? null,
-      decided_on: next.decided_on ?? null,
-      deposit_deadline: next.deposit_deadline ?? null,
-      committed: next.committed ?? false,
-      notes: next.notes ?? '',
-    })
+    const { error } = await supabase.from('decisions').upsert(decisionsRow(next))
     if (error) {
-      toast('Could not save')
+      toast(DECISION_COPY.saveFailed)
       return false
     }
     if (FINANCE_KEYS.some((k) => k in fields)) {
@@ -111,8 +105,14 @@ export default function DecisionsPage() {
     return true
   }
 
+  /** The last outcome this page saw saved per school, kept through a clear (#153). */
+  const lastOutcome = useRef(new Map<string, NonNullable<Decision['outcome']>>())
+
   async function setOutcome(school: ListSchool, outcome: Decision['outcome']) {
     const prev = decisions.get(school.id)?.outcome ?? null
+    // Pressing the saved outcome clears it, so pressing it again would look new:
+    // the bell compares with the last outcome seen, not only the one on screen.
+    const last = prev ?? lastOutcome.current.get(school.id) ?? null
     const saved = await upsert(school, {
       outcome,
       decided_on: outcome ? new Date().toISOString().slice(0, 10) : null,
@@ -138,17 +138,24 @@ export default function DecisionsPage() {
         summary: DECISION_COPY.activity(outcome, school.name),
       })
     }
-    if (outcome === 'accepted' && wsId && session) {
-      confettiBurst()
+    if (outcome === 'accepted' && wsId && session) confettiBurst()
+    // One bell line per outcome set to a new value (#153): never for a clear, a
+    // failed save, or the outcome it had before a clear. Accepted reaches every
+    // member who can view Decisions (#154); deferred, waitlisted and denied only
+    // the advisors among them. The link opens this student's Decisions.
+    if (saved && outcome && outcome !== last && wsId && session) {
       notifyUsers({
         workspaceId: wsId,
         actorId: session.user.id,
-        // Only members who can view Decisions hear about an outcome (#154).
-        userIds: decisionRecipients(members),
+        userIds: outcomeNoticeRecipients(members, outcome),
         kind: 'decision',
-        title: DECISION_COPY.notice('accepted', studentName, school.name),
-        link: '/app/decisions',
+        title: DECISION_COPY.notice(outcome, studentName, school.name),
+        link: studentDecisionsPath(wsId),
       })
+    }
+    if (saved) {
+      if (prev) lastOutcome.current.set(school.id, prev)
+      if (outcome) lastOutcome.current.set(school.id, outcome)
     }
   }
 
@@ -168,27 +175,48 @@ export default function DecisionsPage() {
 
   async function commit(school: ListSchool) {
     if (!wsId || !session) return
-    // Only one commitment at a time — clear any prior pick and its leftover checklist.
-    const next = new Map(decisions)
-    for (const [sid, d] of decisions) {
-      if (d.committed && sid !== school.id) {
-        await supabase.from('decisions').upsert({ ...d, committed: false })
-        next.set(sid, { ...d, committed: false })
-        await removeEnrollmentTasks(sid)
+    // Only one commitment at a time. Every write sends only the `decisions`
+    // columns (the aid figures live in decision_aid), and the screen changes
+    // only after the writes succeed (#155): never "Committed" on a failed save.
+    const previous = [...decisions].filter(([sid, d]) => d.committed && sid !== school.id).map(([, d]) => d)
+    const cleared: Decision[] = []
+    let failed = false
+    for (const d of previous) {
+      const { error } = await supabase.from('decisions').upsert(decisionsRow({ ...d, committed: false }))
+      if (error) {
+        failed = true
+        break
       }
+      cleared.push(d)
     }
     const existing = decisions.get(school.id)
     const mine = {
       ...(existing ?? { list_school_id: school.id, workspace_id: wsId }),
       committed: true,
     } as Decision
-    next.set(school.id, mine)
-    setDecisions(next)
-    const { error } = await supabase.from('decisions').upsert(mine)
-    if (error) {
-      toast('Could not save')
+    if (!failed) {
+      const { error } = await supabase.from('decisions').upsert(decisionsRow(mine))
+      failed = !!error
+    }
+    if (failed) {
+      // Put back any pick already cleared, so it stays the one commitment. Its
+      // enrollment tasks were never touched. If that write fails too, show what
+      // the database holds: the pick is no longer committed.
+      const next = new Map(decisions)
+      for (const d of cleared) {
+        const { error } = await supabase.from('decisions').upsert(decisionsRow(d))
+        if (error) next.set(d.list_school_id, { ...d, committed: false })
+      }
+      setDecisions(next)
+      toast(DECISION_COPY.saveFailed)
       return
     }
+    const next = new Map(decisions)
+    for (const d of cleared) next.set(d.list_school_id, { ...d, committed: false })
+    next.set(school.id, mine)
+    setDecisions(next)
+    // The old pick's leftover checklist goes only once the new commitment is saved.
+    for (const d of cleared) await removeEnrollmentTasks(d.list_school_id)
     confettiBurst()
     const rows = ENROLL_TASKS.map((t, i) => ({
       workspace_id: wsId,
