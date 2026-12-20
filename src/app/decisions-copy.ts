@@ -8,7 +8,7 @@
  * fix as app_status 'decided' still read correctly.
  */
 import type { Decision, ListSchool } from '../lib/types'
-import { spell } from '../lib/brief-copy'
+import { cap, spell } from '../lib/brief-copy'
 
 export type Outcome = NonNullable<Decision['outcome']>
 
@@ -62,6 +62,42 @@ export const DESK_DECISIONS = {
   quietSoon: 'quiet until answers arrive',
   /** No outcome yet, and no round date ahead. */
   quietSpring: 'quiet until spring',
+} as const
+
+/** One deferred or waitlisted school on a caseload row (#163). `school` is null when the caller can't read the school's name. */
+export interface PendingOutcome {
+  outcome: Outcome
+  school: string | null
+}
+
+/**
+ * A counselor's words for a student who was deferred or waitlisted (#163).
+ * The copywriter owns these. `reason` is the ONE per-student text: the
+ * Students label (through triageFor) and the Today brief both use it, so the
+ * two read the same. Nothing here may say a student has no deferral: a
+ * counselor who can't read Decisions gets no words at all.
+ */
+export const PENDING_OUTCOME_COPY = {
+  /** "deferred at Michigan" for one school with a known name; otherwise counts, e.g. "2 deferred, 1 waitlisted". */
+  reason: (pending: PendingOutcome[]): string => {
+    if (pending.length === 1 && pending[0].school) {
+      return `${outcomeLabel(pending[0].outcome).toLowerCase()} at ${pending[0].school}`
+    }
+    return countOutcomes(pending, FILE_LINE_ORDER)
+      .map((p) => `${p.n} ${outcomeLabel(p.outcome).toLowerCase()}`)
+      .join(', ')
+  },
+  /** Today's people lane: up to two named students, then "and N others". `who` is each student's first name. */
+  today: (named: Array<{ who: string; reason: string }>, total: number): string => {
+    const parts = named.map((n) => `${n.who} (${n.reason})`)
+    const rest = total - named.length
+    if (rest > 0) parts.push(`${spell(rest)} ${rest === 1 ? 'other' : 'others'}`)
+    const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]
+    return `Still waiting on a final answer: ${list}.`
+  },
+  /** Today's deck when nobody leads, the queue is clear and no deadline is soon. Never a win. */
+  deck: (n: number): string =>
+    `Your queue is clear. ${cap(spell(n))} ${n === 1 ? 'student was' : 'students were'} deferred or waitlisted.`,
 } as const
 
 /** Words for outcomes outside the Decisions page (#121). The copywriter owns these. */

@@ -29,8 +29,9 @@ import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
    ONE definition of "behind"; see A3 in that file's header. */
-import { DEADLINE_SOON_DAYS, deadlineSoon, overdueCount, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
+import { DEADLINE_SOON_DAYS, deadlineSoon, hasPendingOutcome, overdueCount, pendingOutcomeReason, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import { CHAT_COPY } from './chat-copy'
+import { PENDING_OUTCOME_COPY } from '../app/decisions-copy'
 import type { Essay, ListSchool } from './types'
 import { ucCampusFor } from './uc-facts'
 import type { DatedItem } from './deadlines'
@@ -717,6 +718,15 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
   // no dates to arrive.
   const soon = input.rows.filter((r) => deadlineSoon(r, now)).length
   const noList = input.rows.filter((r) => r.schools_total === 0).length
+  // #163: deferred or waitlisted, through its own test, apart from #145's.
+  // Named in the people lane with the roster's own per-student words.
+  const pending = input.rows.filter((r) => hasPendingOutcome(r))
+  const pendingLine = pending.length
+    ? PENDING_OUTCOME_COPY.today(
+        pending.slice(0, 2).map((r) => ({ who: firstNameOf(r.student_name), reason: pendingOutcomeReason(r)! })),
+        pending.length,
+      )
+    : null
   const quietOnes = scored.filter((s) => (s.quiet ?? 0) >= 14)
   // #76: never active (the roster's "Last seen: never"). Not "quiet for a
   // fortnight", but not active either: they can't be called "moving" or
@@ -745,7 +755,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     items.push({
       lane: 'people',
       eyebrow: firstNameOf(lead.row.student_name),
-      body: [`${cap(andList(bits))}. Whatever happened, the file will show it.`],
+      body: [`${cap(andList(bits))}. Whatever happened, the file will show it.`, ...(pendingLine ? [` ${pendingLine}`] : [])],
       action: {
         label: `Open ${firstNameOf(lead.row.student_name)}'s file`,
         to: `/app/students/${lead.row.workspace_id}`,
@@ -758,13 +768,15 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     items.push({
       lane: 'people',
       eyebrow: 'The roster',
-      done: true,
+      // #163: students waiting on a final answer are not a finished lane.
+      done: !pendingLine,
       body: [
-        soon > 0 || noList > 0
+        soon > 0 || noList > 0 || pendingLine
           ? [
               COUNSELOR_ROSTER.clear,
               ...(soon > 0 ? [COUNSELOR_ROSTER.soon(soon)] : []),
               ...(noList > 0 ? [COUNSELOR_ROSTER.noList(noList)] : []),
+              ...(pendingLine ? [pendingLine] : []),
             ].join(' ')
           : COUNSELOR_ROSTER.allClear,
       ],
@@ -862,6 +874,10 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
     // slipped", and never a win. The headline's "nothing past due" stays true.
     headline = `${cap(plural(input.rows.length, 'student'))}, nothing past due on your desk.`
     deck = COUNSELOR_DECK.deadlineSoon(soon)
+  } else if (pending.length > 0) {
+    // #163: a deferral or waitlist is not "nothing has slipped", and never a win.
+    headline = `${cap(plural(input.rows.length, 'student'))}, nothing past due on your desk.`
+    deck = PENDING_OUTCOME_COPY.deck(pending.length)
   } else {
     headline = `${cap(plural(input.rows.length, 'student'))}, nothing past due on your desk.`
     deck = 'The queue is empty and nothing on the roster has slipped its date.'
