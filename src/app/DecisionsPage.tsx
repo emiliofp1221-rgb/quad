@@ -93,9 +93,11 @@ export default function DecisionsPage() {
   const [aidSaver] = useState(() =>
     latestSaver<{ schoolId: string; workspaceId: string; key: keyof Decision; n: number | null }>(
       async (_k, { schoolId, workspaceId, key, n }) => {
-        // decision_aid references the decisions row, so write that first, as before.
+        // decision_aid references the decisions row, so make sure it exists. Insert
+        // only: this save carries no decisions change, and overwriting would put
+        // back an outcome or commitment saved since it was queued.
         const d = latest.current.get(schoolId) ?? ({ list_school_id: schoolId, workspace_id: workspaceId } as Decision)
-        const { error } = await supabase.from('decisions').upsert(decisionsRow(d))
+        const { error } = await supabase.from('decisions').upsert(decisionsRow(d), { ignoreDuplicates: true })
         if (error) {
           toast(DECISION_COPY.saveFailed)
           return

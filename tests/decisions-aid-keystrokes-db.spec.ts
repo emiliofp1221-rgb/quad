@@ -17,6 +17,9 @@
  *    True net matches the database.
  * 5. done 5: type, then click Commit at once: the full figure is saved before
  *    the commitment is written.
+ * Also: leaving the field saves at once (done 5); a burst with nothing held
+ * sends one or two saves (done 4); a figure save whose decisions write lands
+ * after an outcome change keeps the new outcome (it only inserts that row).
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -25,6 +28,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { login } from './support/login'
 import { AID_SAVE_DELAY_MS } from '../src/app/latest-save'
+import { OUTCOMES } from '../src/app/decisions-copy'
 
 config({ path: resolve(dirname(fileURLToPath(import.meta.url)), '../.env.local') })
 const ENV = process.env
@@ -41,6 +45,7 @@ const S = {
   clear: 'Rice University',
   reload: 'Tufts University',
   commit: 'Emory University',
+  outcome: 'Boston College',
 }
 let wsId = ''
 let studentId = ''
@@ -184,6 +189,26 @@ test('done 1, 4: 84000 typed in one burst stays 84000, in at most 2 saves, even 
   await expect(field).toHaveValue(/84,?000/)
 })
 
+test('done 4, 5: with nothing held, a burst sends one or two saves, and leaving the field sends the figure at once', async ({ page }) => {
+  test.setTimeout(180_000)
+  const id = ids[S.burst]
+  await seed(id)
+  const { sent, card } = await open(page, S.burst)
+  const field = card.getByLabel('Cost of attendance')
+  await field.click()
+  await field.pressSequentially('73500', { delay: 40 })
+  // Blur saves now, well before the debounce would.
+  const full = page.waitForRequest(
+    (r) => r.method() === 'POST' && new URL(r.url()).pathname === AID_PATH && r.postDataJSON()?.coa === 73500,
+    { timeout: AID_SAVE_DELAY_MS / 2 },
+  )
+  await card.getByLabel('Grants & scholarships').click()
+  await full
+  await expectSettled(id, only(73500))
+  expect(aidPosts(sent).length).toBeGreaterThanOrEqual(1)
+  expect(aidPosts(sent).length).toBeLessThanOrEqual(2)
+})
+
 test('done 2: a save sent during a pause never lands over the figure typed after it', async ({ page }) => {
   test.setTimeout(180_000)
   const id = ids[S.pause]
@@ -242,6 +267,43 @@ test('done 5, 6: a figure typed and left in the field for 1 s survives a reload,
   await expect(card2.getByLabel('Cost of attendance')).toHaveValue(/61,?500/)
   expect(await aidRow(id)).toEqual(only(61500))
   await expect(card2.locator('.offer-fields .sat-total')).toHaveText('$61,500')
+})
+
+test('done 3: a figure save that lands after an outcome change does not put the old outcome back', async ({ page }) => {
+  test.setTimeout(180_000)
+  const id = ids[S.outcome]
+  await seed(id)
+  const { card } = await open(page, S.outcome)
+  // Hold the figure save's decisions write (it still says accepted) until the
+  // waitlisted write has landed, so the figure save's write lands last.
+  let outcomeLanded!: () => void
+  const landed = new Promise<void>((r) => (outcomeLanded = r))
+  await page.route(
+    (u) => u.pathname === '/rest/v1/decisions',
+    async (route) => {
+      const req = route.request()
+      if (req.method() !== 'POST') return route.fallback()
+      const body = req.postDataJSON() as Record<string, unknown>
+      if (body.list_school_id !== id) return route.fallback()
+      if (body.outcome === 'accepted') {
+        await Promise.race([landed, new Promise((r) => setTimeout(r, 3000))])
+        return route.fallback()
+      }
+      const res = await route.fetch()
+      await route.fulfill({ response: res })
+      if (body.outcome === 'waitlisted') outcomeLanded()
+    },
+  )
+  const field = card.getByLabel('Cost of attendance')
+  await field.click()
+  await field.pressSequentially('52000', { delay: 40 })
+  await card.getByRole('button', { name: OUTCOMES.find((o) => o.value === 'waitlisted')!.label, exact: true }).click()
+
+  await expectSettled(id, only(52000))
+  const outcome = async () => (await admin.from('decisions').select('outcome').eq('list_school_id', id).single()).data?.outcome
+  await expect.poll(outcome, { timeout: 30_000 }).toBe('waitlisted')
+  await page.waitForTimeout(1000)
+  expect(await outcome()).toBe('waitlisted')
 })
 
 test('done 5: clicking Commit right after typing saves the full figure first', async ({ page }) => {
