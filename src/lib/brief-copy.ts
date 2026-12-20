@@ -312,9 +312,9 @@ export const LIST_SHAPE = {
   /** Schools has no balance advice for this list. */
   defend: 'That is a shape you could defend to anyone.',
   /** No safety on a list of 4 or more (Schools: "No safeties yet"). */
-  noSafety: 'There is no safety on it yet — one or two would give the rest room to gamble.',
+  noSafety: 'It has no safety yet. Add one or two so you have a school you’re likely to get into.',
   /** Reaches outnumber targets and safeties together (Schools: "leans heavily toward reaches"). */
-  reachHeavy: 'It leans heavily toward reaches, though — another target or safety would steady it.',
+  reachHeavy: 'It leans heavily toward reaches. Add another target or safety to balance it.',
 } as const
 
 export const OPEN_DESK = {
