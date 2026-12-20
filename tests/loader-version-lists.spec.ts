@@ -42,7 +42,10 @@ function loaderOf(file: string) {
   expect(versionCall, `${file} calls useTableVersion`).not.toBeNull()
   const listed = [...versionCall![1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1])
   const reads = new Set(fromTables(body))
-  if (body.includes('fetchDatedItems(')) for (const t of datedItemsTables()) reads.add(t)
+  // test_scores is read only by a page that opts in to planned tests (#182).
+  const optsIn = /includeTests:\s*true/.test(body)
+  if (body.includes('fetchDatedItems('))
+    for (const t of datedItemsTables()) if (t !== 'test_scores' || optsIn) reads.add(t)
   return { reads: [...reads].sort(), listed, usesCanView: deps.includes('canView') }
 }
 
@@ -54,10 +57,29 @@ const PAGES = [
   'src/app/MaterialsPage.tsx',
 ]
 
-test('fetchDatedItems reads the six tables the plan names (seed check)', () => {
+test('fetchDatedItems reads the seven tables the plans name (seed check)', () => {
   expect(datedItemsTables().sort()).toEqual(
-    ['essays', 'events', 'list_schools', 'requirements', 'scholarships', 'tasks'],
+    ['essays', 'events', 'list_schools', 'requirements', 'scholarships', 'tasks', 'test_scores'],
   )
+})
+
+/* #182 C2: planned tests are opt-in, off by default, and only Planner and
+   Calendar opt in. Today and the counselor's student page never do. */
+test('only Planner and Calendar opt in to planned test dates', () => {
+  const callers = PAGES.filter((f) => /includeTests:\s*true/.test(src(f)))
+  expect(callers.sort()).toEqual(['src/app/CalendarPage.tsx', 'src/app/PlannerPage.tsx'])
+  for (const f of ['src/app/dash/StudentDashboard.tsx', 'src/app/students/StudentDetailPage.tsx'])
+    expect(src(f), f).not.toContain('includeTests')
+  // Each opt-in is gated on profile view as well.
+  for (const f of callers) expect(src(f), f).toMatch(/includeProfile:\s*canView\('profile'\)/)
+})
+
+test('fetchDatedItems reads test_scores only when asked and allowed', () => {
+  const code = src('src/lib/deadlines.ts')
+  expect(code).toMatch(/opts:\s*\{[^}]*\}\s*=\s*\{\}/)
+  expect(code).toMatch(/includeTests === true && opts\.includeProfile === true/)
+  // The scores themselves never enter the dated stream.
+  expect(code).not.toMatch(/from\('test_scores'\)\s*\.select\('[^']*section/)
 })
 
 for (const file of PAGES) {
