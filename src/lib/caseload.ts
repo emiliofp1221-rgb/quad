@@ -13,7 +13,8 @@
    everywhere. */
 
 import { supabase } from './supabase'
-import { readAllPages, withStudentChat, type CaseloadRow, type CaseloadUpcomingRow, type ReviewQueueRow, type StudentChatRow, type StudentUnreadRow } from './caseload-signals'
+import { readAllPages, withPendingOutcomes, withStudentChat, type CaseloadRow, type CaseloadUpcomingRow, type DecisionOutcomeRow, type ReviewQueueRow, type StudentChatRow, type StudentUnreadRow } from './caseload-signals'
+import { PENDING_OUTCOMES } from '../app/decisions-copy'
 
 export * from './caseload-signals'
 
@@ -30,8 +31,28 @@ export async function fetchCaseload(): Promise<CaseloadRow[]> {
   ])
   if (summary.error) throw summary.error
   const rows = (summary.data as CaseloadRow[]) ?? []
-  if (chat.error || !chat.data) return rows
-  return withStudentChat(rows, chat.data as StudentChatRow[])
+  const chatted = chat.error || !chat.data ? rows : withStudentChat(rows, chat.data as StudentChatRow[])
+  return withPendingOutcomes(chatted, await fetchPendingOutcomes(rows.map((r) => r.workspace_id)))
+}
+
+/* #163: every deferred or waitlisted school across the caseload, in ONE
+   decisions query under the caller's RLS (can_view(workspace_id,
+   'decisions')), so a hidden module returns no rows. Any failure returns no
+   rows too: the roster loads as before and says nothing about outcomes. */
+async function fetchPendingOutcomes(ids: string[]): Promise<DecisionOutcomeRow[]> {
+  if (ids.length === 0) return []
+  try {
+    return await readAllPages<DecisionOutcomeRow>((from, to) =>
+      supabase
+        .from('decisions')
+        .select('workspace_id, outcome, list_schools(name)')
+        .in('workspace_id', ids)
+        .in('outcome', [...PENDING_OUTCOMES])
+        .order('list_school_id')
+        .range(from, to))
+  } catch {
+    return []
+  }
 }
 
 /* Each advised student's unread messages to the caller (#129), in ONE call

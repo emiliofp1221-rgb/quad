@@ -17,6 +17,7 @@
    resolves — import from either. */
 
 import type { Role } from './types'
+import { PENDING_OUTCOMES, PENDING_OUTCOME_COPY, type Outcome, type PendingOutcome } from '../app/decisions-copy'
 
 export interface CaseloadRow {
   workspace_id: string
@@ -68,6 +69,53 @@ export interface CaseloadRow {
      can read (student_last_chat_at(), migration 20261218000072, #101).
      Read it through studentLastSeenAt(). */
   student_last_active_at?: string | null
+  /* ---- client-side, #163 ----
+     The student's deferred and waitlisted schools, merged in by
+     withPendingOutcomes() from one decisions query under the caller's RLS.
+     Absent when the query failed or returned nothing, and a hidden Decisions
+     module returns nothing, so "absent" means "nothing we can read", never
+     "no deferrals". Read it through hasPendingOutcome(). */
+  pending_outcomes?: PendingOutcome[]
+}
+
+/** One row of the #163 decisions query: decisions.select('workspace_id, outcome, list_schools(name)'). */
+export interface DecisionOutcomeRow {
+  workspace_id: string
+  outcome: Outcome | null
+  /** Null when the caller can't read the list school. */
+  list_schools: { name: string | null } | Array<{ name: string | null }> | null
+}
+
+const schoolNameOf = (s: DecisionOutcomeRow['list_schools']): string | null =>
+  (Array.isArray(s) ? s[0]?.name : s?.name)?.trim() || null
+
+/** Attach each student's deferred and waitlisted schools (#163). Only
+    PENDING_OUTCOMES count; denied, accepted and empty outcomes are dropped.
+    A row with no pending outcome is left as it is. */
+export function withPendingOutcomes(rows: CaseloadRow[], decisions: DecisionOutcomeRow[]): CaseloadRow[] {
+  const byWs = new Map<string, PendingOutcome[]>()
+  for (const d of decisions) {
+    if (!d.outcome || !PENDING_OUTCOMES.has(d.outcome)) continue
+    const list = byWs.get(d.workspace_id) ?? []
+    list.push({ outcome: d.outcome, school: schoolNameOf(d.list_schools) })
+    byWs.set(d.workspace_id, list)
+  }
+  return rows.map((r) => {
+    const pending = byWs.get(r.workspace_id)
+    return pending ? { ...r, pending_outcomes: pending } : r
+  })
+}
+
+/** #163: the ONE test for "deferred or waitlisted somewhere", shared by
+    triageFor() and the counselor brief. Separate from deadlineSoon() (#145). */
+export function hasPendingOutcome(r: CaseloadRow): boolean {
+  return (r.pending_outcomes ?? []).some((p) => PENDING_OUTCOMES.has(p.outcome))
+}
+
+/** The per-student pending-outcome text (#163), or null when there is none. */
+export function pendingOutcomeReason(r: CaseloadRow): string | null {
+  if (!hasPendingOutcome(r)) return null
+  return PENDING_OUTCOME_COPY.reason(r.pending_outcomes!.filter((p) => PENDING_OUTCOMES.has(p.outcome)))
 }
 
 /** One row of student_last_chat_at(): the workspace owner's latest chat
@@ -375,6 +423,19 @@ export function triageFor(r: CaseloadRow, now = new Date()): Risk {
   } else if (deadlineSoon(r, now) && level === 'none') {
     level = 'watch'
     reasons.push(`deadline in ${d}d`)
+  }
+
+  /* #163: deferred or waitlisted. After every urgent reason, before every
+     watch reason, and never above 'watch': Need you stays urgent-only (#145).
+     Up to here, an urgent level means every reason is urgent; otherwise the
+     only reason can be the watch-level "deadline in Nd", which it outranks. */
+  const pending = pendingOutcomeReason(r)
+  if (pending) {
+    if (level === 'urgent') reasons.push(pending)
+    else {
+      reasons.unshift(pending)
+      level = 'watch'
+    }
   }
 
   /* NO LIST AT ALL IS THE MOST ACTIONABLE STATE THERE IS, and it used to read
