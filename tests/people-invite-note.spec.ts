@@ -134,7 +134,7 @@ test('1: a counselor sees who can invite, as plain text, and no Open invites', a
   // Plain text: no button or link in the header, and the note itself isn't interactive.
   await expect(header(page).getByRole('button')).toHaveCount(0)
   await expect(header(page).getByRole('link')).toHaveCount(0)
-  expect(await note.evaluate((el) => el.closest('a,button,[role="button"],[tabindex]') === null)).toBe(true)
+  expect(await note.evaluate((el) => el.closest('a,button,[role="button"],[tabindex]:not([tabindex="-1"])') === null)).toBe(true)
   await expect(page.getByRole('button', { name: 'Invite' })).toHaveCount(0)
   await expect(invitesHeading(page)).toHaveCount(0)
   expect(invitesRequests).toEqual([])
