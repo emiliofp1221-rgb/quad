@@ -31,11 +31,17 @@ export const CATEGORY_LABELS: Record<string, string> = {
  * the list's own footnote ("fit is informational — it describes overlap, it
  * never predicts"). "Safety" carries the clause counselors always add and
  * software usually drops: it only counts if you would actually go.
+ *
+ * #183: every range clause is conditional ("it shows", "if you have one") so
+ * the words still work with no SAT/ACT or a test-blind school. Quad has no
+ * admitted-student GPA, so no blurb names grades; target never rests on admit
+ * rate and hands off to "a counselor" (solo students have none in Quad).
+ * Limits live in tests/category-blurbs-no-score.spec.ts (≤167 chars).
  */
 export const CATEGORY_BLURBS: Record<string, string> = {
-  reach: 'Your scores sit below its middle-50%, or it admits so few people that nobody is a likely admit. Worth applying to — just not worth counting on.',
-  target: 'Your scores sit inside its middle-50%. That is overlap, not a promise; plenty of people in range are turned down.',
-  safety: 'Your scores sit above its middle-50% and it admits most applicants — AND you would be glad to go, and can afford it. If the last part is not true, it is not a safety.',
+  reach: 'It admits so few people that no one can count on getting in, or your SAT or ACT is below the mid-50% it shows. Still worth applying to.',
+  target: 'Your SAT or ACT is inside the mid-50% it shows: overlap, not a promise. With no score or no range to compare, ask a counselor before you call it a target.',
+  safety: 'It admits most applicants, your SAT or ACT (if you have one) is above any mid-50% it shows, AND you’d be glad to go and can afford it. Otherwise it is not a safety.',
 }
 
 /**
