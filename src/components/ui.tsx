@@ -110,8 +110,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 /* ---------------- Dialog ----------------
 
    Keyboard focus follows the modal-dialog pattern (#26, WCAG 2.4.3 / 2.1.2):
-   on open, focus moves to the first control inside (unless a child already
-   took it with autoFocus); Tab and Shift+Tab wrap inside the open dialog; on
+   on open, focus moves to the first control in the body or footer, before
+   the header's Close (unless a child already took it with autoFocus, which
+   is kept even when React replays the effect, #156); Tab and Shift+Tab wrap inside the open dialog; on
    close, focus goes back to whatever had it before. If focus ever ends up
    outside the dialog (e.g. a focused button became disabled), the next Tab
    brings it back in. Only the top-most dialog traps, so nesting is safe. */
@@ -145,6 +146,11 @@ export function Dialog({
   const titleId = useId()
   const ref = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLDivElement>(null)
+  // The control that first took focus inside (a child's autoFocus, #156).
+  // When React replays this effect (StrictMode, or a reconnect), the cleanup
+  // has just sent focus back to the opener, so the replay restores this one
+  // rather than falling back to the first control.
+  const initialRef = useRef<HTMLElement | null>(null)
   // Read during the first render, before any autoFocus child steals focus.
   // A Dialog opened from a Menu item would remember the item, which unmounts
   // with the menu; remember that menu's trigger instead (#67).
@@ -173,10 +179,24 @@ export function Dialog({
       t.focus()
     }
     openDialogs.push(el)
-    if (!el.contains(document.activeElement)) {
-      const first = focusables(el)[0]
-      if (first) first.focus()
-      else focusTitle()
+    const active = document.activeElement as HTMLElement | null
+    if (active && active !== el && el.contains(active)) {
+      initialRef.current = active
+    } else {
+      // Order of preference (#156): the control a child asked for, then the
+      // first control in the body or footer, then the header's Close, then
+      // the title. Tab order is unchanged; this only picks where focus starts.
+      const kept = initialRef.current
+      const head = el.querySelector<HTMLElement>(':scope > .dialog-head')
+      const items = focusables(el)
+      const target =
+        (kept && kept.isConnected && items.includes(kept) ? kept : null) ??
+        items.find((n) => !head?.contains(n)) ??
+        items[0]
+      if (target) {
+        initialRef.current = target
+        target.focus()
+      } else focusTitle()
     }
     const onTab = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || openDialogs[openDialogs.length - 1] !== el) return
