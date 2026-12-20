@@ -48,7 +48,7 @@ export const PAGE_TITLES = {
  */
 export const CLASS_YEAR_STEP = {
   heading: 'One last question',
-  sub: 'Quad times your deadlines to your class year, and your counselor sees it on their list.',
+  sub: 'We use your grade to set your deadlines. Your counselor sees your class year on their list.',
   submit: 'Continue to Quad',
   saving: 'Saving…',
   saveFailed: 'We couldn’t save your grade. Check your connection and try again.',
