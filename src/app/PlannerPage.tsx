@@ -4,6 +4,7 @@ import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import {
   collapseDay,
   deleteCalendarEvent,
+  dropPastPlannedTests,
   fetchDatedItems,
   SCHEDULE_COPY,
   type DatedItem,
@@ -43,7 +44,9 @@ interface DayGroup {
 export default function PlannerPage() {
   const { wsId, canView, canEdit, session } = useWorkspace()
   const toast = useToast()
-  const version = useTableVersion('list_schools', 'requirements', 'tasks', 'events', 'scholarships', 'essays')
+  const version = useTableVersion(
+    'list_schools', 'requirements', 'tasks', 'events', 'scholarships', 'essays', 'test_scores',
+  )
   const [view, setView] = useState<View>(() => {
     const v = new URLSearchParams(window.location.search).get('view')
     return v === 'month' || v === 'todos' ? v : 'schedule'
@@ -56,7 +59,13 @@ export default function PlannerPage() {
 
   const load = useCallback(async () => {
     if (!wsId) return
-    setDated(await fetchDatedItems(wsId, canView('finance'), canView('essays')))
+    // Planner shows the student's planned test dates (#182); Today never does.
+    setDated(
+      await fetchDatedItems(wsId, canView('finance'), canView('essays'), {
+        includeTests: true,
+        includeProfile: canView('profile'),
+      }),
+    )
     setLoaded(true)
   }, [wsId, canView])
 
@@ -108,7 +117,8 @@ export default function PlannerPage() {
   }
 
   const { groups, overdue } = useMemo(() => {
-    const live = dated.filter((d) => !d.done)
+    // A planned test is never late: once its day passes it leaves (#182).
+    const live = dropPastPlannedTests(dated, toDateOnly(now)).filter((d) => !d.done)
     const late = live.filter((d) => daysBetween(now, d.date) < 0)
     const ahead = live
       .filter((d) => daysBetween(now, d.date) >= 0)

@@ -9,9 +9,11 @@
    module wholesale, so `from './deadlines'` still works everywhere. */
 
 import { plural, spell } from './brief-copy'
-import type { ListSchool, WsEvent } from './types'
+import { TEST_DATE_LABEL, TEST_KIND_LABELS } from './sat-copy'
+import type { ListSchool, TestScore, WsEvent } from './types'
 
-export type DeadlineKind = 'round' | 'requirement' | 'task' | 'event' | 'scholarship' | 'essay'
+export type DeadlineKind =
+  | 'round' | 'requirement' | 'task' | 'event' | 'scholarship' | 'essay' | 'test'
 
 export interface DatedItem {
   /** Prefixed, unique across kinds — safe as a React key. */
@@ -60,6 +62,8 @@ export const KIND_LABEL: Record<DeadlineKind, string> = {
   event: 'Event',
   scholarship: 'Scholarship',
   essay: 'Essay',
+  // A planned test_scores row (#182): the student's own plan, so it says so.
+  test: TEST_DATE_LABEL.planned,
 }
 
 /** The sheet's tag colour per kind. Shared so the Planner's schedule, the
@@ -73,6 +77,9 @@ export const KIND_TAG: Record<DeadlineKind, string> = {
   // Ink on paper, and deliberately the quietest of the six: an essay date is a
   // target the student chose for themselves, not a deadline a school set.
   essay: 'tag-stone',
+  // The same ivy as an event of type "Test date", so a test date looks the same
+  // whichever screen it was entered on (#182).
+  test: 'tag-ivy',
 }
 
 /** The same six kinds as a colour, for the month grid's entry rules. */
@@ -83,6 +90,7 @@ export const KIND_COLOR: Record<DeadlineKind, string> = {
   event: 'var(--ivy-600)',
   scholarship: 'var(--plum)',
   essay: 'var(--stone-600)',
+  test: 'var(--ivy-600)',
 }
 
 /**
@@ -126,6 +134,89 @@ export function itemLabel(it: DatedItem): string {
  */
 export function isCalendarEvent(it: DatedItem): boolean {
   return it.kind === 'event'
+}
+
+/* ---------- planned test dates (#182) ---------- */
+
+/** The columns a test score contributes to the stream — never its scores. */
+export type PlannedTestRow = Pick<TestScore, 'id' | 'kind' | 'subject' | 'test_date' | 'planned'>
+
+/** "SAT", or "AP Biology" for an AP with a subject. */
+function plannedTestTitle(r: PlannedTestRow): string {
+  const label = TEST_KIND_LABELS[r.kind]
+  const subject = r.kind === 'ap' ? r.subject.trim() : ''
+  return subject ? `${label} ${subject}` : label
+}
+
+/** Lower-case words of a title: letters and digits, split on everything else. */
+function words(title: string): string[] {
+  return title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+}
+
+/**
+ * Does this event already stand for the planned test? Same day, type "Test
+ * date", and its title names the test as a whole word ("PSAT" is not "SAT",
+ * "Practice test" is not "ACT"). For an AP with a subject, the title must also
+ * contain the subject. Plain string checks only: the subject is user text, so
+ * no pattern is built from it.
+ */
+function eventNamesTest(ev: DatedItem, r: PlannedTestRow): boolean {
+  if (ev.kind !== 'event' || ev.eventKind !== 'test' || ev.date !== r.test_date) return false
+  if (!words(ev.title).includes(TEST_KIND_LABELS[r.kind].toLowerCase())) return false
+  const subject = r.kind === 'ap' ? r.subject.trim().toLowerCase() : ''
+  return !subject || ev.title.toLowerCase().includes(subject)
+}
+
+/**
+ * A student's planned tests as dated items, for Planner and Calendar only
+ * (#182). The rules live here, not in the query, so node specs pin them:
+ *
+ *   - only planned rows with a test date of today or later. A planned test
+ *     whose day has passed is dropped, never "late": it can't reach Planner's
+ *     "Slipped past", Calendar's overdue list or any brief count.
+ *   - read-only: `done` is never set and the row links to Profile, where the
+ *     test is edited. DatedRow offers Edit/Remove only to `events` rows.
+ *   - a same-day event of type "Test date" naming the same test wins, because
+ *     it is the editable one.
+ *   - same-day tests keep a row each (collapseDay folds only rounds).
+ */
+export function plannedTestItems(
+  rows: PlannedTestRow[],
+  events: DatedItem[],
+  today: string,
+): DatedItem[] {
+  const out: DatedItem[] = []
+  for (const r of rows) {
+    if (r.planned !== true || !r.test_date || r.test_date < today) continue
+    if (events.some((ev) => eventNamesTest(ev, r))) continue
+    out.push({
+      id: `test-${r.id}`,
+      rowId: r.id,
+      date: r.test_date,
+      title: plannedTestTitle(r),
+      kind: 'test',
+      link: '/app/profile',
+    })
+  }
+  return out
+}
+
+/**
+ * The same date rule at render time: a page left open past midnight must not
+ * move yesterday's planned test into "Slipped past". Only 'test' items go.
+ */
+export function dropPastPlannedTests(items: DatedItem[], today: string): DatedItem[] {
+  return items.filter((it) => it.kind !== 'test' || it.date >= today)
+}
+
+/**
+ * The plural noun the day sheet uses for a borrowed (read-only) kind, as in
+ * "Tasks belong to…". A planned test borrows the event's own word, "test
+ * dates", so the sheet never reads "test date (planned)s".
+ */
+export function borrowedNoun(it: DatedItem): string {
+  const label = it.kind === 'test' ? EVENT_KIND_LABEL.test : KIND_LABEL[it.kind]
+  return `${label.toLowerCase()}s`
 }
 
 /* ---------- the day-collapse rule ---------- */

@@ -109,8 +109,10 @@ async function signIn(page: Page) {
 
 const tab = (page: Page, name: string) => page.getByRole('tab', { name })
 const homeState = (page: Page) => page.getByRole('combobox', { name: 'Home state', exact: true })
+// The StickerCost figure itself: since #178 the cell also holds its "Yearly cost"
+// label, shown at phone widths.
 const UCLA_COST_CELL = (page: Page) =>
-  page.getByRole('row').filter({ hasText: SCHOOLS[0].name }).locator('td.u-tabular')
+  page.getByRole('row').filter({ hasText: SCHOOLS[0].name }).locator('td.u-tabular > span:not(.aid-cell-label)')
 
 async function followPrompt(page: Page) {
   await page.goto('/app/aid')

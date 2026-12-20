@@ -22,7 +22,7 @@
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
-  spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE,
+  spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE, OPEN_WRITING_HEADLINE,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
@@ -524,8 +524,8 @@ export function composeBrief(input: BriefInput): Brief {
     headline = onDesk.length > 0
       ? `You left ${plural(onDesk.length, 'thing')} on the desk for tonight.`
       : openSupps.length === openWriting.length
-        ? `${cap(plural(openSupps.length, 'supplement'))} open${wave ? `, ${relDay(wave.daysAway)} from ${wave.label}` : ''}.`
-        : `${cap(plural(openWriting.length, 'piece'))} of writing still open${wave ? `, ${relDay(wave.daysAway)} from ${wave.label}` : ''}.`
+        ? OPEN_WRITING_HEADLINE.supplements(openSupps.length, wave)
+        : OPEN_WRITING_HEADLINE.writing(openWriting.length, wave)
     deck = `Nothing is late and nobody is waiting. ${n > 0 ? 'Tonight is a writing night, if you want it to be.' : ''}`
   } else if (input.schools.length === 0) {
     /* THE ALL-CLEAR MUST NOT FIRE ON AN EMPTY WORKSPACE.

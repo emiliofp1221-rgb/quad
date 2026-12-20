@@ -6,9 +6,9 @@ import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import { logActivity } from '../lib/activity'
 import { costBasesMixed, MIXED_BASIS_NOTE } from '../lib/cost-basis'
 import { fmtDate, fmtDaysUntil, fmtMoney, safeExternalUrl } from '../lib/utils'
-import { UC_FEE_WAIVER_CAMPUSES, ucFees, ucSchools } from '../lib/uc'
+import { UC_FEE_WAIVER_CAMPUSES, isUCSchool, ucFees, ucSchools } from '../lib/uc'
 import { hasTwoRates } from '../lib/tuition'
-import { COST_ROW_NAMES, HOME_STATE_PROMPT, SCHOLARSHIP_ROW_NAMES } from './aid-copy'
+import { COST_CELL_LABELS, COST_ROW_NAMES, HOME_STATE_PROMPT, SCHOLARSHIP_ROW_NAMES, UC_FEES_COPY } from './aid-copy'
 import { HOME_STATE_SETTINGS_PATH } from '../lib/settings-tabs'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { StickerCost } from '../components/StickerCost'
@@ -249,9 +249,14 @@ export default function AidPage() {
      A fee is OPTIONAL and typed by hand, so an empty column means "nobody has
      entered these", not "they are free" — twelve schools with nothing entered
      rendered "$0". Count what the total actually covers and say so. */
-  const priced = schools.filter((s) => !s.fee_waived && s.app_fee != null)
-  const waived = schools.filter((s) => s.fee_waived).length
-  const untracked = schools.length - priced.length - waived
+  /* UC campuses are left out (#180): the "UC application (estimate)" row is the
+     only place UC fees are described, because it alone knows UC's per-campus
+     and waiver rules. Counting them here too gave one campus two statuses and
+     put a fee typed on a UC row into both figures. */
+  const feeSchools = schools.filter((s) => !isUCSchool(s))
+  const priced = feeSchools.filter((s) => !s.fee_waived && s.app_fee != null)
+  const waived = feeSchools.filter((s) => s.fee_waived).length
+  const untracked = feeSchools.length - priced.length - waived
   const feesTotal = priced.reduce((n, s) => n + (s.app_fee ?? 0), 0)
   const mixedCostBasis = costBasesMixed(schools)
 
@@ -327,10 +332,17 @@ export default function AidPage() {
             <tbody>
               {schools.map((s) => (
                 <tr key={s.id}>
-                  <td>
+                  {/* At ≤767px each row stacks into a block (#178, app.css). The
+                      cell labels show only there, where thead is hidden. The
+                      control labels are aria-hidden: each control's name
+                      already starts with the same words (COST_ROW_NAMES). */}
+                  <td className="aid-name-cell">
                     <strong>{s.name}</strong>
                   </td>
-                  <td style={{ width: 110 }}>
+                  <td className="aid-fee-cell">
+                    <span className="aid-cell-label" aria-hidden="true">
+                      {COST_CELL_LABELS.appFee}
+                    </span>
                     <input
                       className="input cost-input u-tabular"
                       type="number"
@@ -344,7 +356,10 @@ export default function AidPage() {
                       }
                     />
                   </td>
-                  <td style={{ width: 80 }}>
+                  <td className="aid-waived-cell">
+                    <span className="aid-cell-label" aria-hidden="true">
+                      {COST_CELL_LABELS.waived}
+                    </span>
                     <button
                       className="switch"
                       role="switch"
@@ -354,10 +369,16 @@ export default function AidPage() {
                       aria-label={COST_ROW_NAMES.waived(s.name)}
                     />
                   </td>
-                  <td className="u-tabular">
+                  <td className="u-tabular aid-yearly-cell">
+                    {/* Readable, not aria-hidden: once the stacked layout drops
+                        table semantics, this is what says which figure this is. */}
+                    <span className="aid-cell-label">{COST_CELL_LABELS.yearly}</span>
                     <StickerCost school={s} homeState={workspace?.home_state ?? null} />
                   </td>
-                  <td style={{ width: 130 }}>
+                  <td className="aid-net-cell">
+                    <span className="aid-cell-label" aria-hidden="true">
+                      {COST_CELL_LABELS.netPrice}
+                    </span>
                     <input
                       className="input cost-input u-tabular"
                       type="number"
@@ -373,26 +394,35 @@ export default function AidPage() {
                   </td>
                 </tr>
               ))}
-              <tr>
+              {/* Hidden when every school is a UC: the UC row below gives the
+                  only fee figure there is (#180, copywriter's call). */}
+              {feeSchools.length > 0 && (
+              <tr className="aid-total-row">
                 <td className="u-strong">Application fees due</td>
                 <td className="u-strong u-tabular" colSpan={4}>
                   {priced.length === 0 ? (
                     <span className="quiet">
-                      Not tracked — no fee entered for {schools.length === 1 ? 'this school' : 'any of these schools'}
+                      Not tracked — no fee entered for{' '}
+                      {ucCampusCount > 0
+                        ? UC_FEES_COPY.nonUcNoun(feeSchools.length)
+                        : feeSchools.length === 1 ? 'this school' : 'any of these schools'}
                       {waived > 0 ? ` (${waived} waived)` : ''}
+                      {ucCampusCount > 0 ? UC_FEES_COPY.pointer : ''}
                     </span>
                   ) : (
                     <>
                       {fmtMoney(feesTotal)}
                       <span className="u-xs u-faint" style={{ marginLeft: 8 }}>
-                        across {priced.length} of {schools.length}
+                        across {priced.length} of {feeSchools.length}
                         {waived > 0 ? ` · ${waived} waived` : ''}
                         {untracked > 0 ? ` · ${untracked} not tracked` : ''}
+                        {ucCampusCount > 0 ? UC_FEES_COPY.pointer : ''}
                       </span>
                     </>
                   )}
                 </td>
               </tr>
+              )}
               {/* UC charges PER CAMPUS on one application — the part that
                   surprises people, because everything else about UC is "one".
                   Shown as an estimate with the arithmetic visible, and only when
@@ -401,7 +431,7 @@ export default function AidPage() {
                   rather than folded into the total above, which is money the
                   student typed in themselves. */}
               {ucCampusCount > 0 && (
-                <tr>
+                <tr className="aid-total-row">
                   <td className="u-strong">UC application (estimate)</td>
                   <td className="u-tabular" colSpan={4}>
                     {fmtMoney(ucFee.total)}

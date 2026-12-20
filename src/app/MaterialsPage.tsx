@@ -27,7 +27,13 @@ import {
   type BuiltinBragTemplate,
 } from '../lib/bragsheets'
 import { DOCUMENT_ROW_NAMES, RECOMMENDER_ROW_NAMES } from './row-actions-copy'
-import { BRAG_CONTROL_NAMES, RECOMMENDER_UC_NO_LETTERS } from './materials-copy'
+import {
+  BRAG_CONTROL_NAMES,
+  BRAG_DELETE_SHEET_MESSAGE,
+  BRAG_SHEETS_BLURB,
+  RECOMMENDER_EMPTY_BODY,
+  RECOMMENDER_UC_NO_LETTERS,
+} from './materials-copy'
 import { isUCSchool, ucSchools } from '../lib/uc'
 import { recSubmittedSummary } from '../lib/activity-actor'
 import type {
@@ -605,8 +611,7 @@ export default function MaterialsPage() {
 
       {recs.length === 0 ? (
         <EmptyState icon={<Mail />} title="No recommenders tracked">
-          Track {isSupportingAdult ? 'who’s been asked' : 'who you’ve asked'}, who agreed,
-          and who has submitted — with gentle nudges when a follow-up is due.
+          {isSupportingAdult ? RECOMMENDER_EMPTY_BODY.supportingAdult : RECOMMENDER_EMPTY_BODY.student}
         </EmptyState>
       ) : (
         <div className="u-stack" style={{ gap: 10 }}>
@@ -783,8 +788,7 @@ export default function MaterialsPage() {
         )}
       </div>
       <p className="u-sm u-muted" style={{ marginBottom: 14 }}>
-        A short reflection your recommender turns into a specific letter. Fill one out, come back to
-        it anytime, then submit to save a PDF in your vault.
+        {BRAG_SHEETS_BLURB}
       </p>
 
       {bragSheets.length > 0 && (
@@ -903,7 +907,7 @@ export default function MaterialsPage() {
           title={confirm.kind === 'sheet' ? 'Delete this brag sheet?' : 'Delete this format?'}
           message={
             confirm.kind === 'sheet'
-              ? 'This removes the brag sheet and its answers. Any PDF already saved in your vault stays.'
+              ? BRAG_DELETE_SHEET_MESSAGE
               : 'This removes the custom format. Brag sheets already started from it keep their own copy of the questions.'
           }
           confirmLabel="Delete"

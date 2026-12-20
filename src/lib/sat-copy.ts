@@ -58,3 +58,20 @@ export function testScoreError(
   if (kind === 'sat') return n > max ? TEST_SCORE_ERRORS.satTotal : TEST_SCORE_ERRORS.satSection
   return TEST_SCORE_ERRORS[kind]
 }
+
+/** The name of each test kind, as Profile, Planner and Calendar print it. */
+export const TEST_KIND_LABELS = {
+  sat: 'SAT',
+  act: 'ACT',
+  ap: 'AP',
+  psat: 'PSAT',
+} as const
+
+/**
+ * The test date's label: Profile's score dialog field (planned or taken), and
+ * the tag a planned test's row carries on Planner and Calendar (#182).
+ */
+export const TEST_DATE_LABEL = {
+  planned: 'Test date (planned)',
+  taken: 'Test date',
+} as const

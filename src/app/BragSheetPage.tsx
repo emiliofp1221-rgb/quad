@@ -8,6 +8,7 @@ import { debounce } from '../lib/utils'
 import { EmptyState, Spinner, useToast } from '../components/ui'
 import { bragProgress, generateBragSheetPdf } from '../lib/bragsheets'
 import type { BragSheet } from '../lib/types'
+import { BRAG_SUBMITTED_BANNER, bragBannerEnding } from './materials-copy'
 
 function slugify(s: string): string {
   return (
@@ -20,7 +21,7 @@ function slugify(s: string): string {
 
 export default function BragSheetPage() {
   const { id } = useParams<{ id: string }>()
-  const { wsId, session, members, ownerName, canEdit } = useWorkspace()
+  const { wsId, session, members, ownerName, canEdit, canView } = useWorkspace()
   const toast = useToast()
   const [sheet, setSheet] = useState<BragSheet | null>(null)
   const [loading, setLoading] = useState(true)
@@ -229,11 +230,16 @@ export default function BragSheetPage() {
           <div style={{ flex: 1 }}>
             <strong>Submitted</strong>
             <p className="u-sm" style={{ opacity: 0.85 }}>
-              A PDF is saved in your{' '}
-              <Link to="/app/materials" style={{ color: 'inherit', textDecoration: 'underline' }}>
-                document vault
-              </Link>
-              . You can download it again or reopen to make edits.
+              {BRAG_SUBMITTED_BANNER.before}
+              {canView('docs') ? (
+                <Link to="/app/materials" style={{ color: 'inherit', textDecoration: 'underline' }}>
+                  {BRAG_SUBMITTED_BANNER.vault}
+                </Link>
+              ) : (
+                BRAG_SUBMITTED_BANNER.vault
+              )}
+              {BRAG_SUBMITTED_BANNER.after}
+              {bragBannerEnding(canEdit('planning'))}
             </p>
           </div>
         </div>

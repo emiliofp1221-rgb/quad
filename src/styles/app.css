@@ -4955,34 +4955,88 @@ a.aw-box:hover {
   background: var(--paper);
 }
 
-/* The edge line. Not a box-shadow as on the compare table: in this
-   border-collapse table Chrome paints no shadow on a cell, so it is drawn by
-   the cell itself and travels with it. Only where the table can scroll: the
-   card is the viewport less 44px (up to 1056px), so the 720px table first
-   scrolls below a 764px viewport. Wider than that, nothing passes under the
-   column and the table looks as it always did. */
-@media (max-width: 767px) {
-  /* Focus scrolling must stop clear of the sticky column, or a Tabbed-to App
-     fee or Waived switch lands underneath it (WCAG 2.4.11, #157). The column
-     gets a fixed width and the scroller a padding 1rem wider: change them
-     together. The spare rem matters at 320px, where the net price input is
-     wider than the room beside the column; Chrome then lines up its start
-     edge with the padding, so its left end stays readable, not hidden.
-     No narrower than 11rem: at 10rem the Yearly cost column widens enough for
-     its sub-lines to run together and break mid-word ("in-/state"). */
-  .aid-costs th:first-child,
-  .aid-costs td:first-child { width: 11rem; }
-  .aid-costs-scroll { scroll-padding-left: 12rem; }
+/* The fixed columns. Classes, not inline widths, so the phone layout below can
+   undo them (an inline width would beat the grid). */
+.aid-costs .aid-fee-cell { width: 110px; }
+.aid-costs .aid-waived-cell { width: 80px; }
+.aid-costs .aid-net-cell { width: 130px; }
 
-  .aid-costs th:first-child::after,
-  .aid-costs td:first-child::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 1px;
-    background: var(--line);
+/* Each cell's own label. Shown only in the phone layout, where thead is
+   hidden; display:none here keeps the desktop table sounding as it did. */
+.aid-cell-label { display: none; }
+
+/* At phone widths the 720px table with a sticky School column still put
+   Yearly cost and Net price off-screen on arrival and cut the totals rows off
+   (#178). So below 768px each row is laid out as a block: the school name,
+   then Yearly cost across the full width, then App fee, Fee waived and Net
+   price on one line. Nothing is wider than the screen, so nothing scrolls
+   sideways, and every value sits inside its own school's block, which keeps
+   #157's guarantee without a sticky column. The same DOM is the table above
+   768px. */
+@media (max-width: 767px) {
+  .table.aid-costs { min-width: 0; }
+  .table.aid-costs,
+  .table.aid-costs tbody { display: block; }
+  .table.aid-costs thead { display: none; }
+
+  .table.aid-costs tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas:
+      'name name name'
+      'cost cost cost'
+      'fee waived net';
+    column-gap: 12px;
+    row-gap: 10px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .table.aid-costs tbody tr:last-child { border-bottom: none; }
+
+  .table.aid-costs td {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    align-self: end;
+  }
+  /* Nothing scrolls under the School cell any more, so nothing sticks. */
+  .table.aid-costs td:first-child { position: static; }
+
+  .table.aid-costs .aid-name-cell { grid-area: name; align-self: start; }
+  .table.aid-costs .aid-name-cell strong { overflow-wrap: anywhere; }
+  .table.aid-costs .aid-yearly-cell { grid-area: cost; align-self: start; }
+  .table.aid-costs .aid-fee-cell { grid-area: fee; width: auto; }
+  .table.aid-costs .aid-waived-cell { grid-area: waived; width: auto; }
+  .table.aid-costs .aid-net-cell { grid-area: net; width: auto; }
+
+  /* Each Yearly cost sub-line on its own line, and "in-state" kept whole after
+     its figure: no "in-/state" or "out-/of-/state". */
+  .aid-yearly-cell .rsub { display: block; margin-left: 0; }
+  .aid-yearly-cell .u-faint { white-space: nowrap; }
+
+  .aid-cell-label {
+    display: block;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    color: var(--ink-2);
+    margin-bottom: 4px;
+  }
+
+  /* Touch has no hover, so an editable field shows its edge at rest, or its
+     "—" reads as text. Read-only (disabled) fields stay borderless. */
+  .aid-costs .cost-input { width: 100%; height: 36px; }
+  .aid-costs .cost-input:not(:disabled) {
+    border-color: var(--line-2);
+    background: var(--surface);
+  }
+
+  /* The totals rows: label on one line, the figure and its note under it,
+     both full width and wrapping. */
+  .table.aid-costs tbody tr.aid-total-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: none;
+    row-gap: 4px;
   }
 }
 
