@@ -16,14 +16,15 @@ export function classYearTarget(
   memberships: readonly OwnedMembership[],
   activeWsId: string | null,
 ): string | null {
-  const missing = memberships.filter((m) => m.role === 'owner' && m.workspace && m.workspace.grad_year == null)
+  const missing = memberships.filter((m) => m.role === 'owner' && m.workspace?.grad_year === null)
   return (missing.find((m) => m.workspace_id === activeWsId) ?? missing[0])?.workspace_id ?? null
 }
 
 /**
- * Setup is unfinished while the account isn't onboarded and owns a workspace with
- * no class year. Accepting a counselor invite into a workspace with no year leaves
- * exactly that state, so a reload, Back or a later sign-in all land on the question.
+ * Setup is unfinished while the account isn't onboarded and owns a workspace whose
+ * grad_year is null (exactly null: rows always carry the column). Accepting a
+ * counselor invite into a workspace with no year leaves exactly that state, so a
+ * reload, Back or a later sign-in all land on the question.
  */
 export function needsClassYear(
   profile: Pick<Profile, 'onboarded'> | null,

@@ -37,3 +37,9 @@ test('the target is the active workspace when it qualifies, else the first owned
   expect(classYearTarget(ms, null)).toBe('b')
   expect(classYearTarget([owned('a', 2027)], 'a')).toBeNull()
 })
+
+test('only a loaded null year counts: a workspace row without the column is not a missing year', () => {
+  const noColumn = { role: 'owner' as const, workspace_id: 'a', workspace: {} as { grad_year: number | null } }
+  expect(needsClassYear({ onboarded: false }, [noColumn])).toBe(false)
+  expect(needsClassYear({ onboarded: false }, [{ role: 'owner', workspace_id: 'a', workspace: null }])).toBe(false)
+})
