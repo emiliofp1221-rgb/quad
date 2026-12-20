@@ -699,8 +699,12 @@ export default function ProfilePage() {
     toast('Removed')
   }
 
-  /* ---------- activities / honors list ---------- */
-  function EntryList({ list, kind }: { list: ActivityEntry[]; kind: 'activity' | 'honor' }) {
+  /* ---------- activities / honors list ----------
+   * Plain render functions, called as entryList(…) / scoreRow(…), never as
+   * <EntryList>: a component declared inside ProfilePage is a new type on every
+   * render, which remounts every row and disconnects the Edit button a Dialog
+   * gives focus back to on close (#159). */
+  function entryList(list: ActivityEntry[], kind: 'activity' | 'honor') {
     return (
       <div className="u-stack" style={{ gap: 8 }}>
         {list.map((e, i) => {
@@ -755,9 +759,9 @@ export default function ProfilePage() {
   }
 
   /* ---------- one test-score row ---------- */
-  function ScoreRow({ s }: { s: TestScore }) {
+  function scoreRow(s: TestScore) {
     return (
-      <div className="score-row">
+      <div className="score-row" key={s.id}>
         <span className={cls('test-badge', `test-${s.kind}`)}>{TEST_KIND_LABELS[s.kind]}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="u-row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -882,9 +886,7 @@ export default function ProfilePage() {
               return (
                 <div key={k} className="score-group">
                   <div className="u-caps">{TEST_KIND_LABELS[k]}</div>
-                  {rows.map((s) => (
-                    <ScoreRow key={s.id} s={s} />
-                  ))}
+                  {rows.map((s) => scoreRow(s))}
                 </div>
               )
             })}
@@ -893,9 +895,7 @@ export default function ProfilePage() {
                 <div className="u-caps title-icon">
                   <Target style={{ width: 12, height: 12 }} /> Upcoming &amp; goals
                 </div>
-                {plannedScores.map((s) => (
-                  <ScoreRow key={s.id} s={s} />
-                ))}
+                {plannedScores.map((s) => scoreRow(s))}
               </div>
             )}
           </div>
@@ -1116,7 +1116,7 @@ export default function ProfilePage() {
           counters so nothing gets cut off later.
         </EmptyState>
       ) : (
-        <EntryList list={activities} kind="activity" />
+        entryList(activities, 'activity')
       )}
 
       {/* -------- Honors -------- */}
@@ -1135,7 +1135,7 @@ export default function ProfilePage() {
           Awards, distinctions, and recognitions — up to five make the Common App.
         </EmptyState>
       ) : (
-        <EntryList list={honors} kind="honor" />
+        entryList(honors, 'honor')
       )}
 
       {entryDialog && (
