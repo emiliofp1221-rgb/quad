@@ -431,13 +431,16 @@ test.describe('Suggest mode: pick, then send', () => {
     test(`state B fits at ${width} px with no horizontal scroll (C9)`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
       await openDialog(page, 'supporter')
-      for (const pickIt of [
-        async () => selectCsulb(page),
-        async () => {
-          await searchBox(page).fill('Quadtest ' + 'Longname'.repeat(7))
-          await dialog(page).locator('.school-result.custom').click()
-        },
-      ]) {
+      for (const [label, pickIt] of [
+        ['csulb', async () => selectCsulb(page)],
+        [
+          'long-custom',
+          async () => {
+            await searchBox(page).fill('Quadtest ' + 'Longname'.repeat(7))
+            await dialog(page).locator('.school-result.custom').click()
+          },
+        ],
+      ] as const) {
         await pickIt()
         for (const el of [
           dialog(page).locator('.school-selected'),
@@ -457,7 +460,7 @@ test.describe('Suggest mode: pick, then send', () => {
           return { doc: s.scrollWidth - s.clientWidth, body: d.scrollWidth - d.clientWidth }
         })
         expect(scroll).toEqual({ doc: 0, body: 0 })
-        await page.screenshot({ path: `test-results/184-suggest-selected-${width}.png` })
+        await page.screenshot({ path: `test-results/184-suggest-selected-${label}-${width}.png` })
         await changeButton(page).click()
       }
     })
