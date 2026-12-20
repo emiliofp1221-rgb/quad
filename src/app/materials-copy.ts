@@ -40,3 +40,26 @@ export const BRAG_CONTROL_NAMES = {
   editFormat: (formatName: string) => `Edit format, ${formatName.trim() || 'untitled'}`,
   deleteFormat: (formatName: string) => `Delete format, ${formatName.trim() || 'untitled'}`,
 }
+
+/** Under "Brag sheets" on Materials (#185). Neutral: the vault is the student's,
+    and an adult reads this too. */
+export const BRAG_SHEETS_BLURB =
+  'A short reflection your recommender turns into a specific letter. Fill one out, come back to it anytime, then submit to save a PDF in the vault.'
+
+/** Delete-confirm message for a brag sheet on Materials (#185). */
+export const BRAG_DELETE_SHEET_MESSAGE =
+  'This removes the brag sheet and its answers. Any PDF already saved in the vault stays.'
+
+/** Submitted banner on a brag sheet (#185). "document vault" is the link text
+    when the viewer can see the vault, plain text otherwise. The ending is a
+    whole sentence: only a viewer who can edit Planner & Materials can reopen. */
+export const BRAG_SUBMITTED_BANNER = {
+  before: 'A PDF is saved in the ',
+  vault: 'document vault',
+  after: '. ',
+  endingViewer: 'You can download it again.',
+  endingEditor: 'You can download it again or reopen to make edits.',
+} as const
+
+export const bragBannerEnding = (canEditPlanning: boolean) =>
+  canEditPlanning ? BRAG_SUBMITTED_BANNER.endingEditor : BRAG_SUBMITTED_BANNER.endingViewer
