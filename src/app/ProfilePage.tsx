@@ -29,7 +29,7 @@ import {
   formatTotalTime,
   satSuperscore,
 } from '../lib/profile'
-import { SAT_SECTION_LABELS, TEST_SCORE_RANGES, testScoreError } from '../lib/sat-copy'
+import { SAT_SECTION_LABELS, TEST_DATE_LABEL, TEST_SCORE_RANGES, testScoreError } from '../lib/sat-copy'
 import {
   AG_AREAS, COMMON_APP_ACTIVITY_SLOTS, UC_ACTIVITY_CATEGORIES, UC_ACTIVITY_SLOTS,
   UC_HONORS_CAP_TOTAL, UC_MIN_GPA_NONRESIDENT, UC_MIN_GPA_RESIDENT,
@@ -357,7 +357,7 @@ function TestScoreDialog({ score, count, onClose }: { score: TestScore | null; c
           />
         )}
         <label className="field" style={{ width: 170 }}>
-          <span className="field-label">{planned ? 'Test date (planned)' : 'Test date'}</span>
+          <span className="field-label">{planned ? TEST_DATE_LABEL.planned : TEST_DATE_LABEL.taken}</span>
           <input className="input" type="date" value={date ?? ''} onChange={(e) => setDate(e.target.value)} />
         </label>
       </div>

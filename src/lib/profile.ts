@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
-import { SAT_SECTION_LABELS } from './sat-copy'
+import { SAT_SECTION_LABELS, TEST_KIND_LABELS as KIND_NAMES } from './sat-copy'
 import type {
   ActivityEntry,
   CourseLevel,
@@ -12,12 +12,8 @@ import type {
 
 /* ---------- labels ---------- */
 
-export const TEST_KIND_LABELS: Record<TestKind, string> = {
-  sat: 'SAT',
-  act: 'ACT',
-  ap: 'AP',
-  psat: 'PSAT',
-}
+/** Lives in ./sat-copy (no imports) so the node-run deadline rules can use it. */
+export const TEST_KIND_LABELS: Record<TestKind, string> = KIND_NAMES
 
 export const TERM_LABELS: Record<CourseTerm, string> = {
   full_year: 'Full year',

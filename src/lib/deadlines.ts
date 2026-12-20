@@ -7,7 +7,9 @@
 import { supabase } from './supabase'
 import { ROUND_LABELS } from './schools'
 import type { DatedItem } from './deadlines-shape'
-import { isCalendarEvent, PLANNER_LINKS } from './deadlines-shape'
+import type { PlannedTestRow } from './deadlines-shape'
+import { isCalendarEvent, plannedTestItems, PLANNER_LINKS } from './deadlines-shape'
+import { todayKey } from './brief-copy'
 import type { Essay, ListSchool, Requirement, Scholarship, Task, WsEvent } from './types'
 
 export * from './deadlines-shape'
@@ -35,13 +37,21 @@ type DatedEssay = Pick<
  * `includeFinance` / `includeEssays` should reflect the caller's permission on
  * those two modules — RLS refuses either way, but asking for rows the reader
  * cannot see just to drop them is a wasted round trip.
+ *
+ * Planned test dates (#182) are opt-in and off by default: only Planner and
+ * Calendar ask for them (`includeTests`), and only when the reader can see the
+ * profile module (`includeProfile`, which test_scores' RLS also requires).
+ * Today and the counselor's student page never pass it, so a test date never
+ * reaches Next up, the overdue count or any brief count.
  */
 export async function fetchDatedItems(
   wsId: string,
   includeFinance: boolean,
   includeEssays: boolean,
+  opts: { includeTests?: boolean; includeProfile?: boolean } = {},
 ): Promise<DatedItem[]> {
-  const [schoolsQ, reqsQ, tasksQ, eventsQ, scholarshipsQ, essaysQ] = await Promise.all([
+  const includeTests = opts.includeTests === true && opts.includeProfile === true
+  const [schoolsQ, reqsQ, tasksQ, eventsQ, scholarshipsQ, essaysQ, testsQ] = await Promise.all([
     supabase.from('list_schools').select('*').eq('workspace_id', wsId),
     supabase.from('requirements').select('*').eq('workspace_id', wsId).not('due_date', 'is', null),
     supabase.from('tasks').select('*').eq('workspace_id', wsId).not('due_date', 'is', null),
@@ -58,6 +68,15 @@ export async function fetchDatedItems(
           .eq('workspace_id', wsId)
           .not('due_date', 'is', null)
       : Promise.resolve({ data: [] as DatedEssay[] }),
+    // The date and what the test is — never the scores.
+    includeTests
+      ? supabase
+          .from('test_scores')
+          .select('id, kind, subject, test_date, planned')
+          .eq('workspace_id', wsId)
+          .eq('planned', true)
+          .not('test_date', 'is', null)
+      : Promise.resolve({ data: [] as PlannedTestRow[] }),
   ])
 
   const schools = (schoolsQ.data as ListSchool[]) ?? []
@@ -124,6 +143,9 @@ export async function fetchDatedItems(
       link: PLANNER_LINKS.month,
     })
   }
+
+  // After the events, so a same-day "Test date" event can stand in for it.
+  items.push(...plannedTestItems((testsQ.data as PlannedTestRow[]) ?? [], items, todayKey()))
 
   for (const sc of (scholarshipsQ.data as Scholarship[]) ?? []) {
     items.push({

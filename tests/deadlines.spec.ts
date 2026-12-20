@@ -14,11 +14,13 @@
  */
 import { test, expect } from '@playwright/test'
 import {
-  KIND_COLOR, KIND_LABEL, KIND_TAG, collapseDay, isCalendarEvent, itemLabel,
-  type DatedItem, type DeadlineKind,
+  KIND_COLOR, KIND_LABEL, KIND_TAG, borrowedNoun, collapseDay, dropPastPlannedTests,
+  isCalendarEvent, itemLabel, plannedTestItems,
+  type DatedItem, type DeadlineKind, type PlannedTestRow,
 } from '../src/lib/deadlines-shape'
+import { TEST_DATE_LABEL, TEST_KIND_LABELS } from '../src/lib/sat-copy'
 
-const ALL_KINDS: DeadlineKind[] = ['round', 'requirement', 'task', 'event', 'scholarship', 'essay']
+const ALL_KINDS: DeadlineKind[] = ['round', 'requirement', 'task', 'event', 'scholarship', 'essay', 'test']
 
 const item = (over: Partial<DatedItem> = {}): DatedItem => ({
   id: 'i1', rowId: 'r1', date: '2026-11-01', title: 'Why Tufts?', kind: 'essay',
@@ -95,4 +97,106 @@ test('a lone essay on a day is one plain line', () => {
 test('a finished essay reads as done rather than disappearing', () => {
   const rows = collapseDay([item({ done: true })])
   expect(rows[0].done).toBe(true)
+})
+
+/* ---------------- 4. planned test dates (#182) ---------------- */
+
+const TODAY = '2027-01-15'
+
+const score = (over: Partial<PlannedTestRow> = {}): PlannedTestRow => ({
+  id: 't1', kind: 'sat', subject: '', test_date: '2027-03-13', planned: true,
+  ...over,
+})
+
+const testEvent = (over: Partial<DatedItem> = {}): DatedItem =>
+  item({ id: 'event-e1', rowId: 'e1', kind: 'event', eventKind: 'test', title: 'SAT', date: '2027-03-13', link: '/app/planner?view=month', ...over })
+
+test('a planned test dated after today becomes one read-only row linking to Profile', () => {
+  const out = plannedTestItems([score()], [], TODAY)
+  expect(out).toHaveLength(1)
+  expect(out[0]).toMatchObject({
+    id: 'test-t1', rowId: 't1', date: '2027-03-13', kind: 'test',
+    title: TEST_KIND_LABELS.sat, link: '/app/profile',
+  })
+  // Never styled as done, never a calendar row (so no Edit or Remove control).
+  expect(out[0].done).toBeUndefined()
+  expect(isCalendarEvent(out[0])).toBe(false)
+  expect(collapseDay(out)[0].done).toBe(false)
+})
+
+test('a planned test dated today is shown', () => {
+  expect(plannedTestItems([score({ test_date: TODAY })], [], TODAY)).toHaveLength(1)
+})
+
+test('a planned test dated before today is absent (never late, never overdue)', () => {
+  expect(plannedTestItems([score({ test_date: '2027-01-14' })], [], TODAY)).toEqual([])
+})
+
+test('a score that is not planned, or has no date, is absent', () => {
+  expect(plannedTestItems([score({ planned: false })], [], TODAY)).toEqual([])
+  expect(plannedTestItems([score({ test_date: null })], [], TODAY)).toEqual([])
+})
+
+test('the AP title adds the subject when there is one', () => {
+  const [bio] = plannedTestItems([score({ kind: 'ap', subject: ' Biology ' })], [], TODAY)
+  expect(bio.title).toBe(`${TEST_KIND_LABELS.ap} Biology`)
+  const [bare] = plannedTestItems([score({ kind: 'ap', subject: '  ' })], [], TODAY)
+  expect(bare.title).toBe(TEST_KIND_LABELS.ap)
+  // The subject only belongs to AP.
+  const [sat] = plannedTestItems([score({ subject: 'Spring' })], [], TODAY)
+  expect(sat.title).toBe(TEST_KIND_LABELS.sat)
+})
+
+test('the tag reuses Profile\u2019s constant and the ivy of a test-date event', () => {
+  expect(KIND_LABEL.test).toBe(TEST_DATE_LABEL.planned)
+  expect(KIND_TAG.test).toBe(KIND_TAG.event)
+  expect(KIND_COLOR.test).toBe(KIND_COLOR.event)
+})
+
+test('a same-day test event naming the same test wins over the planned row', () => {
+  expect(plannedTestItems([score()], [testEvent()], TODAY)).toEqual([])
+  expect(plannedTestItems([score()], [testEvent({ title: 'sat at Lincoln High' })], TODAY)).toEqual([])
+  const ap = score({ kind: 'ap', subject: 'Biology' })
+  expect(plannedTestItems([ap], [testEvent({ title: 'AP Biology exam' })], TODAY)).toEqual([])
+})
+
+test('the planned row stays when the event does not match', () => {
+  const one = (ev: DatedItem, row = score()) => plannedTestItems([row], [ev], TODAY)
+  expect(one(testEvent({ date: '2027-03-14' })), 'different date').toHaveLength(1)
+  expect(one(testEvent({ title: 'ACT' })), 'different kind').toHaveLength(1)
+  expect(one(testEvent({ title: 'PSAT' })), 'PSAT is not SAT').toHaveLength(1)
+  expect(one(testEvent({ eventKind: 'other' })), 'not a test event').toHaveLength(1)
+  expect(
+    one(testEvent({ title: 'AP Chemistry' }), score({ kind: 'ap', subject: 'Biology' })),
+    'different AP subject',
+  ).toHaveLength(1)
+})
+
+test('two planned tests on one day keep a row each', () => {
+  const rows = plannedTestItems(
+    [score({ id: 'a', kind: 'ap', subject: 'Biology', test_date: '2027-05-04' }),
+      score({ id: 'b', kind: 'ap', subject: 'Chemistry', test_date: '2027-05-04' })],
+    [], TODAY,
+  )
+  expect(rows).toHaveLength(2)
+  const day = collapseDay(rows)
+  expect(day).toHaveLength(2)
+  expect(day.every((d) => !d.collapsed)).toBe(true)
+})
+
+test('a page left open past midnight drops yesterday\u2019s test, and only that', () => {
+  const [t] = plannedTestItems([score({ test_date: TODAY })], [], TODAY)
+  const pastTask = item({ id: 'task-x', kind: 'task', date: '2027-01-10' })
+  const tomorrow = '2027-01-16'
+  expect(dropPastPlannedTests([t, pastTask], tomorrow)).toEqual([pastTask])
+  expect(dropPastPlannedTests([t, pastTask], TODAY)).toEqual([t, pastTask])
+})
+
+test('the day sheet names borrowed test dates without the planned suffix', () => {
+  const [t] = plannedTestItems([score()], [], TODAY)
+  const noun = borrowedNoun(t)
+  expect(noun).not.toContain('(')
+  expect(noun.toLowerCase()).toContain('test date')
+  // Every other kind keeps the old rule.
+  expect(borrowedNoun(item({ kind: 'essay' }))).toBe(`${KIND_LABEL.essay.toLowerCase()}s`)
 })
