@@ -7,6 +7,7 @@ import {
   matchesQuery,
   sortCaseload,
   totalsFor,
+  withToRead,
   type CaseloadFilter,
   type SortKey,
 } from '../../lib/caseload'
@@ -53,8 +54,10 @@ export default function StudentsPage() {
   // counselor dashboard's figures rail drives — these chips used to re-implement
   // it inline, which is how "needs attention" here and there drift apart.
   const shown = useMemo(
-    () => sortCaseload(filterCaseload(rows.filter((r) => matchesQuery(r, q)), filter), sort),
-    [rows, q, sort, filter],
+    // #169: ESSAYS, "Waiting on me" and the sort count review_queue rows,
+    // the same number as the "Essays to read" figure above.
+    () => sortCaseload(filterCaseload(withToRead(rows.filter((r) => matchesQuery(r, q)), queue), filter), sort),
+    [rows, queue, q, sort, filter],
   )
 
   if (loading) return <Spinner label="Loading your students…" />

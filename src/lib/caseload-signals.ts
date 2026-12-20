@@ -76,6 +76,30 @@ export interface CaseloadRow {
      module returns nothing, so "absent" means "nothing we can read", never
      "no deferrals". Read it through hasPendingOutcome(). */
   pending_outcomes?: PendingOutcome[]
+  /* ---- client-side, #169 ----
+     How many review_queue() rows this student has for the caller: essays
+     asked of me OR awaiting feedback, each counted once, none I've signed
+     off. Merged in by withToRead(). Read it through toReadCount(). */
+  to_read?: number
+}
+
+/** #169: attach each student's review_queue() row count. Adding the caseload
+    rpc's drafts_awaiting and my_pending_requests counted one essay twice when
+    it was both, and kept counting it after my sign-off; the queue does
+    neither. Every row gets a number (0 when the queue has none for it), and
+    the input rows are not changed. */
+export function withToRead(rows: CaseloadRow[], queue: Array<{ workspace_id: string }>): CaseloadRow[] {
+  const byWs = new Map<string, number>()
+  for (const q of queue) byWs.set(q.workspace_id, (byWs.get(q.workspace_id) ?? 0) + 1)
+  return rows.map((r) => ({ ...r, to_read: byWs.get(r.workspace_id) ?? 0 }))
+}
+
+/** #169: the ONE "to read" number for a student, shared by Today's roster
+    cell, the Students ESSAYS cell, the "Waiting on me" filter and the to-read
+    sort. Before the queue lands (or if it fails) it is 0, the same as the
+    "Essays to read" KPI, which is the queue's length. */
+export function toReadCount(r: CaseloadRow): number {
+  return r.to_read ?? 0
 }
 
 /** One row of the #163 decisions query: decisions.select('workspace_id, outcome, list_schools(name)'). */
@@ -536,10 +560,7 @@ export function sortCaseload(rows: CaseloadRow[], key: SortKey): CaseloadRow[] {
     case 'activity':
       return out.sort((a, b) => (daysSince(studentLastSeenAt(b)) ?? 1e9) - (daysSince(studentLastSeenAt(a)) ?? 1e9))
     case 'waiting':
-      return out.sort(
-        (a, b) =>
-          b.drafts_awaiting + b.my_pending_requests - (a.drafts_awaiting + a.my_pending_requests),
-      )
+      return out.sort((a, b) => toReadCount(b) - toReadCount(a))
   }
 }
 
@@ -616,7 +637,7 @@ export function filterCaseload(rows: CaseloadRow[], key: CaseloadFilter): Caselo
     case 'attention':
       return rows.filter((r) => triageFor(r).level === 'urgent')
     case 'waiting':
-      return rows.filter((r) => r.drafts_awaiting + r.my_pending_requests > 0)
+      return rows.filter((r) => toReadCount(r) > 0)
     case 'late':
       return rows.filter((r) => overdueCount(r) > 0)
     case 'week':
