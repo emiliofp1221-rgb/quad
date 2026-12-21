@@ -8,8 +8,9 @@
  *   - Planner (Schedule) and Calendar (agenda) show the row, linking to
  *     Profile, with the planned tag and no Edit or Remove control, even for an
  *     owner who can edit planning (done 1, 3, 4).
- *   - Today never asks for test_scores, and its brief reads the same with and
- *     without a planned test (done 2).
+ *   - Today keeps the test out of everything but the Planner desk row, which
+ *     counts what Planner shows (#188). Its brief, headline and Next up read
+ *     the same with and without a planned test (#182 done 2).
  *   - Someone who can see planning but not profile: Planner never asks for
  *     test_scores (done 2, the includeProfile gate).
  *
@@ -17,6 +18,7 @@
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
 import { PLANNER_LINKS } from '../src/lib/deadlines-shape'
+import { DESK_PLANNER, plannerDeskFact } from '../src/lib/brief-copy'
 import { TEST_DATE_LABEL, TEST_KIND_LABELS } from '../src/lib/sat-copy'
 import { toDateOnly } from '../src/lib/utils'
 
@@ -131,22 +133,87 @@ test('Calendar shows the planned test on its day, read-only in the day sheet', a
   await expectReadOnlyRow(page, page.getByRole('dialog'))
 })
 
-test('Today never asks for test_scores, and reads the same with or without one', async ({ page }) => {
-  const read = async (rows: Record<string, unknown[]>) => {
-    const calls = await signIn(page, rows)
-    await page.goto('/app')
-    await expect(page.locator('main')).toContainText(/\S/)
-    await page.waitForLoadState('networkidle')
-    const text = await page.locator('main').innerText()
-    await page.unrouteAll({ behavior: 'ignoreErrors' })
-    await page.context().clearCookies()
-    await page.evaluate(() => localStorage.clear())
-    return { calls, text }
+/** Today's main text, and the Planner desk row's fact on its own. */
+async function readToday(page: Page, rows: Record<string, unknown[]>, membership: object = owner) {
+  const calls = await signIn(page, rows, membership)
+  await page.goto('/app')
+  const row = page.locator('.brief-index a[href="/app/planner"] .fact')
+  await expect(row).toHaveCount(1)
+  await page.waitForLoadState('networkidle')
+  const fact = (await row.textContent()) ?? ''
+  // Everything else on Today, with only the Planner row's fact taken out.
+  const rest = await page.locator('main').evaluate((m) => {
+    const c = m.cloneNode(true) as HTMLElement
+    c.querySelector('.brief-index a[href="/app/planner"] .fact')?.remove()
+    return c.textContent
+  })
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await page.context().clearCookies()
+  await page.evaluate(() => localStorage.clear())
+  return { calls, fact, rest }
+}
+
+// #188 done 1, 4: the Planner row counts the test Planner shows; nothing else
+// on Today (headline, Next up, late count, brief) changes (#182 C2).
+test('Today: the Planner desk row counts a planned test, and nothing else on Today changes', async ({ page }) => {
+  const without = await readToday(page, {})
+  const withTest = await readToday(page, { test_scores: [plannedSat] })
+  expect(without.fact).toBe(DESK_PLANNER.none)
+  expect(withTest.fact).toBe(DESK_PLANNER.open(1))
+  expect(withTest.rest).toBe(without.rest)
+  // Asked, but only for the date and what the test is: never the scores.
+  expect(withTest.calls.length).toBeGreaterThan(0)
+  for (const u of withTest.calls) expect(decodeURIComponent(u)).not.toContain('section')
+})
+
+// #188 done 6: a planned test whose day has passed is not counted (Planner drops it).
+test('Today: a past planned test is not counted on the Planner desk row', async ({ page }) => {
+  const past = await readToday(page, { test_scores: [{ ...plannedSat, test_date: inDays(-3) }] })
+  expect(past.fact).toBe(DESK_PLANNER.none)
+})
+
+// #188 done 2: a same-day "Test date" event naming the test stands in for it,
+// so the row counts one thing, as Planner shows one row.
+test('Today: a test with a same-day event naming it counts once', async ({ page }) => {
+  const ev = {
+    id: '00000000-0000-4000-8000-0000000000e1', workspace_id: WS_ID, title: 'SAT at Lincoln High',
+    date: plannedSat.test_date, kind: 'test', list_school_id: null, created_at: NOW,
   }
-  const without = await read({})
-  const withTest = await read({ test_scores: [plannedSat] })
-  expect(withTest.calls).toEqual([])
-  expect(withTest.text).toBe(without.text)
+  const both = await readToday(page, { test_scores: [plannedSat], events: [ev] })
+  expect(both.fact).toBe(DESK_PLANNER.open(1))
+})
+
+// #188 done 3: without profile view, no test_scores request and the same row.
+test('Today: without profile view, no test_scores request and the Planner row is unchanged', async ({ page }) => {
+  // Only an owner gets the student desk; perms on the membership override the role.
+  const ownerNoProfile = { ...owner, perms: { profile: 'none' } }
+  const hidden = await readToday(page, { test_scores: [plannedSat] }, ownerNoProfile)
+  expect(hidden.calls).toEqual([])
+  expect(hidden.fact).toBe(DESK_PLANNER.none)
+})
+
+// #188 done 5: the pure rule.
+test.describe('#188 pure: plannerDeskFact', () => {
+  const t = { id: 'test-1' }
+  test('only a planned test reads one thing with a date', () => {
+    expect(plannerDeskFact(0, 0, [], [t])).toBe(DESK_PLANNER.open(1))
+  })
+  test('a test plus a done-only list reads one thing, not nothing left', () => {
+    expect(plannerDeskFact(0, 0, [{ done: true }], [t])).toBe(DESK_PLANNER.open(1))
+  })
+  test('open items plus tests add up', () => {
+    expect(plannerDeskFact(0, 0, [{ done: false }, { done: false }, { done: true }], [t, t])).toBe(DESK_PLANNER.open(4))
+  })
+  test('no tests: none, noneLeft and open as before', () => {
+    expect(plannerDeskFact(0, 0, [], [])).toBe(DESK_PLANNER.none)
+    expect(plannerDeskFact(0, 0, [{ done: true }], [])).toBe(DESK_PLANNER.noneLeft)
+    expect(plannerDeskFact(0, 0, [{ done: false }, { done: true }], [])).toBe(DESK_PLANNER.open(1))
+  })
+  test('tracked requirements keep their line, tests or not', () => {
+    const line = plannerDeskFact(3, 1, [], [])
+    expect(line).toMatch(/\b1\b.*\b3\b/)
+    expect(plannerDeskFact(3, 1, [{ done: false }], [t, t])).toBe(line)
+  })
 })
 
 test('without profile view, Planner never asks for test_scores', async ({ page }) => {

@@ -38,11 +38,13 @@ type DatedEssay = Pick<
  * those two modules — RLS refuses either way, but asking for rows the reader
  * cannot see just to drop them is a wasted round trip.
  *
- * Planned test dates (#182) are opt-in and off by default: only Planner and
- * Calendar ask for them (`includeTests`), and only when the reader can see the
- * profile module (`includeProfile`, which test_scores' RLS also requires).
- * Today and the counselor's student page never pass it, so a test date never
- * reaches Next up, the overdue count or any brief count.
+ * Planned test dates (#182) are opt-in and off by default: only Planner,
+ * Calendar and student Today ask for them (`includeTests`), and only when the
+ * reader can see the profile module (`includeProfile`, which test_scores' RLS
+ * also requires). Today splits the 'test' items off at once and counts them
+ * only on its Planner desk row (#188), so a test date never reaches Next up,
+ * the overdue count or any brief count. The counselor's student page never
+ * passes it.
  */
 export async function fetchDatedItems(
   wsId: string,

@@ -534,6 +534,25 @@ export const DESK_PLANNER = {
 } as const
 
 /**
+ * The student's Planner desk fact (#188). It describes the Planner page, so it
+ * counts what Planner shows: the open dated items plus the planned tests
+ * (already filtered by plannedTestItems: today or later, deduped against a
+ * same-day "Test date" event). Planned tests never reach `dated`, so they stay
+ * out of Next up and the brief (#182 C2). Tracked requirements keep their line.
+ */
+export function plannerDeskFact(
+  reqCount: number,
+  reqsDone: number,
+  dated: ReadonlyArray<{ done?: boolean }>,
+  plannedTests: ReadonlyArray<unknown>,
+): string {
+  if (reqCount) return `${reqsDone} of ${reqCount} requirements done`
+  if (!dated.length && !plannedTests.length) return DESK_PLANNER.none
+  const open = dated.filter((d) => !d.done).length + plannedTests.length
+  return open ? DESK_PLANNER.open(open) : DESK_PLANNER.noneLeft
+}
+
+/**
  * The Planner row in the counselor's "The rest of the office" (#152). It counts
  * tasks on the counselor across the caseload and opens the To-dos of the
  * student holding the most. With tasks in 2+ students' workspaces it names
