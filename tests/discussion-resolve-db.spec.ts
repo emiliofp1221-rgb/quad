@@ -106,10 +106,17 @@ const discussionCards = (page: Page) =>
   page.locator('.note-card:not(.resolved-fold .note-card)').filter({ has: page.getByText(BODY, { exact: true }) })
 const foldCards = (page: Page) =>
   page.locator('.resolved-fold .note-card').filter({ has: page.getByText(BODY, { exact: true }) })
-const status = async () =>
-  ((await admin.from('comments').select('status').eq('id', commentId).single()).data as { status: string }).status
-const replies = async () =>
-  ((await admin.from('comments').select('body, status').eq('parent_id', commentId)).data ?? []) as { body: string; status: string }[]
+/** Reads fail loudly: a failed query must not read as "no rows". */
+const status = async () => {
+  const r = await admin.from('comments').select('status').eq('id', commentId).single()
+  if (r.error) throw new Error(r.error.message)
+  return (r.data as { status: string }).status
+}
+const replies = async () => {
+  const r = await admin.from('comments').select('body, status').eq('parent_id', commentId)
+  if (r.error) throw new Error(r.error.message)
+  return r.data as { body: string; status: string }[]
+}
 
 test('a view-only reader who did not write the comment gets no Resolve', async ({ page }) => {
   test.setTimeout(90_000)
