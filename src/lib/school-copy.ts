@@ -48,3 +48,12 @@ export const SUGGESTIONS_HEADER = {
 
 export const suggestionsHeader = (editable: boolean, ownerName: string | null | undefined) =>
   editable ? SUGGESTIONS_HEADER.editor : SUGGESTIONS_HEADER.viewer(ownerName)
+
+/** Suggest a school, pick first and then send (#184). The school's name after
+    `send` is data, added in a visually hidden span so the button's accessible
+    name is "Suggest <school>". */
+export const SUGGEST_COPY = {
+  noteLabel: 'Why this school? (optional)',
+  change: 'Change',
+  send: 'Suggest',
+} as const

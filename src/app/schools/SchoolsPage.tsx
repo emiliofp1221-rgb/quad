@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   DndContext,
@@ -49,6 +49,7 @@ import { cls, fmtDate, fmtPct } from '../../lib/utils'
 import {
   SCHOOL_NO_MATCH_HINT,
   SCHOOL_RESULT_STAT_LABELS,
+  SUGGEST_COPY,
   schoolsSubtitle,
   suggestionsHeader,
 } from '../../lib/school-copy'
@@ -89,6 +90,21 @@ export function SchoolPickerDialog({
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [searched, setSearched] = useState(false)
+  /* Suggest mode only (#184): a click on a result selects it; the Suggest
+     button (or Enter in the note) sends the school and the note together.
+     The name is fixed at selection, so the custom row can't drift with q. */
+  const [selected, setSelected] = useState<{ cat: CatalogSchool | null; name: string } | null>(null)
+  // Holds synchronously, so a double press or Enter plus a click sends once.
+  const busyRef = useRef(false)
+  const noteRef = useRef<HTMLInputElement>(null)
+  const formId = useId()
+  const selectedId = useId()
+
+  // A pick moves focus to the note. Change needs no effect: the search box
+  // mounts again with autoFocus, which puts focus back in it.
+  useEffect(() => {
+    if (selected) noteRef.current?.focus()
+  }, [selected])
 
   useEffect(() => {
     const term = q.trim()
@@ -111,49 +127,19 @@ export function SchoolPickerDialog({
     setBusy(true)
     const name = cat?.name ?? q.trim()
     try {
-      if (mode === 'add') {
-        const { count } = await supabase
-          .from('list_schools')
-          .select('*', { count: 'exact', head: true })
-          .eq('workspace_id', wsId)
-        const school = await addSchool({
-          workspaceId: wsId,
-          userId: session.user.id,
-          catalog: cat ?? undefined,
-          customName: name,
-          position: count ?? 0,
-        })
-        toast(`${name} added to ${isSupportingAdult ? 'the' : 'your'} list`)
-        onPicked?.(school)
-      } else {
-        const { error } = await supabase.from('school_suggestions').insert({
-          workspace_id: wsId,
-          catalog_id: cat?.id ?? null,
-          name,
-          note: note.trim(),
-          suggested_by: session.user.id,
-        })
-        if (error) throw error
-        const myName = members.find((m) => m.user_id === session.user.id)?.profile?.name ?? 'Someone'
-        if (workspace) {
-          notifyUsers({
-            workspaceId: wsId,
-            actorId: session.user.id,
-            userIds: [workspace.owner_id],
-            kind: 'suggestion',
-            title: `${myName} suggested ${name}`,
-            body: note.trim() || undefined,
-            link: '/app/schools',
-          })
-        }
-        logActivity({
-          workspaceId: wsId,
-          actorId: session.user.id,
-          verb: 'school_suggested',
-          summary: `suggested ${name}`,
-        })
-        toast(`Suggested ${name}`)
-      }
+      const { count } = await supabase
+        .from('list_schools')
+        .select('*', { count: 'exact', head: true })
+        .eq('workspace_id', wsId)
+      const school = await addSchool({
+        workspaceId: wsId,
+        userId: session.user.id,
+        catalog: cat ?? undefined,
+        customName: name,
+        position: count ?? 0,
+      })
+      toast(`${name} added to ${isSupportingAdult ? 'the' : 'your'} list`)
+      onPicked?.(school)
       onSaved?.()
       onClose()
     } catch {
@@ -162,17 +148,107 @@ export function SchoolPickerDialog({
     }
   }
 
+  /** Suggest mode: sends the selected school with the note (#184). */
+  async function send(e: React.FormEvent) {
+    e.preventDefault()
+    if (busyRef.current || !selected || !wsId || !session) return
+    busyRef.current = true
+    setBusy(true)
+    const { cat, name } = selected
+    try {
+      const { error } = await supabase.from('school_suggestions').insert({
+        workspace_id: wsId,
+        catalog_id: cat?.id ?? null,
+        name,
+        note: note.trim(),
+        suggested_by: session.user.id,
+      })
+      if (error) throw error
+      const myName = members.find((m) => m.user_id === session.user.id)?.profile?.name ?? 'Someone'
+      if (workspace) {
+        notifyUsers({
+          workspaceId: wsId,
+          actorId: session.user.id,
+          userIds: [workspace.owner_id],
+          kind: 'suggestion',
+          title: `${myName} suggested ${name}`,
+          body: note.trim() || undefined,
+          link: '/app/schools',
+        })
+      }
+      logActivity({
+        workspaceId: wsId,
+        actorId: session.user.id,
+        verb: 'school_suggested',
+        summary: `suggested ${name}`,
+      })
+      toast(`Suggested ${name}`)
+      onSaved?.()
+      onClose()
+    } catch {
+      toast('That didn’t go through — try again')
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const choose = (cat: CatalogSchool | null) =>
+    mode === 'add' ? pick(cat) : setSelected({ cat, name: cat?.name ?? q.trim() })
+
   return (
     <Dialog
       title={mode === 'add' ? 'Add a school' : 'Suggest a school'}
       onClose={onClose}
       wide
+      footer={
+        selected && (
+          <button
+            type="submit"
+            form={formId}
+            className="btn btn-primary"
+            aria-disabled={busy || undefined}
+          >
+            {SUGGEST_COPY.send}
+            <span className="visually-hidden"> {selected.name}</span>
+          </button>
+        )
+      }
     >
       {mode === 'suggest' && (
         <p className="u-muted" style={{ marginTop: -6 }}>
           Suggestions land in the student’s inbox — nothing is added until they accept.
         </p>
       )}
+      {selected ? (
+        <>
+          <div className="school-selected">
+            <div className="school-result-id" id={selectedId}>
+              <strong>{selected.name}</strong>
+              {selected.cat && (selected.cat.city || selected.cat.state) && (
+                <span className="u-sm u-muted">
+                  {[selected.cat.city, selected.cat.state].filter(Boolean).join(', ')}
+                </span>
+              )}
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelected(null)}>
+              {SUGGEST_COPY.change}
+            </button>
+          </div>
+          <form id={formId} onSubmit={send}>
+            <label className="field">
+              <span className="field-label">{SUGGEST_COPY.noteLabel}</span>
+              <input
+                ref={noteRef}
+                className="input"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                aria-describedby={selectedId}
+              />
+            </label>
+          </form>
+        </>
+      ) : (
+        <>
       <div className="school-search">
         <Search />
         <input
@@ -183,14 +259,6 @@ export function SchoolPickerDialog({
           autoFocus
         />
       </div>
-      {mode === 'suggest' && (
-        <input
-          className="input"
-          placeholder="Why this school? (optional note)"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-      )}
       <div className="school-results">
         {results.map((r) => {
           const taken = existingNames.has(r.name.toLowerCase())
@@ -199,7 +267,7 @@ export function SchoolPickerDialog({
               key={r.id}
               className="school-result"
               disabled={taken || busy}
-              onClick={() => pick(r)}
+              onClick={() => choose(r)}
             >
               <div className="school-result-id">
                 <strong>{r.name}</strong>
@@ -248,12 +316,14 @@ export function SchoolPickerDialog({
           </p>
         )}
         {q.trim().length >= 2 && (
-          <button className="school-result custom" disabled={busy} onClick={() => pick(null)}>
+          <button className="school-result custom" disabled={busy} onClick={() => choose(null)}>
             <Sparkles />
             {mode === 'add' ? `Add “${q.trim()}” as a custom school` : `Suggest “${q.trim()}”`}
           </button>
         )}
       </div>
+        </>
+      )}
     </Dialog>
   )
 }

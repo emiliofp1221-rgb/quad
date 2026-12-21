@@ -277,12 +277,9 @@ test.describe('no catalog match: the full-name hint (#143)', () => {
       const custom = kids.last()
       await expect(custom).toHaveClass(/\bcustom\b/)
       await expect(custom).toHaveText(mode === 'add' ? 'Add “zzqx” as a custom school' : 'Suggest “zzqx”')
-      // Keyboard order is unchanged: the search field, (suggest: the note field,) then the custom button.
+      // Keyboard order: the search field, then the custom button. In Suggest
+      // mode the note field shows only once a school is selected (#184).
       await searchBox(page).focus()
-      if (mode === 'suggest') {
-        await page.keyboard.press('Tab')
-        await expect(page.getByRole('dialog').getByPlaceholder('Why this school? (optional note)')).toBeFocused()
-      }
       await page.keyboard.press('Tab')
       await expect(custom).toBeFocused()
     })
