@@ -8,7 +8,8 @@
  * with Ortiz yet.
  *
  * - C1: Today's unread row for Priya opens her direct thread: selected row,
- *   header and composer name her, her message is shown; a reload keeps it;
+ *   header and composer name her, her message is shown; the family group is
+ *   never selected on the way (no read marker for it); a reload keeps it;
  *   the group can still be picked from the list afterwards; back on Today
  *   her unread row is gone (the visit marked the thread read).
  * - C2: Jordan's door (student page Message button) creates the direct thread
@@ -100,9 +101,12 @@ test.beforeAll(async () => {
     ]),
   )
   must(
-    await admin.from('chat_messages').insert({
-      conversation_id: ids.priyaDm, workspace_id: ids.priyaWs, author_id: ids.priya, body: PRIYA_SAYS,
-    }),
+    await admin.from('chat_messages').insert([
+      { conversation_id: ids.priyaDm, workspace_id: ids.priyaWs, author_id: ids.priya, body: PRIYA_SAYS },
+      // The family group has a message too, so selecting it (even for a
+      // moment) would post a read marker for it.
+      { conversation_id: ids.priyaGroup, workspace_id: ids.priyaWs, author_id: ids.parent, body: `family ${stamp}` },
+    ]),
   )
 })
 
@@ -158,6 +162,15 @@ test('C1: Today unread row opens Priya’s direct thread; reload keeps it; the g
   await expect(row).toBeVisible({ timeout: 30_000 })
   await expect(row).toHaveAttribute('href', studentChatPath(ids.priyaWs))
 
+  // Every conversation this visit marks read: the group must never be one of
+  // them before the counselor picks it (it is never selected on the way).
+  const readsFor: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/rest/v1/chat_reads') && r.method() === 'POST') {
+      const body = r.postDataJSON() as { conversation_id?: string } | { conversation_id?: string }[]
+      for (const b of Array.isArray(body) ? body : [body]) if (b?.conversation_id) readsFor.push(b.conversation_id)
+    }
+  })
   const marked = page.waitForResponse(
     (r) => r.url().includes('/rest/v1/chat_reads') && r.request().method() === 'POST' && r.ok(),
   )
@@ -169,6 +182,9 @@ test('C1: Today unread row opens Priya’s direct thread; reload keeps it; the g
 
   await page.reload()
   await expectDirectWith(page, PRIYA)
+  await page.waitForTimeout(500)
+  expect(readsFor, 'only the direct thread was marked read').toContain(ids.priyaDm)
+  expect(readsFor, 'the family group was never selected on the way').not.toContain(ids.priyaGroup)
 
   // Picking the group from the list still works (the param is spent).
   await page.locator('button.chat-convo').filter({ has: page.locator('.chat-thread-avatar.group') }).click()
