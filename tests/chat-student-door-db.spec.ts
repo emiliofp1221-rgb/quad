@@ -142,6 +142,25 @@ async function expectGroup(page: Page) {
   await expect(selected(page).locator('.chat-thread-avatar.group')).toHaveCount(1)
 }
 
+/** Every conversation whose thread the page loads (ChatPage fetches the
+    selected thread's messages by conversation_id). Collected from now on. */
+function threadsOpened(page: Page) {
+  const seen: string[] = []
+  page.on('request', (r) => {
+    if (r.method() !== 'GET' || !r.url().includes('/rest/v1/chat_messages')) return
+    const c = new URL(r.url()).searchParams.get('conversation_id')
+    if (c?.startsWith('eq.')) seen.push(c.slice(3))
+  })
+  return seen
+}
+
+/** Which of these conversations are the workspace's group (service role). */
+async function groupsAmong(convIds: string[]) {
+  if (convIds.length === 0) return []
+  const rows = must(await admin.from('conversations').select('id, kind').in('id', [...new Set(convIds)])) as { id: string; kind: string }[]
+  return rows.filter((r) => r.kind === 'group').map((r) => r.id)
+}
+
 async function directCount(a: string, b: string, ws: string) {
   const rows = must(
     await admin.from('conversations').select('id').eq('workspace_id', ws).eq('kind', 'direct').eq('dm_key', [a, b].sort().join(':')),
@@ -174,6 +193,7 @@ test('C1: Today unread row opens Priya’s direct thread; reload keeps it; the g
   const marked = page.waitForResponse(
     (r) => r.url().includes('/rest/v1/chat_reads') && r.request().method() === 'POST' && r.ok(),
   )
+  const opened = threadsOpened(page)
   await row.click()
   await expect(page).toHaveURL(new RegExp(`/app/chat\\?with=${ids.priya}$`))
   await expectDirectWith(page, PRIYA)
@@ -184,7 +204,8 @@ test('C1: Today unread row opens Priya’s direct thread; reload keeps it; the g
   await expectDirectWith(page, PRIYA)
   await page.waitForTimeout(500)
   expect(readsFor, 'only the direct thread was marked read').toContain(ids.priyaDm)
-  expect(readsFor, 'the family group was never selected on the way').not.toContain(ids.priyaGroup)
+  expect(readsFor, 'the family group was never marked read on the way').not.toContain(ids.priyaGroup)
+  expect(await groupsAmong(opened), 'the family group was never selected on the way').toEqual([])
 
   // Picking the group from the list still works (the param is spent).
   await page.locator('button.chat-convo').filter({ has: page.locator('.chat-thread-avatar.group') }).click()
@@ -200,6 +221,7 @@ test('C1: Today unread row opens Priya’s direct thread; reload keeps it; the g
 test('C2: Jordan’s door creates one direct thread through get-or-create, also when followed twice', async ({ page }) => {
   expect(await directCount(ids.jordan, ids.ortiz, ids.jordanWs), 'seed: no DM yet').toBe(0)
   await signIn(page)
+  const opened = threadsOpened(page)
   for (let i = 0; i < 2; i++) {
     await page.goto(`/app/students/${ids.jordanWs}`)
     const btn = page.locator('.detail-actions').getByRole('link', { name: CHAT_COPY.message('Jordan'), exact: true })
@@ -209,6 +231,9 @@ test('C2: Jordan’s door creates one direct thread through get-or-create, also 
     await expectDirectWith(page, JORDAN)
   }
   expect(await directCount(ids.jordan, ids.ortiz, ids.jordanWs)).toBe(1)
+  // While the get-or-create call was in flight the group was not selected.
+  expect(opened.length, 'threads were loaded').toBeGreaterThan(0)
+  expect(await groupsAmong(opened), 'the group was never selected on the way').toEqual([])
   expect(await messageCount(ids.jordanWs), 'nothing was sent').toBe(0)
 })
 
