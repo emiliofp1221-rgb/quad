@@ -412,6 +412,10 @@ export const COUNSELOR_ROSTER = {
 export const COUNSELOR_HEADLINE = {
   deadlineSubject: (title: string) => (title.endsWith(' deadline') ? `the ${title}` : title),
   startWith: (name: string, subject: string, when: string) => `Start with ${name} — ${subject} is ${when}.`,
+  /* #175: the lead's past-due work, when no deadline is within the week. Both
+     forms: plural() with one string would give "three thing iss". */
+  pastDue: (name: string, n: number) =>
+    `Start with ${name} — ${plural(n, 'thing is', 'things are')} past due.`,
 } as const
 
 /* "The quiet" item on the counselor's Today (#76). `allTouched` is a claim
