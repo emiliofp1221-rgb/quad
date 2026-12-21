@@ -1510,10 +1510,12 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   const openSuggestions = roots.filter(
     (c) => c.kind === 'suggestion' && c.status === 'open' && matchesFilter(c),
   )
+  // Open only: a resolved one shows once, in the settled fold (#192).
   const general = roots.filter(
     (c) =>
       !c.anchor &&
       c.kind === 'comment' &&
+      c.status === 'open' &&
       (c.visibility === 'shared' || c.author_id === userId) &&
       matchesFilter(c),
   )
@@ -2198,7 +2200,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             {general.map((c) => {
               const name = personName(c.author_id)
               return (
-                <div key={c.id} className={cls('note-card card card-pad', c.status === 'resolved' && 'settled')}>
+                <div key={c.id} className="note-card card card-pad">
                   <div className="u-row" style={{ gap: 7 }}>
                     <Avatar name={name ?? '?'} size="sm" />
                     <strong className="u-sm">{name}</strong>
@@ -2220,6 +2222,17 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                     )}
                   </div>
                   <p className="u-sm">{c.body}</p>
+                  {/* Same gate, name and call as the inline cards (#192). */}
+                  {(editable || c.author_id === userId) && (
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      style={{ marginTop: 6 }}
+                      aria-label={COMMENT_ROW_NAMES.resolve(name, c.body)}
+                      onClick={() => resolveComment(c, true)}
+                    >
+                      <Check /> Resolve
+                    </button>
+                  )}
                   {renderReplies(c)}
                 </div>
               )
