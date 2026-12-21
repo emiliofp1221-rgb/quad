@@ -6,7 +6,8 @@ import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
 import {
   composeBrief, daysBetween, isOpenWriting, listDeskFact, onDeckToday, waves, weekAhead,
 } from '../../lib/brief'
-import { DESK_PLANNER, plural, todayKey } from '../../lib/brief-copy'
+import { DESK_PLANNER, FROM_YOUR_PEOPLE, PEOPLE_UNREAD, plural, todayKey } from '../../lib/brief-copy'
+import { useChatUnreadCount } from '../chat-unread'
 import { DESK_DECISIONS, DESK_ORDER, countOutcomes } from '../decisions-copy'
 import { fmtAgo, fmtDate } from '../../lib/utils'
 import { isOpenFeedback, openVersionId } from '../../lib/feedback'
@@ -190,6 +191,9 @@ export default function Dashboard() {
   // #165: no decisions view means no rows, so no commitment is assumed.
   const committed = outcomes.some((d) => d.committed)
 
+  // #186: the Messages badge's own count; null until it lands.
+  const unreadMessages = useChatUnreadCount()
+
   const brief = useMemo(
     () =>
       composeBrief({
@@ -206,8 +210,9 @@ export default function Dashboard() {
         lastFlourishOn: uid ? lastFlourishOn(uid) : null,
         gradYear: workspace?.grad_year ?? null,
         committed,
+        unreadMessages,
       }),
-    [firstName, schools, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year, committed],
+    [firstName, schools, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year, committed, unreadMessages],
   )
 
   // Record the day a flourish fired so the rare line never lands twice running.
@@ -287,10 +292,13 @@ export default function Dashboard() {
         action={<Link to="/app/chat">All conversation</Link>}
       >
         {letters.length === 0 ? (
-          <p className="brief-empty">
-            Nothing unanswered. When your people leave notes, their words land here first —
-            you'll never have to go hunting for feedback.
-          </p>
+          unreadMessages !== null && unreadMessages > 0 ? (
+            <p className="brief-empty">{PEOPLE_UNREAD.body(unreadMessages)}</p>
+          ) : (
+            <p className="brief-empty">
+              {unreadMessages === 0 ? `${FROM_YOUR_PEOPLE.clear} ` : ''}{FROM_YOUR_PEOPLE.rest}
+            </p>
+          )
         ) : (
           <div>
             {letters.map((l, i) => (

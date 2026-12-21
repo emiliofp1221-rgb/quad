@@ -229,6 +229,7 @@ const brief = (incoming: BriefInput['incomingComments']) =>
     lastFlourishOn: null,
     gradYear: null,
     committed: false,
+    unreadMessages: 0,
   })
 
 const fb = (essayId: string, author = 'Ms. Rivera') => ({ essayId, author, body: 'x', at: '' })

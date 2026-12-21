@@ -39,6 +39,7 @@ const input: BriefInput = {
   lastFlourishOn: null,
   gradYear: null,
   committed: false,
+  unreadMessages: 0,
 }
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
