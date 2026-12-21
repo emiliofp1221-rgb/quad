@@ -106,21 +106,56 @@ async function openShare(page: Page) {
   return create
 }
 
+/**
+ * Records every animation frame, and every focusout with nowhere to go, where
+ * focus sits on <body>. A disabled busy button shows up here even when focus
+ * is later moved back.
+ */
+async function watchForBodyFocus(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __bodyFocus: number }
+    w.__bodyFocus = 0
+    const onBody = () => !document.activeElement || document.activeElement === document.body
+    const tick = () => {
+      if (onBody()) w.__bodyFocus++
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+    document.addEventListener(
+      'focusout',
+      (e) => {
+        if (!(e as FocusEvent).relatedTarget) setTimeout(() => onBody() && w.__bodyFocus++)
+      },
+      true,
+    )
+  })
+}
+const bodyFocusSeen = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __bodyFocus: number }).__bodyFocus)
+
 const newestCopy = (page: Page) =>
   dialog(page).locator('.share-row').last().getByRole('button', { name: /^(Copy link|Copied)$/ })
 
 test('1: Enter on Create link puts focus on the new link’s copy button', async ({ page }) => {
   const posts = countSharePosts(page)
+  // Hold the insert briefly so the in-flight window is long enough to watch.
+  await page.route('**/rest/v1/essay_shares*', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 400))
+    return route.continue()
+  })
   const create = await openShare(page)
   const rows = dialog(page).locator('.share-row')
   const before = await rows.count()
   await dialog(page).locator('input.input').fill('Mr. Park (history)')
   await create.focus()
+  await watchForBodyFocus(page)
   await page.keyboard.press('Enter')
   await expect(rows).toHaveCount(before + 1)
   await expect(rows.last()).toContainText('Mr. Park (history)')
   await expect(newestCopy(page)).toBeFocused()
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('BODY')
+  // Never BODY at any point: not while the request ran, not after.
+  expect(await bodyFocusSeen(page)).toBe(0)
 
   // A second link: focus moves to the newest row, not the earlier one.
   await create.focus()
