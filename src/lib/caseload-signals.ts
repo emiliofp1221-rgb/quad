@@ -17,6 +17,7 @@
    resolves — import from either. */
 
 import type { Role } from './types'
+import { PAST_DUE_AGE } from './brief-copy'
 import { PENDING_OUTCOMES, PENDING_OUTCOME_COPY, type Outcome, type PendingOutcome } from '../app/decisions-copy'
 
 export interface CaseloadRow {
@@ -335,6 +336,14 @@ export function overdueDaysLate(
 ): number | null {
   const d = daysUntil(r.overdue_oldest ?? null, now)
   return d === null ? null : Math.max(0, -d)
+}
+
+/** The age column of a counselor Today "Past due" row (#187): `count` late
+    items, `age` = days since the oldest (overdueDaysLate). With 2+ items the
+    title names a different item than the age, so the age says "oldest". */
+export function pastDueAgeLabel(count: number, age: number | null): string {
+  if (age === null) return PAST_DUE_AGE.noAge
+  return PAST_DUE_AGE.one(age)
 }
 
 /** `now` is injectable so a brief composed for a fixed date does its date maths
