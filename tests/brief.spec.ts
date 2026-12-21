@@ -1852,7 +1852,7 @@ test.describe('#189 unsorted nudge', () => {
     for (const others of [0, 1, 2]) {
       test(`done 1/4/5: ${n} unsorted, ${others} others: lane body and deck are the constants`, () => {
         const schools = listOf(n)
-        expect(schools.filter((s) => needsSorting(s)).length).toBe(n)
+        expect(schools.filter((s) => needsSorting(s, false)).length).toBe(n)
         const b = composeBrief(base({ schools, othersInWorkspace: others }))
         const shape = shapeItem(b)
         const shown = loose.slice(0, Math.min(n, 2)).map((s) => shortName(s.name))
