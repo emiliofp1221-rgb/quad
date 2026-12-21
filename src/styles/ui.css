@@ -1175,6 +1175,19 @@
   line-height: var(--leading-tight);
 }
 
+/* The student a supporting adult is looking at, under the title (#191, as
+   Messages' .chat-list-who, #91). Wraps, never truncates: the name is the point. */
+.ph-who {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 .ph-sub {
   font-family: var(--font-editorial);
   font-size: var(--text-lg);
