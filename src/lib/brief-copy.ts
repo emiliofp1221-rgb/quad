@@ -533,8 +533,8 @@ export function plannerDeskFact(
   plannedTests: ReadonlyArray<unknown>,
 ): string {
   if (reqCount) return `${reqsDone} of ${reqCount} requirements done`
-  if (!dated.length) return DESK_PLANNER.none
-  const open = dated.filter((d) => !d.done).length
+  if (!dated.length && !plannedTests.length) return DESK_PLANNER.none
+  const open = dated.filter((d) => !d.done).length + plannedTests.length
   return open ? DESK_PLANNER.open(open) : DESK_PLANNER.noneLeft
 }
 

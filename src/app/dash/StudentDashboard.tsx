@@ -3,10 +3,11 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
+import { dropPastPlannedTests } from '../../lib/deadlines-shape'
 import {
   composeBrief, daysBetween, isOpenWriting, listDeskFact, onDeckToday, waves, weekAhead,
 } from '../../lib/brief'
-import { DESK_PLANNER, FROM_YOUR_PEOPLE, PEOPLE_UNREAD, plural, todayKey } from '../../lib/brief-copy'
+import { FROM_YOUR_PEOPLE, PEOPLE_UNREAD, plannerDeskFact, plural, todayKey } from '../../lib/brief-copy'
 import { useChatUnreadCount } from '../chat-unread'
 import { DESK_DECISIONS, DESK_ORDER, countOutcomes } from '../decisions-copy'
 import { fmtAgo, fmtDate } from '../../lib/utils'
@@ -58,6 +59,8 @@ export default function Dashboard() {
   const [reqs, setReqs] = useState<Requirement[]>([])
   const [essays, setEssays] = useState<Essay[]>([])
   const [dated, setDated] = useState<DatedItem[]>([])
+  // #188: only for the Planner desk row; never in `dated` (#182 C2).
+  const [plannedTests, setPlannedTests] = useState<DatedItem[]>([])
   const [comments, setComments] = useState<Comment[]>([])
   const [drafts, setDrafts] = useState<Array<Pick<EssayDraft, 'id' | 'essay_id' | 'draft_number' | 'frozen'>>>([])
   const [asks, setAsks] = useState<AskRow[]>([])
@@ -101,7 +104,12 @@ export default function Dashboard() {
         .select('*', { count: 'exact', head: true })
         .eq('workspace_id', wsId)
         .eq('status', 'pending'),
-      fetchDatedItems(wsId, canView('finance'), canView('essays')),
+      // #188: tests too (gated on profile inside), split off below so Next up,
+      // counts and the brief never see them.
+      fetchDatedItems(wsId, canView('finance'), canView('essays'), {
+        includeTests: true,
+        includeProfile: canView('profile'),
+      }),
       // #127: outcomes for the Decisions fact. Same guard as the student file:
       // no decisions view, no request, and the fact stays a quiet line.
       canView('decisions')
@@ -120,7 +128,8 @@ export default function Dashboard() {
     setDrafts((dr.data as typeof drafts) ?? [])
     setAsks((rr.data as AskRow[]) ?? [])
     setSuggestions(sg.count ?? 0)
-    setDated(dt)
+    setDated(dt.filter((d) => d.kind !== 'test'))
+    setPlannedTests(dt.filter((d) => d.kind === 'test'))
     setOutcomes((dc.data as Array<Pick<Decision, 'outcome' | 'committed'>>) ?? [])
     setLoaded(true)
   }, [wsId, canView])
@@ -232,7 +241,6 @@ export default function Dashboard() {
   const onDesk = onDeckToday(essays).length
   const nextWave = waves(schools, new Date())[0]
   const done = reqs.filter((r) => r.status === 'done' || r.status === 'na').length
-  const openDated = dated.filter((d) => !d.done).length
   const outcomeParts = countOutcomes(outcomes, DESK_ORDER)
 
   if (!loaded) {
@@ -350,17 +358,9 @@ export default function Dashboard() {
           },
           {
             mod: 'Planner',
-            /* Guarded on `dated.length` and printed `reqs.length` — two
-               unrelated quantities in one line, which normally rendered
-               "0 of 0 requirements done". Requirements are opt-in; nobody
-               tracking one is not a score of zero. */
-            fact: reqs.length
-              ? `${done} of ${reqs.length} requirements done`
-              : dated.length
-                ? /* #127: all done read "zero things with a date" beside
-                     "Everything with a date is done". */
-                  openDated ? DESK_PLANNER.open(openDated) : DESK_PLANNER.noneLeft
-                : DESK_PLANNER.none,
+            /* #127 (no "0 of 0", no "zero things"); #188: counts what
+               Planner shows, planned tests included. */
+            fact: plannerDeskFact(reqs.length, done, dated, dropPastPlannedTests(plannedTests, todayKey())),
             to: '/app/planner',
           },
           { mod: 'Materials', fact: 'recommenders and the vault', to: '/app/materials' },
