@@ -461,7 +461,7 @@ export const PEOPLE_UNREAD = {
   action: 'Open messages',
   to: '/app/chat',
   /** Lane 1 before the count lands, in place of PEOPLE_CLEAR. Says only what is known. */
-  pendingBody: 'No feedback or read requests are waiting. Messages are still loading.',
+  pendingBody: 'No feedback is waiting, and nobody has asked you to read anything. Messages are still loading.',
   /** Deck under a late-work headline. `unread` ≥ 1 or null; 0 keeps the old deck. */
   lateDeck: (unread: number | null, openSupps: number): string => {
     const supps = openSupps ? `${plural(openSupps, 'supplement')} ${openSupps === 1 ? 'sits' : 'sit'} open behind it` : ''
