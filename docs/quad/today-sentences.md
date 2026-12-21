@@ -65,9 +65,11 @@ when every input is right. Implied negatives count: a branch reached only becaus
 |---|---|---|---|---|---|---|
 | S-people-notes | open feedback by others > 0 (only what `openFeedback` counts on each essay's open version, #136) | top author's name and how many pieces of feedback (PEOPLE_COMMENTS, words from FEEDBACK_COPY, #136); action opens that essay's #feedback when all of it sits on one essay, else the Essays list (#136); how many others wait | incomingComments | the "letters" block on the same page renders `incoming.slice(0, 3)`, the same array. Count is capped by the query's limit 40 | no | yes |
 | S-people-asks | no notes; incomingAsks > 0 | N people asked the student to read | incomingAsks | Essays page review queue | no | no |
-| S-people-nudge | no notes, no asks; an outgoing ask pending ≥ 5 days | who, how many days, no answer | outgoingAsks (days from the memo's own `new Date()`, not `now`) | none on Today | no | no |
+| S-people-unread | no notes, no asks; unreadMessages ≥ 1 (#186) | how many messages are unread (PEOPLE_UNREAD.body); action opens Messages; never done | unreadMessages (`useChatUnreadCount`, the Messages badge's `chat_unread_total`) | Messages badge, notification bell; "From your people" on the same page shows the same count | no | no |
+| S-people-nudge | no notes, no asks, nothing unread; an outgoing ask pending ≥ 5 days | who, how many days, no answer | outgoingAsks (days from the memo's own `new Date()`, not `now`) | none on Today | no | no |
 | S-people-solo | none of the above; nobody else in the workspace | the student is alone | othersInWorkspace | desk People fact uses `members.length` (me included) | no | no |
-| S-people-clear | none of the above | nothing waits on the student, nobody waits on a reply | incomingComments, incomingAsks, outgoingAsks | none | no | yes |
+| S-people-pending | none of the above; unreadMessages is null (count not loaded) | no feedback or read requests waiting; messages still loading (PEOPLE_UNREAD.pendingBody); not done (#186) | unreadMessages | Messages badge (not shown until it loads) | no | no |
+| S-people-clear | none of the above; unreadMessages is 0 | nothing waits on the student, nobody waits on a reply | incomingComments, incomingAsks, outgoingAsks, unreadMessages | none | no | yes |
 
 ### Lane 2: Work
 
@@ -95,15 +97,17 @@ when every input is right. Implied negatives count: a branch reached only becaus
 | Id | Shows when | Asserts | Loaded from | Sibling loads it another way | Gap | ≥2 |
 |---|---|---|---|---|---|---|
 | S-head-notes | notes from others > 0 | who wrote, how many notes; deck: how many other items are open | incomingComments, lanes | S-people-notes (same array) | no | yes |
-| S-head-late | no notes; something late | how many late (or the one title); deck: nobody is waiting on a reply, open supplement count | dated, now, essays; "nobody waiting" is implied by no notes only. incomingAsks and the stale ask are not read here | S-people-asks / S-people-nudge in the same brief | no | yes |
-| S-head-writing | no notes, nothing late; desk or open writing | desk count, or open supplements / pieces and the wave; deck: nothing late and nobody waiting | essays, schools, now; "nobody waiting" as in S-head-late | S-people-asks / S-people-nudge; desk Essays fact | no | yes |
+| S-head-late | no notes; something late | how many late (or the one title); deck: nobody is waiting on a reply, open supplement count; with unreadMessages ≥ 1 the unread count instead, with null neither (PEOPLE_UNREAD.lateDeck, #186) | dated, now, essays, unreadMessages; "nobody waiting" is said only when unreadMessages is 0. incomingAsks and the stale ask are not read here | S-people-asks / S-people-nudge in the same brief | no | yes |
+| S-head-writing | no notes, nothing late; desk or open writing | desk count, or open supplements / pieces and the wave; deck: nothing late and nobody waiting (PEOPLE_UNREAD.writingDeck when unreadMessages is not 0) | essays, schools, now, unreadMessages; "nobody waiting" as in S-head-late | S-people-asks / S-people-nudge; desk Essays fact | no | yes |
 | S-head-dayone | none of the above; no schools | first name; nothing late because nothing is listed | firstName, schools | S-shape-empty, desk Schools fact | no | yes |
-| S-head-unsorted | none of the above; a school `needsSorting` (#165) | nothing late, nobody waiting on you; deck: unsorted count | schools; "nobody waiting" as in S-head-late | S-shape-unsorted, S-people-asks | no | yes |
+| S-head-unsorted | none of the above; a school `needsSorting` (#165) | nothing late, nobody waiting on you (PEOPLE_UNREAD.unsortedHeadline when unreadMessages is not 0); deck: unsorted count | schools, unreadMessages; "nobody waiting" as in S-head-late | S-shape-unsorted, S-people-asks | no | yes |
 | S-head-allclear | none of the above; every lane done | no feedback waiting, nothing late, list sorted; flourish only when the gate allows | lanes, firstName, lastFlourishOn, now | none | yes (`lastFlourishOn?`, closed) | yes |
 | S-head-open-asks | none of the above; a lane open; incomingAsks > 0 | nothing late; someone is waiting on a read; list sorted, no writing open | incomingAsks, lanes | S-people-asks | no | yes |
+| S-head-open-unread | as above; no asks; unreadMessages ≥ 1 | nothing late, list sorted; one thing open: Messages (#186) | unreadMessages, lanes | S-people-unread | no | yes |
 | S-head-open-undated | as above; no asks; work lane open and nothing dated | list sorted; no school has a deadline | dated, schools | S-work-undated, desk Planner fact | no | yes |
 | S-head-open-nudge | as above; a stale outgoing ask | nothing late, list sorted; a read hasn't come back | outgoingAsks | S-people-nudge | no | yes |
 | S-head-open-solo | as above; alone in the workspace | nothing late, list sorted; one thing open (who else should see this) | othersInWorkspace | S-people-solo, desk People fact | no | yes |
+| S-head-open-pending | as above; unreadMessages is null | nothing late, list sorted; messages still loading (#186) | unreadMessages | S-people-pending | no | yes |
 | S-head-open-other | as above; any other open lane | nothing late, list sorted; one thing open | lanes | none | no | yes |
 
 "list sorted" in S-head-allclear and S-head-open-* holds only when every school has a category. When nothing needs sorting but a school is uncategorised (past applying, or a commitment), the same rows use `ALL_CLEAR.deckNoList` and `OPEN_DESK_NO_LIST`, the same lines with the list clause cut (#165).
