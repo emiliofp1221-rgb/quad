@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ArrowLeft, MessageSquare, MoreVertical, Plus, Send, Trash2, Users } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
@@ -51,6 +52,20 @@ export default function ChatPage() {
 
   const scrollRef = useRef<HTMLDivElement>(null)
 
+  /* #190: ?with=<userId> names the one person this visit is for (set by
+     StudentChatRedirect for every "Message {Name}" door). While it is being
+     resolved the team chat is NOT selected, so a reply can't go to the family
+     group by accident. It is resolved once per workspace + person: after that
+     the list works as usual, and a reload resolves it again (same thread). */
+  const [searchParams] = useSearchParams()
+  const withUser = searchParams.get('with')
+  const targetKey = wsId && withUser ? `${wsId}:${withUser}` : null
+  const [targetDone, setTargetDone] = useState<string | null>(null)
+  const targetPending = targetKey !== null && targetDone !== targetKey
+  const targetStarted = useRef<string | null>(null)
+  const currentTarget = useRef<string | null>(targetKey)
+  currentTarget.current = targetKey
+
   /* ---------- load the workspace's chat state ---------- */
   const load = useCallback(async () => {
     if (!wsId) return
@@ -88,10 +103,11 @@ export default function ChatPage() {
 
   const group = useMemo(() => convos.find((c) => c.kind === 'group') ?? null, [convos])
 
-  /* ---------- default selection: the team chat ---------- */
+  /* ---------- default selection: the team chat ----------
+     Not while a ?with= target is still being resolved (#190). */
   useEffect(() => {
-    if (!activeId && group) setActiveId(group.id)
-  }, [group, activeId])
+    if (!activeId && group && !targetPending) setActiveId(group.id)
+  }, [group, activeId, targetPending])
 
   /* ---------- load the active thread's full history ---------- */
   const loadThread = useCallback(async () => {
@@ -192,6 +208,48 @@ export default function ChatPage() {
   }, [members, dms, otherOf, userId])
 
   const active = convos.find((c) => c.id === activeId) ?? null
+
+  /* ---------- #190: open the direct thread with ?with= ----------
+     Falls back to the team chat when the person is not a member of this
+     workspace, is the viewer, or the get-or-create RPC fails (with the usual
+     toast). Nothing is sent: this only chooses which thread is selected. */
+  useEffect(() => {
+    if (!targetPending || !targetKey || !withUser || !ready || !wsId || !userId) return
+    if (targetStarted.current === targetKey) return
+    // Wait for this workspace's members (they always include the viewer).
+    const here = members.filter((m) => m.workspace_id === wsId)
+    if (!here.some((m) => m.user_id === userId)) return
+    const key = targetKey
+    targetStarted.current = key
+    const finish = (id: string | null) => {
+      if (currentTarget.current !== key) return
+      if (id) {
+        setActiveId(id)
+        setMobilePane('thread')
+      }
+      setTargetDone(key)
+    }
+    if (withUser === userId || !here.some((m) => m.user_id === withUser)) {
+      finish(null)
+      return
+    }
+    const existing = convos.find((c) => c.kind === 'direct' && otherOf(c) === withUser)
+    if (existing) {
+      finish(existing.id)
+      return
+    }
+    openDirectConversation(wsId, withUser)
+      .then(async (id) => {
+        if (!id) throw new Error('no conversation id')
+        await load()
+        finish(id)
+      })
+      .catch(() => {
+        if (currentTarget.current !== key) return
+        toast('Could not start conversation')
+        finish(null)
+      })
+  }, [targetPending, targetKey, withUser, ready, wsId, userId, members, convos, otherOf, load, toast])
 
   /* ---------- actions ---------- */
   function selectConvo(id: string) {

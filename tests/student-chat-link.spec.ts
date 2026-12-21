@@ -167,7 +167,7 @@ test.describe('/app/students/:wsId/chat', () => {
   test('an advised student lands in their Messages, masthead and heading in sync', async ({ page }) => {
     await setup(page, { current: CARA.ws })
     await page.goto(studentChatPath(UNA.ws))
-    await expect(page).toHaveURL(/\/app\/chat$/)
+    await expect(page).toHaveURL(new RegExp(`/app/chat\\?with=${ownerId(2)}$`)) // #190: names the student
     await expect(masthead(page)).toContainText(wsName(UNA))
     await expect(listHeading(page)).toContainText(UNA.name)
     await expect(listHeading(page)).toHaveAccessibleName(`${CHAT_COPY.heading}${CHAT_COPY.forWho}${UNA.name}`.replace(/\s+/g, ' '))
@@ -273,7 +273,7 @@ test.describe('counselor Today', () => {
     await setup(page, { current: CARA.ws })
     await page.goto('/app')
     await page.locator('table tbody').getByRole('link', { name: CHAT_COPY.message(NED.name), exact: true }).click()
-    await expect(page).toHaveURL(/\/app\/chat$/)
+    await expect(page).toHaveURL(new RegExp(`/app/chat\\?with=${ownerId(1)}$`)) // #190: names the student
     await expect(masthead(page)).toContainText(wsName(NED))
     await expect(listHeading(page)).toContainText(NED.name)
   })
@@ -285,7 +285,7 @@ test('the student page has "Message {first}" to that student\'s Messages', async
   const link = page.locator('.detail-actions').getByRole('link', { name: CHAT_COPY.message(firstNameOf(UNA.name)), exact: true })
   await expect(link).toHaveAttribute('href', studentChatPath(UNA.ws))
   await link.click()
-  await expect(page).toHaveURL(/\/app\/chat$/)
+  await expect(page).toHaveURL(new RegExp(`/app/chat\\?with=${ownerId(2)}$`)) // #190: names the student
   await expect(listHeading(page)).toContainText(UNA.name)
 })
 

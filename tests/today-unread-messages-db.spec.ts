@@ -11,9 +11,8 @@
  * - (a) Ben sends Ortiz 1 DM: the section shows a row for Ben (and none for
  *   Ana), linking to Ben's Messages; the roster's Message link for Ben shows
  *   the count in its name; the counts come from ONE request;
- * - (c) open Ben's row, then his DM, then go back to Today by the nav: Ben's
- *   row and the whole section are gone. Landing on Messages alone (the family
- *   group opens by default) does not clear it.
+ * - (c) open Ben's row (it opens his DM, #190), then go back to Today by the
+ *   nav: Ben's row and the whole section are gone.
  *
  * Words are asserted through CHAT_COPY, never literally.
  */
@@ -184,25 +183,16 @@ test('(a) Ben writes to Ortiz while the masthead is on Ana: Ben’s row, never A
   expect(calls.unread, 'one counts request per caseload load, not one per student').toBe(calls.caseload)
 })
 
-test('(c) opening Ben’s DM and going back to Today clears his row and the section', async ({ page }) => {
+test('(c) Ben’s row opens his DM, and going back to Today clears his row and the section', async ({ page }) => {
   await openToday(page)
-  await section(page).getByRole('link').first().click()
-  await expect(page).toHaveURL(new RegExp(`/app/students/${ids.benWs}/chat`))
-  await page.locator('button.chat-convo').first().waitFor()
-
-  // Landing on Messages (the family group opens by default) does not clear it.
-  await page.getByRole('link', { name: 'Today', exact: true }).click()
-  await expect(page.locator('main .cboard h1')).toBeVisible({ timeout: 30_000 })
-  await expect(section(page).getByRole('link')).toHaveCount(1)
-
-  // Now open Ben's DM itself, wait for the read marker, and go back by the nav.
-  await section(page).getByRole('link').first().click()
-  const dm = page.locator('button.chat-convo').filter({ hasText: BEN })
-  await expect(dm).toBeVisible({ timeout: 15_000 })
+  // #190: the row names Ben, so it opens his direct thread (not the family
+  // group) and the visit itself marks it read.
   const marked = page.waitForResponse(
     (r) => r.url().includes('/rest/v1/chat_reads') && r.request().method() === 'POST' && r.ok(),
   )
-  await dm.click()
+  await section(page).getByRole('link').first().click()
+  await expect(page).toHaveURL(new RegExp(`/app/chat\\?with=${ids.ben}$`))
+  await expect(page.locator('button.chat-convo.active')).toContainText(BEN, { timeout: 15_000 })
   await marked
   await page.getByRole('link', { name: 'Today', exact: true }).click()
   await expect(page.locator('main .cboard h1')).toBeVisible({ timeout: 30_000 })
