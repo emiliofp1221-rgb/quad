@@ -476,6 +476,20 @@ export const PEOPLE_UNREAD = {
     unread === null ? 'Nothing is late.' : `Nothing is late. ${unreadWaiting(unread)}.`,
 } as const
 
+/** Lane 3 "The list" and the deck while a school is still unsorted (#189).
+    Echoes the Target definition (schools.ts): with no score or no range to
+    compare, ask a counselor first. Conditional, so it never says this student
+    has no score, and "before you sort" keeps sorting outstanding. `body`
+    follows the namesAndOthers(...) prefix. Whole strings per form. */
+export const LIST_UNSORTED = {
+  body: (n: number): string => n === 1
+    ? 'is still unsorted. With no score or no range to compare, ask a counselor before you sort it.'
+    : 'are still unsorted. With no score or no range to compare, ask a counselor before you sort them.',
+  deck: (n: number): string => n === 1
+    ? `${cap(plural(n, 'school'))} still needs sorting, now or after you ask a counselor.`
+    : `${cap(plural(n, 'school'))} still need sorting, now or after you ask a counselor.`,
+} as const
+
 /** Today's "From your people" block when no feedback is waiting (#186).
     `clear` is said only once the unread count is in and is 0. */
 export const FROM_YOUR_PEOPLE = {

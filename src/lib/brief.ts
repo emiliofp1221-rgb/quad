@@ -22,7 +22,7 @@
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO, PEOPLE_UNREAD,
-  spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE, OPEN_WRITING_HEADLINE,
+  spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE, LIST_UNSORTED, OPEN_WRITING_HEADLINE,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
@@ -501,8 +501,7 @@ export function composeBrief(input: BriefInput): Brief {
       eyebrow: 'The list',
       body: [
         `${namesAndOthers(names, unsorted.length)} `,
-        `${unsorted.length === 1 ? 'is' : 'are'} still unsorted. Placing ${unsorted.length === 1 ? 'it' : 'them'} `,
-        'tells you whether the list leans safe enough to gamble anywhere.',
+        LIST_UNSORTED.body(unsorted.length),
       ],
       action: { label: 'Sort the list', to: '/app/schools' },
     })
@@ -562,7 +561,7 @@ export function composeBrief(input: BriefInput): Brief {
     deck = 'Add one school and the rest of Quad has something to hang off — its deadlines, its essays, its checklist. One is enough to start.'
   } else if (unsorted.length > 0) {
     headline = !unreadKnown0 ? PEOPLE_UNREAD.unsortedHeadline(unread) : 'Nothing is late, and nobody is waiting on you.'
-    deck = `A good evening to argue with your own list — ${plural(unsorted.length, 'school')} still ${unsorted.length === 1 ? 'needs' : 'need'} sorting.`
+    deck = LIST_UNSORTED.deck(unsorted.length)
   } else if (liveItems === 0) {
     /* THE ALL-CLEAR ONLY OVER AN EMPTY DESK (#49). Reaching this point means
        nothing is late, no writing is open and the list is sorted — but a lane
