@@ -11,6 +11,8 @@ import {
   type DayEntry,
 } from '../lib/deadlines'
 import { daysBetween } from '../lib/brief'
+import { PLANNER_COPY } from '../lib/planner-copy'
+import { usePageTitle } from '../lib/usePageTitle'
 import { plural, spell } from '../lib/brief-copy'
 import { logActivity } from '../lib/activity'
 import { fmtDate, toDateOnly } from '../lib/utils'
@@ -42,7 +44,12 @@ interface DayGroup {
 }
 
 export default function PlannerPage() {
-  const { wsId, canView, canEdit, session } = useWorkspace()
+  const { wsId, canView, canEdit, session, isSupportingAdult, ownerName } = useWorkspace()
+  /* #191: a supporting adult reads whose Planner this is, as Messages does
+     (#91). ownerName is null until the active workspace's members land, so a
+     switch never shows the previous student's name. The owner reads no name. */
+  const who = isSupportingAdult ? ownerName : null
+  usePageTitle(who ? PLANNER_COPY.titleFor(who) : PLANNER_COPY.title)
   const toast = useToast()
   const version = useTableVersion(
     'list_schools', 'requirements', 'tasks', 'events', 'scholarships', 'essays', 'test_scores',
@@ -195,7 +202,15 @@ export default function PlannerPage() {
     <div className="psheet page rise-in">
       <div className="ph">
         <div>
-          <h1 className="page-title">Planner</h1>
+          <h1 className="page-title">
+            {PLANNER_COPY.heading}
+            {who && (
+              <span className="ph-who">
+                <span className="visually-hidden">{PLANNER_COPY.forWho}</span>
+                {who}
+              </span>
+            )}
+          </h1>
           <p className="ph-sub">
             Dates and to-dos in one place. Nine things sharing one deadline is one line, not nine.
           </p>

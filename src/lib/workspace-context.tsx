@@ -388,11 +388,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const canComment = useCallback((m: Module) => atLeast(perm(m), 'comment'), [perm])
   const canEdit = useCallback((m: Module) => atLeast(perm(m), 'edit'), [perm])
 
+  /* Only the active workspace's owner (#191). After a switch, `members` still
+     holds the previous student's rows until the new fetch lands (#150), and an
+     unguarded find named the previous student. While this is non-null,
+     `members` is the active workspace's list, so `me` is current too. */
   const ownerName = useMemo(() => {
-    const owner = members.find((m) => m.role === 'owner')
+    const owner = members.find((m) => m.role === 'owner' && m.workspace_id === validWsId)
     const full = owner?.profile?.name?.trim()
     return full ? full.split(/\s+/)[0] : null
-  }, [members])
+  }, [members, validWsId])
 
   /* An advisor holds a caseload from the first student — the roster IS the
      counselor product, and hiding it until student #2 meant a counselor had to
