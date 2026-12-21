@@ -216,3 +216,28 @@ test.describe('#191 Planner names the student', () => {
     await expect(page).toHaveTitle(DEFAULT_TITLE)
   })
 })
+
+test.describe('#191 at 375 px', () => {
+  test.use({ viewport: { width: 375, height: 800 } })
+
+  test('a 20-character first name wraps inside the header; the view tabs stay on screen', async ({ page }) => {
+    const LONG: Student = { ...MAYA, name: 'Maximilianalexandria Chen' }
+    expect(first(LONG)).toHaveLength(20)
+    await setup(page, { students: [LONG], role: 'advisor' })
+    await openPlanner(page)
+    await expectNamed(page, LONG)
+
+    const ph = await page.locator('.ph').boundingBox()
+    const who = await page.locator('.ph-who').boundingBox()
+    expect(who!.x).toBeGreaterThanOrEqual(ph!.x)
+    expect(who!.x + who!.width).toBeLessThanOrEqual(ph!.x + ph!.width + 0.5)
+    for (const tab of await page.locator('.seg button').all()) {
+      const b = (await tab.boundingBox())!
+      expect(b.x).toBeGreaterThanOrEqual(0)
+      expect(b.x + b.width).toBeLessThanOrEqual(375)
+    }
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(0)
+    await page.locator('.ph').screenshot({ path: `${process.env.TMPDIR ?? 'test-results'}/planner-191-375.png` })
+  })
+})
