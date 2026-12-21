@@ -21,7 +21,7 @@
  */
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
-  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO, PEOPLE_UNREAD,
   spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE, OPEN_WRITING_HEADLINE,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
@@ -113,6 +113,10 @@ export interface BriefInput {
       student has committed, no school needs sorting. false when the caller
       can't see decisions: no commitment is assumed. */
   committed: boolean
+  /** Unread messages to this user in this workspace: the Messages badge
+      count (useChatUnreadCount, #186). null until it has loaded, so no
+      sentence may claim nobody is waiting until it has. */
+  unreadMessages: number | null
 }
 
 /* ------------------------------------------------------------------ *
@@ -290,6 +294,9 @@ export function composeBrief(input: BriefInput): Brief {
   comments.forEach((c) => byPerson.set(c.author, (byPerson.get(c.author) ?? 0) + 1))
   const topPerson = [...byPerson.entries()].sort((a, b) => b[1] - a[1])[0]
   const staleAsk = input.outgoingAsks.filter((a) => a.days >= 5).sort((a, b) => b.days - a.days)[0]
+  // #186: 0 is the only count that lets a line say nobody is waiting.
+  const unread = input.unreadMessages
+  const unreadKnown0 = unread === 0
 
   if (comments.length > 0 && topPerson) {
     const [name, n] = topPerson
@@ -318,6 +325,14 @@ export function composeBrief(input: BriefInput): Brief {
       body: [`${plural(input.incomingAsks, 'person')} asked you to read something.`],
       action: { label: 'Open the queue', to: '/app/essays', spotlight: spotlight() },
     })
+  } else if (unread !== null && unread > 0) {
+    items.push({
+      lane: 'people',
+      eyebrow: 'Your people',
+      body: [PEOPLE_UNREAD.body(unread)],
+      // No spotlight: the headline still leads with late work or writing.
+      action: { label: PEOPLE_UNREAD.action, to: PEOPLE_UNREAD.to },
+    })
   } else if (staleAsk) {
     items.push({
       lane: 'people',
@@ -336,6 +351,14 @@ export function composeBrief(input: BriefInput): Brief {
       eyebrow: 'Your people',
       body: [PEOPLE_SOLO.body],
       action: { label: PEOPLE_SOLO.action, to: PEOPLE_SOLO.to },
+    })
+  } else if (unread === null) {
+    // The count hasn't landed: lane 1 can't be called done yet (#186).
+    items.push({
+      lane: 'people',
+      eyebrow: 'Your people',
+      body: [PEOPLE_UNREAD.pendingBody],
+      action: { label: PEOPLE_UNREAD.action, to: PEOPLE_UNREAD.to },
     })
   } else {
     items.push({
@@ -503,7 +526,8 @@ export function composeBrief(input: BriefInput): Brief {
 
   /* ---------------- headline + deck ---------------- */
   const liveItems = items.filter((i) => !i.done).length
-  const peopleWaiting = comments.length + input.incomingAsks
+  // An unread count not yet loaded counts as someone waiting (#186).
+  const peopleWaiting = comments.length + input.incomingAsks + (unread ?? 1)
   let headline: string
   let deck: string
 
@@ -518,7 +542,7 @@ export function composeBrief(input: BriefInput): Brief {
       : o.title.length <= HEADLINE_TITLE_MAX
         ? `${o.title} is the only thing standing between you and a finished file.`
         : 'One late thing to finish.'
-    deck = `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
+    deck = !unreadKnown0 ? PEOPLE_UNREAD.lateDeck(unread, openSupps.length) : `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
   } else if (onDesk.length > 0 || openWriting.length > 0) {
     const n = onDesk.length || openWriting.length
     headline = onDesk.length > 0
@@ -526,7 +550,7 @@ export function composeBrief(input: BriefInput): Brief {
       : openSupps.length === openWriting.length
         ? OPEN_WRITING_HEADLINE.supplements(openSupps.length, wave)
         : OPEN_WRITING_HEADLINE.writing(openWriting.length, wave)
-    deck = `Nothing is late and nobody is waiting. ${n > 0 ? 'Tonight is a writing night, if you want it to be.' : ''}`
+    deck = !unreadKnown0 ? PEOPLE_UNREAD.writingDeck(unread) : `Nothing is late and nobody is waiting. ${n > 0 ? 'Tonight is a writing night, if you want it to be.' : ''}`
   } else if (input.schools.length === 0) {
     /* THE ALL-CLEAR MUST NOT FIRE ON AN EMPTY WORKSPACE.
        The `else` below is reached both when everything is genuinely settled and
@@ -537,7 +561,7 @@ export function composeBrief(input: BriefInput): Brief {
     headline = `Day one, ${input.firstName}. Nothing is late because nothing is on the list yet.`
     deck = 'Add one school and the rest of Quad has something to hang off — its deadlines, its essays, its checklist. One is enough to start.'
   } else if (unsorted.length > 0) {
-    headline = 'Nothing is late, and nobody is waiting on you.'
+    headline = !unreadKnown0 ? PEOPLE_UNREAD.unsortedHeadline(unread) : 'Nothing is late, and nobody is waiting on you.'
     deck = `A good evening to argue with your own list — ${plural(unsorted.length, 'school')} still ${unsorted.length === 1 ? 'needs' : 'need'} sorting.`
   } else if (liveItems === 0) {
     /* THE ALL-CLEAR ONLY OVER AN EMPTY DESK (#49). Reaching this point means
@@ -556,9 +580,11 @@ export function composeBrief(input: BriefInput): Brief {
     // #165: every OPEN_DESK line says the list is sorted; only true when it is.
     const desk = allSorted ? OPEN_DESK : OPEN_DESK_NO_LIST
     const open = input.incomingAsks > 0 ? desk.asks
+      : unread !== null && unread > 0 ? desk.unread
       : workOpen && input.dated.length === 0 ? desk.undated
       : staleAsk ? desk.nudge
       : input.othersInWorkspace === 0 ? desk.solo
+      : unread === null ? desk.pending
       : desk.other
     headline = open.headline
     deck = open.deck

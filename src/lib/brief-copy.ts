@@ -353,6 +353,16 @@ export const OPEN_DESK = {
     headline: 'Nothing is late, and the list is sorted.',
     deck: 'One thing is still open: who else should see all this.',
   },
+  /** Messages to the student sit unread (#186). */
+  unread: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'One thing is still open: what’s new in Messages.',
+  },
+  /** The unread count hasn't landed, so lane 1 can't be called done (#186). */
+  pending: {
+    headline: 'Nothing is late, and the list is sorted.',
+    deck: 'Messages are still loading.',
+  },
   /** Any other open item. Kept so the all-clear is never the fallback. */
   other: {
     headline: 'Nothing is late, and the list is sorted.',
@@ -369,6 +379,8 @@ export const OPEN_DESK_NO_LIST = {
   undated: { headline: 'No school has a deadline yet.', deck: OPEN_DESK.undated.deck },
   nudge: { headline: 'Nothing is late.', deck: OPEN_DESK.nudge.deck },
   solo: { headline: 'Nothing is late.', deck: OPEN_DESK.solo.deck },
+  unread: { headline: 'Nothing is late.', deck: OPEN_DESK.unread.deck },
+  pending: { headline: 'Nothing is late.', deck: OPEN_DESK.pending.deck },
   other: { headline: 'Nothing is late.', deck: OPEN_DESK.other.deck },
 } as const satisfies Record<keyof typeof OPEN_DESK, { headline: string; deck: string }>
 
@@ -430,6 +442,45 @@ export const PEOPLE_CLEAR = {
   body: 'Nothing is waiting on you, and nobody is waiting on a reply.',
   action: 'Open messages',
   to: '/app/chat',
+} as const
+
+/* ------------------------------------------------------------------ *
+ * Messages to the student that sit unread (#186).
+ *
+ * The count is the Messages badge's (useChatUnreadCount). null means it
+ * hasn't landed yet, so no line may claim that nobody is waiting until it has.
+ * Names are not in the badge count, so these lines never name a sender.
+ * ------------------------------------------------------------------ */
+
+const unreadMessages = (n: number): string => plural(n, 'unread message', 'unread messages')
+const unreadWaiting = (n: number): string => `${cap(unreadMessages(n))} ${n === 1 ? 'is' : 'are'} waiting in Messages`
+
+export const PEOPLE_UNREAD = {
+  /** Lane 1 with unread ≥ 1: "Two unread messages are waiting in Messages." */
+  body: (n: number): string => `${unreadWaiting(n)}.`,
+  action: 'Open messages',
+  to: '/app/chat',
+  /** Lane 1 before the count lands, in place of PEOPLE_CLEAR. Says only what is known. */
+  pendingBody: 'No feedback is waiting, and nobody has asked you to read anything. Messages are still loading.',
+  /** Deck under a late-work headline. `unread` ≥ 1 or null; 0 keeps the old deck. */
+  lateDeck: (unread: number | null, openSupps: number): string => {
+    const supps = openSupps ? `${plural(openSupps, 'supplement')} ${openSupps === 1 ? 'sits' : 'sit'} open behind it` : ''
+    if (unread === null) return supps ? `Finish it first; ${supps}.` : 'Finish it first.'
+    return `${unreadWaiting(unread)}${supps ? `, and ${supps}` : ''}.`
+  },
+  /** Deck under a desk or open-writing headline. `unread` ≥ 1 or null. */
+  writingDeck: (unread: number | null): string =>
+    `Nothing is late.${unread === null ? '' : ` ${unreadWaiting(unread)}.`} Tonight is a writing night, if you want it to be.`,
+  /** Headline when a school still needs sorting. `unread` ≥ 1 or null. */
+  unsortedHeadline: (unread: number | null): string =>
+    unread === null ? 'Nothing is late.' : `Nothing is late. ${unreadWaiting(unread)}.`,
+} as const
+
+/** Today's "From your people" block when no feedback is waiting (#186).
+    `clear` is said only once the unread count is in and is 0. */
+export const FROM_YOUR_PEOPLE = {
+  clear: 'Nothing unanswered.',
+  rest: "When your people leave notes, their words land here first — you'll never have to go hunting for feedback.",
 } as const
 
 /* ------------------------------------------------------------------ *

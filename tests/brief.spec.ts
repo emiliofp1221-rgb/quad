@@ -67,6 +67,7 @@ const base = (over: Partial<BriefInput> = {}): BriefInput => ({
   lastFlourishOn: null,
   gradYear: null,
   committed: false,
+  unreadMessages: 0,
   ...over,
 })
 
