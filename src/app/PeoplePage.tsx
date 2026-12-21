@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Briefcase,
@@ -56,6 +56,12 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
   const [code, setCode] = useState<string | null>(null)
   const [codeExpires, setCodeExpires] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Guards make/makeCode against a second press while one is in flight; the
+  // Create button stays focusable (aria-disabled), so Enter still reaches it.
+  const busyRef = useRef(false)
+  // The result view replaces the focused Create button, so focus moves to
+  // its copy control once it mounts (#193).
+  const resultCopyRef = useRef<HTMLButtonElement | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
   // Tick a countdown while a fresh code is on screen.
@@ -67,6 +73,8 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
 
   async function make() {
     if (!wsId || !session) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     try {
       const invite = await createInvite({
@@ -87,11 +95,14 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
     } catch {
       toast('Could not create invite')
     }
+    busyRef.current = false
     setBusy(false)
   }
 
   async function makeCode() {
     if (!wsId || !session) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     try {
       const res = await createInviteCode(wsId, role)
@@ -108,10 +119,14 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
     } catch {
       toast('Could not create code')
     }
+    busyRef.current = false
     setBusy(false)
   }
 
   const done = url || code
+  useEffect(() => {
+    if (done) resultCopyRef.current?.focus()
+  }, [done])
   const remainingMs = codeExpires ? new Date(codeExpires).getTime() - now : 0
   const mm = Math.max(0, Math.floor(remainingMs / 60000))
   const ss = Math.max(0, Math.floor((remainingMs % 60000) / 1000))
@@ -130,12 +145,14 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
             <button className="btn btn-ghost" onClick={onClose}>
               Cancel
             </button>
+            {/* aria-disabled while busy, not disabled: a disabled button drops
+                keyboard focus to <body> (#26, #193). make/makeCode return early. */}
             {kind === 'link' ? (
-              <button className="btn btn-primary" onClick={make} disabled={busy}>
+              <button className="btn btn-primary" onClick={make} aria-disabled={busy || undefined}>
                 <Link2 /> Create link
               </button>
             ) : (
-              <button className="btn btn-primary" onClick={makeCode} disabled={busy}>
+              <button className="btn btn-primary" onClick={makeCode} aria-disabled={busy || undefined}>
                 <KeyRound /> Create code
               </button>
             )}
@@ -152,6 +169,7 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
             <span className="chip chip-neutral">{ROLE_LABELS[role]}</span>
             <code>{url}</code>
             <button
+              ref={resultCopyRef}
               className="btn-icon"
               aria-label="Copy link"
               onClick={() => {
@@ -173,6 +191,7 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
             <span className="chip chip-neutral">{ROLE_LABELS[role]}</span>
             <code className="join-code">{code}</code>
             <button
+              ref={resultCopyRef}
               className="btn-icon"
               aria-label="Copy code"
               onClick={() => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Ban, Check, Copy as CopyIcon, Link2, UserX } from 'lucide-react'
 import {
   createEssayShare,
@@ -43,7 +43,19 @@ export default function ShareDialog({
   const [access, setAccess] = useState<EssayShare['access']>('comment')
   const [label, setLabel] = useState('')
   const [creating, setCreating] = useState(false)
+  // Guards create() against a second press while one is in flight; the
+  // button stays focusable (aria-disabled), so Enter still reaches it.
+  const creatingRef = useRef(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  // After a create, focus moves to the new link's copy button (#193).
+  const [focusShareId, setFocusShareId] = useState<string | null>(null)
+  const newCopyRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!focusShareId) return
+    newCopyRef.current?.focus()
+    setFocusShareId(null)
+  }, [focusShareId])
 
   const load = useCallback(async () => {
     const { shares, members } = await listEssayShares(essayId)
@@ -57,6 +69,8 @@ export default function ShareDialog({
   }, [load])
 
   async function create() {
+    if (creatingRef.current) return
+    creatingRef.current = true
     setCreating(true)
     try {
       const share = await createEssayShare({
@@ -68,10 +82,12 @@ export default function ShareDialog({
       })
       setLabel('')
       await load()
+      setFocusShareId(share.id)
       await copy(share)
     } catch {
       toast('Could not create the link')
     } finally {
+      creatingRef.current = false
       setCreating(false)
     }
   }
@@ -143,7 +159,9 @@ export default function ShareDialog({
           value={label}
           onChange={(e) => setLabel(e.target.value)}
         />
-        <button className="btn btn-primary" onClick={create} disabled={creating}>
+        {/* aria-disabled while busy, not disabled: a disabled button drops
+            keyboard focus to <body> (#26, #193). create() returns early. */}
+        <button className="btn btn-primary" onClick={create} aria-disabled={creating || undefined}>
           <Link2 /> Create link
         </button>
       </div>
@@ -163,7 +181,11 @@ export default function ShareDialog({
                   {s.label && <strong className="u-sm">{s.label}</strong>}
                   <time className="u-xs u-faint">{fmtAgo(s.created_at)}</time>
                   <span className="u-row" style={{ gap: 6, marginLeft: 'auto' }}>
-                    <button className={cls('btn btn-sm', copiedId === s.id ? 'btn-primary' : 'btn-secondary')} onClick={() => copy(s)}>
+                    <button
+                      ref={s.id === focusShareId ? newCopyRef : undefined}
+                      className={cls('btn btn-sm', copiedId === s.id ? 'btn-primary' : 'btn-secondary')}
+                      onClick={() => copy(s)}
+                    >
                       {copiedId === s.id ? <Check /> : <CopyIcon />} {copiedId === s.id ? 'Copied' : 'Copy link'}
                     </button>
                     <button className="btn btn-ghost btn-sm" onClick={() => revoke(s)} data-tip="Everyone loses access">
