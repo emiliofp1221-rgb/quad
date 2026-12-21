@@ -1117,7 +1117,7 @@ test('#112 The list names unsorted schools with a single "and"', () => {
     expect(names).toBe(namesAndOthers(shown, n))
     expect(names.match(/\band\b/g)?.length ?? 0).toBe(n === 1 ? 0 : 1)
     if (n > 2) expect(names).toBe(`${shown[0]}, ${shown[1]} and ${plural(n - 2, 'other')}`)
-    expect(tail.startsWith(n === 1 ? 'is still unsorted. Placing it ' : 'are still unsorted. Placing them ')).toBe(true)
+    expect(tail).toBe(LIST_UNSORTED.body(n))
   }
 })
 
@@ -1499,10 +1499,10 @@ test.describe('#165 sorting advice only while still choosing', () => {
     const b = composeBrief(base({ schools: maya, dated: [] }))
     const text = bodyText(shapeItem(b))
     // Only BU (shortName: "Boston") is named, and the count is one, not four.
-    expect(text.startsWith(`${shortName('Boston University')} is still unsorted. Placing it `)).toBe(true)
+    expect(text).toBe(`${shortName('Boston University')} ${LIST_UNSORTED.body(1)}`)
     for (const other of ['Northeastern', 'Michigan', 'Davis', 'others']) expect(text).not.toContain(other)
     expect(shapeItem(b).action?.label).toBe('Sort the list')
-    expect(b.deck).toMatch(/one school still needs sorting/)
+    expect(b.deck).toBe(LIST_UNSORTED.deck(1))
     expect(listBalance(maya).toSort).toBe(1)
     expect(listBalance(maya, true).toSort).toBe(0)
   })
