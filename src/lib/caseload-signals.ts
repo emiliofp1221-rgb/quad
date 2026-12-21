@@ -343,7 +343,7 @@ export function overdueDaysLate(
     title names a different item than the age, so the age says "oldest". */
 export function pastDueAgeLabel(count: number, age: number | null): string {
   if (age === null) return PAST_DUE_AGE.noAge
-  return PAST_DUE_AGE.one(age)
+  return count > 1 ? PAST_DUE_AGE.oldest(age) : PAST_DUE_AGE.one(age)
 }
 
 /** `now` is injectable so a brief composed for a fixed date does its date maths

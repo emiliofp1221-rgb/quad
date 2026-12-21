@@ -170,7 +170,8 @@ test.describe('counselor Today Past due rows (screen)', () => {
     const row = rowFor(page, JORDAN)
     await expect(row.locator('.req-overdue')).toHaveText(PAST_DUE_AGE.oldest(9))
     await expect(row).not.toContainText(PAST_DUE_AGE.one(9))
-    await expect(row).toContainText(/\boldest\b/)
+    // textContent joins cells with no space ("+1 moreoldest 9d"), so check the age cell.
+    await expect(row.locator('.req-overdue')).toContainText(/\boldest\b/)
   })
 
   test('(2) exactly 1 late item keeps its own age', async ({ page }) => {
