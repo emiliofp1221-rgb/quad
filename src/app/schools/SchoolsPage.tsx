@@ -46,7 +46,13 @@ import { logActivity, notifyUsers } from '../../lib/activity'
 import { listBalance as balanceCounts } from '../../lib/brief'
 import { andList, cap, plural } from '../../lib/brief-copy'
 import { cls, fmtDate, fmtPct } from '../../lib/utils'
-import { SCHOOL_NO_MATCH_HINT, SCHOOL_RESULT_STAT_LABELS, SUGGEST_COPY } from '../../lib/school-copy'
+import {
+  SCHOOL_NO_MATCH_HINT,
+  SCHOOL_RESULT_STAT_LABELS,
+  SUGGEST_COPY,
+  schoolsSubtitle,
+  suggestionsHeader,
+} from '../../lib/school-copy'
 import { Dialog, EmptyState, Menu, useToast } from '../../components/ui'
 import { StickerCost } from '../../components/StickerCost'
 import type {
@@ -902,7 +908,7 @@ export default function SchoolsPage() {
               ? isSupportingAdult
                 ? `Build the list that fits ${ownerName ?? 'this student'}.`
                 : 'Build the list that fits you.'
-              : 'The order is yours. The facts beside each school are theirs.'}
+              : schoolsSubtitle(isSupportingAdult, ownerName)}
           </p>
         </div>
         <div className="ph-actions">
@@ -966,7 +972,7 @@ export default function SchoolsPage() {
         <section className="sec tight">
           <div className="rule-head">
             <span>Suggested for the list</span>
-            <span className="quiet">NOTHING IS ADDED UNTIL YOU ACCEPT</span>
+            <span className="quiet">{suggestionsHeader(editable, ownerName)}</span>
           </div>
           <div className="rows">
             {suggestions.map((sg) => {
