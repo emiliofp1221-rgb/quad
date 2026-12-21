@@ -20,7 +20,7 @@ import {
   type SortKey,
 } from '../../lib/caseload'
 import { composeCounselorBrief, firstNameOf } from '../../lib/brief'
-import { studentChatPath, studentLastSeenAt, studentPlannerPath, taskHolders, toReadCount, unreadStudents, withToRead } from '../../lib/caseload-signals'
+import { pastDueAgeLabel, studentChatPath, studentLastSeenAt, studentPlannerPath, taskHolders, toReadCount, unreadStudents, withToRead } from '../../lib/caseload-signals'
 import { lastSeenText } from '../../lib/roster-copy'
 import { CHAT_COPY, messageName } from '../../lib/chat-copy'
 import { COUNSELOR_PLANNER_ROW, HORIZON_AFTER, ROSTER_NEXT_DEADLINE, lowerFirst, plural, todayKey } from '../../lib/brief-copy'
@@ -334,9 +334,10 @@ export default function CounselorDashboard() {
                       {n > 1 && <span className="rsub">+{n - 1} more</span>}
                     </span>
                     <span className="meta req-overdue" style={{ textAlign: 'right' }}>
-                      {/* No age before migration 000048 — say "past due" rather
-                          than inventing a date we do not have. */}
-                      {age !== null ? `${age}d late` : 'past due'}
+                      {/* The title names one item, the age is the OLDEST
+                          slip: with 2+ items it says "oldest" (#187). No age
+                          before migration 000048 reads "past due". */}
+                      {pastDueAgeLabel(n, age)}
                     </span>
                   </Link>
                   <MessageLink wsId={r.workspace_id} name={r.student_name} />

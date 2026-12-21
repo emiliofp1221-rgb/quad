@@ -509,6 +509,19 @@ export const HORIZON_AFTER = {
  *                  Late column already says how late (#77).
  * Sentence case; Today's ledger lowercases its first letter.
  * ------------------------------------------------------------------ */
+/* The age on a counselor Today "Past due" row (#187). The row names ONE late
+ * item but its age is the OLDEST slip (overdue_oldest), so with 2+ late items
+ * the age must say "oldest", in the roster LateCell's wording, never "Nd late"
+ * beside another item's title.
+ *   · one     exactly one late item: its own age.
+ *   · oldest  2+ late items: the oldest one's age.
+ *   · noAge   no overdue_oldest (before migration 048). */
+export const PAST_DUE_AGE = {
+  one: (days: number) => `${days}d late`,
+  oldest: (days: number) => `oldest ${days}d`,
+  noAge: 'past due',
+} as const
+
 export const ROSTER_NEXT_DEADLINE = {
   noDate: 'No date set',
   noneUpcoming: 'None upcoming',
