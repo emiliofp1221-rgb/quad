@@ -24,7 +24,7 @@ import {
   ALL_CLEAR, FLOURISH, OPEN_DESK, OPEN_DESK_NO_LIST,
   COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
   TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap, LIST_SHAPE, OPEN_WRITING_HEADLINE, waveDistance,
-  COUNSELOR_HEADLINE,
+  COUNSELOR_HEADLINE, LIST_UNSORTED,
 } from '../src/lib/brief-copy'
 import { balanceConcern, listBalanceAdvice, LIST_BALANCE_ADVICE } from '../src/lib/list-balance'
 import type { Essay, ListSchool } from '../src/lib/types'
@@ -1834,5 +1834,87 @@ test.describe('#176 open-writing headline with a deadline wave', () => {
     const src = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
     expect(src).not.toMatch(/relDay\([^)]*\)\}?\s*from\b/)
+  })
+})
+
+/* ---------------- #189: the unsorted nudge allows a wait, as the Target line does ----------------
+   schools.ts tells every student "with no score or no range to compare, ask a
+   counselor". Lane 3 and the deck used to push a guess ("Placing it tells you…",
+   "argue with your own list"). Both now come from LIST_UNSORTED. */
+test.describe('#189 unsorted nudge', () => {
+  const sorted = school({ id: 'sorted', name: 'Reed College', category: 'safety', round_date: null })
+  const loose = ['University of California, Davis', 'Boston College', 'Bates College']
+    .map((name, i) => school({ id: `u${i}`, name, category: null, round_date: null, sat_low: null, sat_high: null }))
+  const listOf = (n: number) => [sorted, ...loose.slice(0, n)]
+  const BANNED = /you have no score|you don't have a score|fine (as it is|unsorted|left)|no need to sort/i
+
+  for (const n of [1, 2, 3]) {
+    for (const others of [0, 1, 2]) {
+      test(`done 1/4/5: ${n} unsorted, ${others} others: lane body and deck are the constants`, () => {
+        const schools = listOf(n)
+        expect(schools.filter((s) => needsSorting(s)).length).toBe(n)
+        const b = composeBrief(base({ schools, othersInWorkspace: others }))
+        const shape = shapeItem(b)
+        const shown = loose.slice(0, Math.min(n, 2)).map((s) => shortName(s.name))
+        expect(bodyText(shape)).toBe(`${namesAndOthers(shown, n)} ${LIST_UNSORTED.body(n)}`)
+        expect(b.deck).toBe(LIST_UNSORTED.deck(n))
+        // done 3: one action, Sort the list to /app/schools, and nothing else to click.
+        expect(shape.action).toEqual({ label: 'Sort the list', to: '/app/schools' })
+        expect(shape.alt).toBeUndefined()
+        expect(shape.body.every((part) => typeof part === 'string')).toBe(true)
+        // done 4 (#130): headline, deck, lane and desk row agree that sorting is outstanding.
+        expect(listDeskFact(schools, false)).toBe(`${schools.length} listed · ${n} unsorted`)
+        for (const line of [b.headline, b.deck, bodyText(shape)]) {
+          expect(line).not.toMatch(/\ball sorted\b|list is sorted|nothing (left )?to sort/i)
+          expect(line).not.toMatch(BANNED)
+        }
+      })
+    }
+  }
+
+  test('done 1: body length after the prefix stays within the old copy, with agreement', () => {
+    expect(LIST_UNSORTED.body(1).length).toBeLessThanOrEqual(94)
+    for (const n of [2, 3, 12]) expect(LIST_UNSORTED.body(n).length).toBeLessThanOrEqual(97)
+    expect(LIST_UNSORTED.body(1)).toMatch(/^is still unsorted\..* it\.$/)
+    expect(LIST_UNSORTED.body(2)).toMatch(/^are still unsorted\..* them\.$/)
+  })
+
+  test('done 2: the wait clause is conditional and never calls the school fine unsorted', () => {
+    for (const n of [1, 2, 5]) {
+      const body = LIST_UNSORTED.body(n)
+      expect(body).toMatch(/still unsorted/)
+      expect(body).toMatch(/\b(with|if) no score\b/i)
+      expect(body).not.toMatch(BANNED)
+      expect(LIST_UNSORTED.deck(n)).not.toMatch(BANNED)
+    }
+  })
+
+  test('done 4: deck still says sorting is outstanding, drops the argue line, no longer than the old deck', () => {
+    for (const n of [1, 2, 3, 11, 20]) {
+      const deck = LIST_UNSORTED.deck(n)
+      expect(deck).toContain(cap(plural(n, 'school')))
+      expect(deck).toMatch(n === 1 ? /\bstill needs sorting\b/ : /\bstill need sorting\b/)
+      expect(deck).not.toMatch(/argue/)
+      // The old deck was 64 characters plus the spelled count.
+      expect(deck.length - plural(n, 'school').length).toBeLessThanOrEqual(64)
+    }
+  })
+
+  test('done 6: no LIST_UNSORTED line without an unsorted school', () => {
+    const lines = [LIST_UNSORTED.body(1), LIST_UNSORTED.body(2), LIST_UNSORTED.deck(1), LIST_UNSORTED.deck(2)]
+    for (const schools of [[], [sorted], [sorted, school({ id: 't', category: 'target', round_date: null })]]) {
+      const b = composeBrief(base({ schools }))
+      const all = [b.headline, b.deck, ...b.items.map((i) => bodyText(i))].join('\n')
+      for (const l of lines) expect(all).not.toContain(l)
+    }
+  })
+
+  test('done 1/4 source: brief.ts writes no unsorted nudge inline', async () => {
+    const { readFileSync } = await import('node:fs')
+    const src = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    expect(src).not.toMatch(/still unsorted|Placing|argue with your own list|needs'?\s*:\s*'need'?\}? sorting/)
+    expect(src).toMatch(/LIST_UNSORTED\.body\(/)
+    expect(src).toMatch(/LIST_UNSORTED\.deck\(/)
   })
 })
