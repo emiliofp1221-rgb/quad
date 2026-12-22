@@ -63,15 +63,31 @@ test('fetchDatedItems reads the seven tables the plans name (seed check)', () =>
   )
 })
 
-/* #182 C2: planned tests are opt-in, off by default, and only Planner and
-   Calendar opt in. Today and the counselor's student page never do. */
-test('only Planner and Calendar opt in to planned test dates', () => {
+/* #182 C2: planned tests are opt-in, off by default. Planner and Calendar show
+   them; Today asks for them only for its Planner desk row (#188). The
+   counselor's student page never asks. */
+test('only Planner, Calendar and Today (its Planner desk row, #188) opt in to planned test dates', () => {
   const callers = PAGES.filter((f) => /includeTests:\s*true/.test(src(f)))
-  expect(callers.sort()).toEqual(['src/app/CalendarPage.tsx', 'src/app/PlannerPage.tsx'])
-  for (const f of ['src/app/dash/StudentDashboard.tsx', 'src/app/students/StudentDetailPage.tsx'])
-    expect(src(f), f).not.toContain('includeTests')
+  expect(callers.sort()).toEqual([
+    'src/app/CalendarPage.tsx',
+    'src/app/PlannerPage.tsx',
+    'src/app/dash/StudentDashboard.tsx',
+  ])
+  const studentPage = 'src/app/students/StudentDetailPage.tsx'
+  expect(src(studentPage), studentPage).not.toContain('includeTests')
   // Each opt-in is gated on profile view as well.
   for (const f of callers) expect(src(f), f).toMatch(/includeProfile:\s*canView\('profile'\)/)
+})
+
+/* #188, #195: Today may ask for planned tests, but they never enter `dated`,
+   which feeds Next up, overdue and the brief's counts. */
+test('Today splits planned tests off before anything reaches its dated items', () => {
+  const code = src('src/app/dash/StudentDashboard.tsx')
+  const calls = (setter: string) => [...code.matchAll(new RegExp(`\\b${setter}\\((.*)\\)`, 'g'))].map((m) => m[1])
+  expect(calls('setDated'), 'every write to dated drops tests').toEqual(["dt.filter((d) => d.kind !== 'test')"])
+  // Declared once, called once: no second write in a shape the scan above misses.
+  expect(code.match(/\bsetDated\b/g), 'one write to dated').toHaveLength(2)
+  expect(calls('setPlannedTests'), 'planned tests hold tests only').toEqual(["dt.filter((d) => d.kind === 'test')"])
 })
 
 test('fetchDatedItems reads test_scores only when asked and allowed', () => {
