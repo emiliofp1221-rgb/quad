@@ -5,8 +5,8 @@ versions. [The design rules](../design-rules.md) came out of this comparison and
 give its result. Nothing here is loaded by the app or the live site, and nothing
 in the app has changed.
 
-- **Today**: the running app at commit `e3bcd1b`. Keep these pictures to compare
-  later changes against.
+- **Today's screens** (`today` in the picture names): the running app at commit
+  `e3bcd1b`. Keep these pictures to compare later changes against.
 - **Version A**: the same page with new token and shared-piece values (`a.css`).
 - **Version B**: version A with a new layout as well (`a.css`, then `b.css`).
 
@@ -26,7 +26,8 @@ order for each pair. Version B was built after the verdict.
 ## What is here
 
 - `signup.html`, `today-375.html`, `today-1360.html`: the running app's pages,
-  frozen as plain HTML. Today has one per width because its markup differs.
+  frozen as plain HTML. The Today screen has one per width because its markup
+  differs.
 - The same names ending in `-a` and `-b`: the two versions. They differ from the
   frozen pages only in the stylesheets they load.
 - `base.css`: a frozen copy of the app's stylesheets. The pages also read the

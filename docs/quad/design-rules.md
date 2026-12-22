@@ -47,15 +47,18 @@ and retake them.
   tab is cut off at 375 px. On a laptop, sign-up's terms line wraps to two lines
   where it used to fit on one.
 - **Making the main button ivy was not an improvement in itself.** It matches
-  sign-up, but orange stood out more on Today, because ivy is also the colour of
-  every link there.
-- **P4 comes from the chosen direction, not from the comparison.** Both screens
-  already had one filled button in both versions.
+  sign-up, but orange (clay in the code) stood out more on Today, because ivy is
+  also the colour of every link there.
+- **P4 comes from the chosen direction, not from the comparison.** Today's
+  screens and version A both have one filled button per screen already.
 
 ## The rules
 
 **Token today** is the token to use now. **Needs a new token or value** means the
-rule can't be met until that change is approved. The new values are version A's.
+rule can't be met until that change is approved. Most of the new values are
+version A's. Three changes came from the reviews afterwards, and nobody has seen
+them drawn: C1's hover and pressed colours, C3's darker placeholders, and C4's
+focus outline.
 
 ### Type
 
@@ -63,7 +66,7 @@ rule can't be met until that change is approved. The new values are version A's.
 |---|---|---|
 | **T1. Words are never below 12px.** | `--text-xs` (12px) is the smallest step that meets it | New value: `--text-2xs` from 11 to 12px. The hard-coded sizes below must move too |
 | **T2. Body text and labels are 15-16px.** | `--text-base` (15px). `--text-md` (16px) also fits, but only until T3 makes it 17px | New value: `--text-base` from 15 to 16px. From then on it is the only token for body text and labels. `.field-label` and `.field-check` use `--text-sm` today and must move to `--text-base` |
-| **T3. The rest of the scale moves up one step with them.** | `--text-xs`, `--text-sm`, `--text-md`, `--text-lg` (12, 13, 16, 19px) | New values: 13, 14, 17, 20px. `--text-xl` and above stay. At 17px, `--text-md` is no longer for body text or labels |
+| **T3. The other sizes up to `--text-lg` go up by 1px too.** | `--text-xs`, `--text-sm`, `--text-md`, `--text-lg` (12, 13, 16, 19px) | New values: 13, 14, 17, 20px. `--text-xl` and above stay. At 17px, `--text-md` is no longer for body text or labels |
 | **T4. Page titles are in Newsreader. The interface is in Hanken Grotesk.** | `--font-display` for titles, `--font-ui` for the interface | None for page titles. Dialog titles, empty-state titles and `.kv .v` figures also use `--font-display` today, and so do some card and section titles in `app.css`. Version A didn't show them, so leave them until a screen that uses them is designed |
 | **T5. Essays and quoted words stay in Newsreader.** They are someone's writing. | `--font-editorial` | None. Today's lanes and opening line also use this token; moving them is that screen's own work |
 | **T6. Dates, times and facts are in Hanken, not the typewriter face.** | None: `--font-meta` is JetBrains Mono | New value: `--font-meta` becomes `--font-sans`. This was judged on Today only. Before it ships, check that columns of numbers still line up |
@@ -75,7 +78,7 @@ No new colours. These are the roles.
 
 | Rule | Token today | Needs a new token or value |
 |---|---|---|
-| **C1. The main action is ivy, with white text.** | `--brand` at rest, `--brand-hover` on hover, `--brand-active` when pressed, `--on-brand` for the text | `.btn-accent` is clay today. It needs `--brand` at rest, `--brand-hover` on hover and `--brand-active` when pressed |
+| **C1. The main action is ivy, with white text.** | `--brand` at rest, `--brand-hover` on hover, `--brand-active` when pressed, `--on-brand` for the text | `.btn-accent` is clay today. It needs `--brand` at rest, `--brand-hover` on hover and `--brand-active` when pressed. Keep its text on `--on-accent` (see "Before you build", item 3) |
 | **C2. Field labels and headings use the main text colour.** | `--text-primary` | None. `.field-label` and `.field-check` use a grey today |
 | **C3. Supporting text is a grey that still reads at 4.5:1.** | `--text-secondary`, or `--text-muted` as the lightest | None. `--ink-3`, `--stone-500` and `--stone-400` are for borders and icons only. Placeholders, `.u-caps`, `.kv .v.none` and other words in `app.css` still use them, and must move to `--text-muted` |
 | **C4. A field's edge is easy to see:** at least 3:1 against what is around it. | None. `--border-default` is 1.60:1 on white | New token for a field border, set to `--stone-500`: 4.04:1 on white, 3.80:1 on the page colour. Ship it together with a stronger focus style: a focused field also gets the 2px `--focus-color` outline. With the darker edge, the change to ivy is only 1.89:1 (4.77:1 today) and the soft ring is 1.96:1 on white |
@@ -84,7 +87,7 @@ No new colours. These are the roles.
 
 | Rule | Token today | Needs a new token or value |
 |---|---|---|
-| **S1. Space groups things.** Reach for more space before a line or a box. | `--space-*` | None |
+| **S1. Space groups things.** Add space first. Use a line or a box only when space isn't enough. | `--space-*` | None |
 | **S2. A label sits 8px from its field. A list row has 16px above and below.** | `--space-2`, `--space-4` | None. `.field` has 6px and `.row` has 12px today |
 | **S3. Corners are soft:** 12px on buttons and fields, 16px on cards. | `--radius-md`, `--radius-lg` (10, 14px) | New values: `--radius-sm`, `--radius-md`, `--radius-lg` from 6, 10, 14 to 8, 12, 16px. `.btn-lg` uses `--r-md` (`--radius-lg`) today and must move to `--radius-md`, or it gets 16px corners |
 | **S4. Cite `--radius-*`, never `--r-*`.** The old names are one step off: `--r-md` is `--radius-lg`. | `--radius-*` | None. Nothing is being renamed |
@@ -122,7 +125,7 @@ undecided until a screen that uses it has been designed and reviewed.
 - **Every other screen and role.** Only sign-up and a student's Today were drawn,
   so nothing here was judged on a counselor's, parent's or guest's screen.
 - **Other widths.** Only 375 and 1360 px were drawn. Check 320 and 430 px too.
-- **States.** Hover, pressed, error, loading, long text and long lists.
+- **States.** Hover, focus, pressed, error, loading, long text and long lists.
 
 ## What won't follow a token change
 
@@ -195,7 +198,7 @@ every rule above.
   (`src/styles/app.css` 24-27). The guards are `tests/focus.spec.ts`,
   `tests/focus-clip.spec.ts` and `tests/masthead-focus-clear.spec.ts`. The last
   keeps focused controls clear of the sticky masthead.
-- **Zoom.** Nobody blocks zoom. Fields on phones keep text of at least 16px, or
+- **Zoom.** Never block zoom. Fields on phones keep text of at least 16px, or
   iPhones zoom the page when one is tapped (`src/styles/ui.css`, the 900px
   block). Pages still fit without sideways scrolling when zoomed.
   `tests/app-pages-reflow.spec.ts` and `tests/masthead-reflow.spec.ts` check this
