@@ -28,9 +28,9 @@ export function roleProblems(roles: Map<string, Role>, checks: Record<string, { 
     if (checks[c]?.owner !== r.id) out.push(`${r.id} lists ${c} in owns_checks, but checks.json gives it to ${checks[c]?.owner ?? 'nobody'}`);
   return out;
 }
-/** What each role's `model` runs on. Opus and Sonnet are pinned to the previous generation (Opus 5, Sonnet 5) at the
- *  owner's ask, instead of the aliases, which follow the newest model. Fable and Haiku keep their aliases. */
-export const MODEL_IDS: Record<ModelAlias, string> = { fable: 'fable', opus: 'claude-opus-5', sonnet: 'claude-sonnet-5', haiku: 'haiku' };
+/** What each role's `model` runs on. Opus and Sonnet are pinned to Opus 5.6 and Sonnet 5.6 at the owner's ask, so a
+ *  CLI whose aliases lag behind still runs these. Fable and Haiku keep their aliases. */
+export const MODEL_IDS: Record<ModelAlias, string> = { fable: 'fable', opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6', haiku: 'haiku' };
 export const modelId = (a: ModelAlias) => MODEL_IDS[a];
 
 const CADENCE = /^(daily \d{2}:\d{2}|weekly (mon|tue|wed|thu|fri|sat|sun) \d{2}:\d{2}|monthly ([1-9]|1\d|2[0-8]) \d{2}:\d{2})$/;

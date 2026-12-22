@@ -11,8 +11,8 @@ const env = { ANTHROPIC_API_KEY: 'sk-test-not-real' };
 const now = new Date('2026-12-11T04:00:00Z');
 
 describe('credits client', () => {
-  it('prices calls from one table: Opus 5 at $5 in, $25 out, $0.50 cache reads, $6.25 cache writes per million', () => {
-    expect(costUsd(MODEL, { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 })).toBeCloseTo(36.75);
+  it('prices calls from one table: Opus 5.6 at $4 in, $20 out, $0.20 cache reads, $5 cache writes per million', () => {
+    expect(costUsd(MODEL, { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 })).toBeCloseTo(29.2);
     // A model missing from the table is priced at the dearest entry, never as free.
     expect(costUsd('claude-unknown', { input_tokens: 1e6, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })).toBeGreaterThanOrEqual(4);
   });
@@ -27,20 +27,20 @@ describe('credits client', () => {
     expect(monthlyBudget({ CREDITS_MONTHLY_BUDGET_USD: '-1' })).toBe(30);
   });
 
-  it('asks Opus 5 with adaptive thinking and a JSON schema, and records the call in the ledger', async () => {
+  it('asks Opus 5.6 with adaptive thinking and a JSON schema, and records the call in the ledger', async () => {
     const sql = await signalsNotebook();
     const api = vi.fn<ParseApi>(async () => reply() as never);
     expect(await askJson({ sql, env, now, api }, 'dedupe', Answer, 'system text', 'user text')).toEqual({ ok: true });
     const p = api.mock.calls[0][0] as Record<string, any>;
-    expect(p.model).toBe('claude-opus-5');
+    expect(p.model).toBe('claude-opus-5-6');
     expect(p.thinking).toEqual({ type: 'adaptive' });
     expect(p.output_config.format.type).toBe('json_schema');
     expect(p.system).toBe('system text');
     expect(p.messages).toEqual([{ role: 'user', content: 'user text' }]);
     expect(JSON.stringify(p)).not.toContain('sk-test-not-real');
     const [row] = await sql.q<Record<string, unknown>>('select day::text, job, model, input_tokens::int, output_tokens::int, cost_usd::float8 as cost, stop_reason from credits_ledger');
-    expect(row).toEqual({ day: '2026-12-11', job: 'dedupe', model: MODEL, input_tokens: 1_000_000, output_tokens: 100_000, cost: 7.5, stop_reason: 'end_turn' });
-    expect(await monthSpend(sql, now)).toBeCloseTo(7.5);
+    expect(row).toEqual({ day: '2026-12-11', job: 'dedupe', model: MODEL, input_tokens: 1_000_000, output_tokens: 100_000, cost: 6, stop_reason: 'end_turn' });
+    expect(await monthSpend(sql, now)).toBeCloseTo(6);
   });
 
   it("refuses to call once the month's recorded spend reaches the budget", async () => {
@@ -70,7 +70,7 @@ describe('credits client', () => {
     const api = vi.fn<ParseApi>(async () => reply({ model: 'claude-opus-4-8', usage: { ...usage, input_tokens: 2e6, output_tokens: 0,
       iterations: [{ ...one, type: 'message', model: MODEL }, { ...one, type: 'fallback_message', model: 'claude-opus-4-8' }] } }) as never);
     await askJson({ sql, env, now, api }, 'j', Answer, 's', 'u');
-    expect((await sql.q<{ c: number }>('select cost_usd::float8 as c from credits_ledger'))[0].c).toBeCloseTo(5 + 5);
+    expect((await sql.q<{ c: number }>('select cost_usd::float8 as c from credits_ledger'))[0].c).toBeCloseTo(4 + 5);
   });
 
   it('turns API errors into plain messages that never contain the key', async () => {
