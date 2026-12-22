@@ -30,7 +30,7 @@ The mission doesn't change. The CEO decides how to pursue it and writes that dow
 | | **Chief of staff** | Runs the meetings (section 8), keeps the records, writes the daily summary, notices when work is stuck. |
 | Product | **Product manager** | Turns approved ideas into a plan with clear "done" checks. Owns the order of work. |
 | | **User researcher** | Studies how students and counselors use Quad, using the user tester's reports and the app itself. Brings evidence to debates. |
-| Design | **Product designer** | Designs new and changed screens in Quad's look, or in a revamped look when the roadmap or the owner's focus asks for one. |
+| Design | **Product designer** | Designs new and changed screens in Quad's look or a revamp's look. |
 | | **Design critic** | Critiques every design before it's built, and every screen change before it ships. |
 | | **Copywriter** | Writes every word a person reads in Quad and on its website, in one voice. |
 | | **Accessibility reviewer** | Makes sure Quad works with a keyboard, a screen reader, zoom and low vision. |
