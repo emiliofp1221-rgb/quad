@@ -5,15 +5,21 @@
  *
  * Run from the repo root. `live` needs the app on port 5199 in the same shell:
  *   npx vite --port 5199 --strictPort &
+ * It also needs VITE_SUPABASE_URL set for the app, though nothing is sent there.
+ * Don't rerun `live` to redo A or B: it rewrites the snapshots and base.css from
+ * whatever is checked out, and the kept pictures of today's screens would no
+ * longer match them.
  *
  *   node docs/quad/revamp/capture.mjs live <outDir>
  *       Photograph the running app into <outDir>, and write the frozen page
  *       snapshots and base.css beside this script.
- *   node docs/quad/revamp/capture.mjs shot <outDir> [override.css]
- *       Photograph the snapshots, with the override stylesheet loaded last.
+ *   node docs/quad/revamp/capture.mjs versions
+ *       Write the A and B pages: each snapshot plus a.css, or a.css and b.css.
+ *   node docs/quad/revamp/capture.mjs shot <outDir> [a|b]
+ *       Photograph the snapshots, or the A or B pages.
  *   node docs/quad/revamp/capture.mjs compare <dir1> <dir2>
  *       Count differing pixels between same-named images.
- *   node docs/quad/revamp/capture.mjs measure <out.json> [override.css]
+ *   node docs/quad/revamp/capture.mjs measure <out.json> [a|b]
  *       Font size, contrast and control height of everything visible.
  *   node docs/quad/revamp/capture.mjs pairs <dir1> <dir2> <outDir> <key.json>
  *       Copy two sets under neutral names, in a random order per pair. The key
@@ -221,9 +227,25 @@ async function freeze(page) {
   return `<!doctype html>\n<!-- Frozen copy for work item #194. Nothing loads it. Invented student. -->\n${html}\n`
 }
 
-const snapshotFile = ({ screen, width }) => {
-  const perWidth = join(HERE, `${screen}-${width}.html`)
-  return existsSync(perWidth) ? perWidth : join(HERE, `${screen}.html`)
+const VERSIONS = { a: ['a.css'], b: ['a.css', 'b.css'] }
+
+/** The snapshot for one picture, or its A or B page. */
+const pageFile = ({ screen, width }, version) => {
+  const base = existsSync(join(HERE, `${screen}-${width}.html`)) ? `${screen}-${width}` : screen
+  return join(HERE, version ? `${base}-${version}.html` : `${base}.html`)
+}
+
+/** A and B differ from the snapshot only in the stylesheets they load. */
+function versions() {
+  const last = '<link rel="stylesheet" href="base.css">'
+  for (const [version, sheets] of Object.entries(VERSIONS)) {
+    for (const shot of SHOTS) {
+      const html = readFileSync(pageFile(shot), 'utf8')
+      if (!html.includes(last)) throw new Error(`${pageFile(shot)} doesn't load base.css`)
+      const links = sheets.map((s) => `\n<link rel="stylesheet" href="${s}">`).join('')
+      writeFileSync(pageFile(shot, version), html.replace(last, last + links))
+    }
+  }
 }
 
 async function live(outDir) {
@@ -265,12 +287,12 @@ async function live(outDir) {
   console.log('stylesheets:', sheets.map((f) => f.slice(ROOT.length + 1)).join(', '))
 }
 
-async function eachSnapshot(css, visit) {
+async function eachPage(version, visit) {
+  if (version && !VERSIONS[version]) throw new Error(`No version ${version}`)
   await Promise.all(SHOTS.map(async (shot) => {
     const context = await newContext(shot.width)
     const page = await context.newPage()
-    await page.goto(pathToFileURL(snapshotFile(shot)).href)
-    if (css) await page.addStyleTag({ content: readFileSync(css, 'utf8') })
+    await page.goto(pathToFileURL(pageFile(shot, version)).href)
     await settle(page, shot.width)
     await visit(page, shot)
     await context.close()
@@ -375,21 +397,23 @@ const [command, ...args] = process.argv.slice(2)
 if (command === 'pairs') {
   mkdirSync(args[2], { recursive: true })
   pairs(...args)
+} else if (command === 'versions') {
+  versions()
 } else if (command === 'live') {
   mkdirSync(args[0], { recursive: true })
   await live(args[0])
 } else if (command === 'shot') {
   mkdirSync(args[0], { recursive: true })
-  await eachSnapshot(args[1], (page, shot) => shoot(page, args[0], shot))
+  await eachPage(args[1], (page, shot) => shoot(page, args[0], shot))
 } else if (command === 'compare') {
   const browser = await chromium.launch()
   await compare(browser, args[0], args[1])
   await browser.close()
 } else if (command === 'measure') {
   const out = {}
-  await eachSnapshot(args[1], async (page, shot) => { out[nameOf(shot)] = await page.evaluate(walk) })
+  await eachPage(args[1], async (page, shot) => { out[nameOf(shot)] = await page.evaluate(walk) })
   // Pages finish in any order; keep the file's order fixed.
   writeFileSync(args[0], JSON.stringify(Object.fromEntries(SHOTS.map((s) => [nameOf(s), out[nameOf(s)]])), null, 1))
 } else {
-  throw new Error('Commands: live, shot, compare, measure, pairs')
+  throw new Error('Commands: live, versions, shot, compare, measure, pairs')
 }

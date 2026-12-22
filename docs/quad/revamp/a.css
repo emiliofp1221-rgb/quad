@@ -1,0 +1,55 @@
+/* Version A for work item #194: new values only, loaded after base.css.
+   Nothing in the app loads this. It holds token values from tokens.css and
+   selectors from ui.css, nothing else. A comparison mock, not code to copy:
+   docs/quad/design-rules.md says what the real change must do differently. */
+
+:root {
+  --text-2xs: 0.75rem;     /* 11 -> 12 */
+  --text-xs: 0.8125rem;    /* 12 -> 13 */
+  --text-sm: 0.875rem;     /* 13 -> 14 */
+  --text-base: 1rem;       /* 15 -> 16 */
+  --text-md: 1.0625rem;    /* 16 -> 17 */
+  --text-lg: 1.25rem;      /* 19 -> 20 */
+  --radius-sm: 8px;        /* 6 */
+  --radius-md: 12px;       /* 10 */
+  --radius-lg: 16px;       /* 14 */
+  --font-meta: var(--font-sans);  /* was mono */
+}
+.btn { height: 40px; }
+.btn-primary { box-shadow: none; }
+.btn-accent { background: var(--brand); color: var(--on-brand); box-shadow: none; }
+.btn-secondary { box-shadow: none; }
+.btn-lg { height: 44px; font-size: var(--text-base); border-radius: var(--radius-md); }
+.btn-icon { width: 36px; height: 36px; }
+.field { gap: 8px; }
+.field-label { font-size: var(--text-base); color: var(--text-primary); }
+.field-check { gap: 10px; font-size: var(--text-base); color: var(--text-primary); }
+.field-check input { width: 20px; height: 20px; }
+.input { height: 44px; padding: 0 14px; border-color: var(--stone-500); }
+.input:focus { border-color: var(--border-brand); }
+.avatar { font-size: 12px; }
+.rule-head {
+  border-top: 0; padding-top: 0; margin-bottom: 8px;
+  font-family: var(--font-ui); font-size: var(--text-lg); font-weight: 600;
+  letter-spacing: 0; text-transform: none; color: var(--text-primary);
+}
+.row { padding: 16px 0; }
+.meta { letter-spacing: 0; }
+.tag {
+  font-size: var(--text-2xs); letter-spacing: 0;
+  text-transform: none; padding: 4px 10px;
+}
+@media (max-width: 900px) {
+  .input { font-size: 1rem; height: 48px; }
+}
+@media (pointer: coarse) {
+  .btn { height: 44px; }
+  .btn-lg { height: 48px; }
+  .btn-icon { width: 44px; height: 44px; }
+  .field-check { min-height: 44px; }
+  .golink { display: inline-flex; align-items: center; gap: 0.3em; min-height: 44px; }
+  .linkish { display: inline-flex; align-items: center; min-height: 44px; }
+  .rule-head a:not(.quiet), .rule-head .linkish {
+    display: inline-flex; align-items: center; min-height: 44px;
+  }
+}

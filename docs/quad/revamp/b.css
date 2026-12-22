@@ -1,0 +1,95 @@
+/* Version B for work item #194: layout too. Loaded after base.css and a.css.
+   Nothing in the app loads this. The page's elements, order and words are the
+   same as today's, so reading and keyboard order don't change. Section 3 of the
+   design on #194 gives every value here. */
+
+/* ---------------- Sign-up ---------------- */
+
+.auth-brand { background: var(--surface-brand-tint); color: var(--text-primary); }
+.auth-brand :focus-visible { outline-color: var(--focus-color); }
+.auth-brand-word { color: var(--text-primary); }
+.auth-brand h2 { margin: auto 0 16px; }
+.auth-brand-foot { margin-bottom: auto; font-size: var(--text-base); color: var(--text-secondary); }
+/* Today the lawn stops short of the panel's right edge. Dark on dark hides it. */
+.auth-lawn { bottom: 0; width: 120%; max-width: none; height: 30%; }
+
+.auth-card { max-width: 440px; }
+.auth-card h1 { font-size: var(--text-3xl); margin-bottom: 8px; }
+
+.auth-card .auth-form { gap: 0; margin-top: 32px; }
+.auth-form > .field { margin-top: 20px; }
+.auth-form > .visually-hidden + .field { margin-top: 0; }
+.auth-form > .field:has(.field-check) { margin-top: 24px; }
+.auth-form > p { margin-top: 8px; font-size: var(--text-sm); }
+.auth-form > .btn-primary { margin-top: 24px; }
+.auth-or { margin: 16px 0; letter-spacing: 0; text-transform: none; }
+.auth-switch { margin-top: 24px; font-size: var(--text-base); }
+
+@media (max-width: 860px) {
+  .auth-panel { padding: 24px 20px; }
+  .auth-card h1 { font-size: var(--text-2xl); }
+}
+
+/* ---------------- Today, both widths ---------------- */
+
+.dateline {
+  padding-bottom: 0; border-bottom: 0;
+  font-size: var(--text-sm); letter-spacing: 0; text-transform: none;
+}
+.brief-headline { margin-top: 24px; }
+.brief-deck { margin-top: 12px; font-family: var(--font-ui); font-size: var(--text-md); }
+
+.brief-items { margin-top: 40px; gap: 28px; }
+.brief-item .eyebrow {
+  font-size: var(--text-sm); font-weight: 600;
+  letter-spacing: 0; text-transform: none; color: var(--text-secondary);
+}
+.brief-item p { font-family: var(--font-ui); font-size: var(--text-md); }
+
+/* The one thing to do next: the only tinted block, with the only filled button. */
+.brief-item:first-child {
+  margin-bottom: 4px; padding: 24px;
+  background: var(--surface-brand-tint); border-radius: var(--radius-lg);
+}
+.brief-item:first-child p { font-size: var(--text-lg); }
+.brief-item:first-child .act { margin-top: 20px; }
+
+/* Week rows stack. The column template and the tag's place are inline styles. */
+.brief-block .rule-head { flex-wrap: wrap; }
+.brief-block .row { display: grid; grid-template-columns: minmax(0, 1fr) !important; gap: 4px; }
+.brief-block .row .meta { font-size: var(--text-sm); font-weight: 600; }
+.brief-block .row .rsub { display: block; margin-left: 0; font-size: var(--text-xs); }
+.brief-block .row .tag { justify-self: start !important; }
+
+.brief-index-grid a { padding: 14px 2px; }
+.brief-index-grid .mod { font-size: var(--text-base); font-weight: 600; }
+.brief-index-grid .fact { letter-spacing: 0; }
+.brief-foot { font-size: var(--text-2xs); letter-spacing: 0; }
+
+/* ---------------- Today, laptop ---------------- */
+
+@media (min-width: 901px) {
+  .brief-sheet {
+    display: grid; grid-template-columns: minmax(0, 1fr) 280px; column-gap: 56px;
+    align-content: start; max-width: 960px; padding: 48px 32px 80px;
+  }
+  .brief-sheet > * { grid-column: 1 / -1; }
+  .brief-items { grid-column: 1; grid-row: 4; }
+  .brief-block:nth-of-type(1) { grid-column: 2; grid-row: 4 / 6; align-self: start; margin-top: 40px; }
+  .brief-block:nth-of-type(2) { grid-column: 1; grid-row: 5; margin-top: 56px; }
+  .brief-index { grid-row: 6; margin-top: 56px; }
+  .brief-foot { grid-row: 7; }
+}
+
+/* ---------------- Today, phone ---------------- */
+
+@media (max-width: 900px) {
+  .brief-sheet { padding-top: 24px; }
+  .brief-deck { font-size: var(--text-base); }
+  .brief-item:first-child { padding: 20px; }
+  .brief-item:first-child p { font-size: var(--text-md); }
+  .brief-item:first-child .btn { width: 100%; height: 48px; }
+  .brief-block, .brief-index { margin-top: 40px; }
+  .brief-index-grid { grid-template-columns: 1fr 1fr; gap: 0 16px; }
+  .brief-index-grid a { min-height: 56px; }
+}
