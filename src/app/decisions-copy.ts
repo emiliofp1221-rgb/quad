@@ -131,6 +131,15 @@ export const DECISION_COPY = {
     NOTICE_WORDS[event](student?.trim() || DECISION_NOTICE_NO_NAME, school),
   /** Toast when a write to `decisions` fails (same words as before #155). */
   saveFailed: 'Could not save',
+  /* Where the enrollment tasks are (#198): Planner, under To-dos. There is no
+     Tasks page, and "the board" means Notes. */
+  /** Toast after "Commit to <school>". */
+  committedToast: 'Committed! The enrollment checklist is in Planner, under To-dos.',
+  /** Body of the commit notice. Parents and counselors read it too, so never "your to-dos". */
+  committedNoticeBody: 'The enrollment checklist is in Planner, under To-dos.',
+  /** The un-commit dialog's message. */
+  uncommitMessage: (school: string) =>
+    `This clears your commitment and removes the enrollment tasks that were added for ${school}. Anything you’ve already checked off stays in Planner, under To-dos, and you can commit again anytime.`,
 }
 
 export type DecisionNotice = Outcome | 'committed'
