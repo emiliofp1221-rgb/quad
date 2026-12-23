@@ -25,7 +25,7 @@ import type { Essay, ListSchool } from '../src/lib/types'
 const school = (over: Partial<ListSchool> = {}): ListSchool => ({
   id: 's1', workspace_id: 'w', catalog_id: null, name: 'Reed College', city: 'Portland',
   state: 'OR', category: 'target', position: 0, round: 'ea', round_date: null,
-  app_status: 'accepted', app_platform: null, notes: '', acceptance_rate: null,
+  app_status: 'decided', app_platform: null, notes: '', acceptance_rate: null,
   acceptance_rate_ed: null, acceptance_rate_rd: null, sat_low: null, sat_high: null,
   act_low: null, act_high: null, undergrad_population: null, cost: null, app_fee: null,
   fee_waived: false, net_price: null, added_by: null, created_at: '', updated_at: '',
@@ -346,7 +346,8 @@ async function setup(page: Page, stub: Stub = {}) {
 }
 
 const card = (page: Page) => page.locator('section.brief-item').filter({ hasText: 'Next up' })
-const todosLink = (page: Page) => card(page).getByRole('link', { name: NEXT_COMMITTED.action, exact: true })
+/** Not exact: a .golink's accessible name ends with its arrow. */
+const todosLink = (page: Page) => card(page).getByRole('link', { name: NEXT_COMMITTED.action })
 
 for (const width of [320, 375, 1360]) {
   test(`${width}px: a long school name and a dated item both fit, and the link opens the to-dos (browser, stubbed)`, async ({ page }) => {

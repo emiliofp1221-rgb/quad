@@ -28,12 +28,16 @@ export interface Enrollment {
 export const isOpenEnrollmentTask = (t: EnrollmentTask, schoolId: string): boolean =>
   t.list_school_id === schoolId && ENROLL_TASKS.includes(t.title) && t.status !== 'done'
 
-/** The same title and status rule on a `tasks` query. The caller picks the school. */
-export function whereOpenEnrollment<Q extends {
-  in(column: string, values: readonly string[]): Q
-  neq(column: string, value: string): Q
-}>(query: Q): Q {
-  return query.in('title', ENROLL_TASKS).neq('status', 'done')
+interface Filters {
+  in(column: string, values: readonly string[]): Filters
+  neq(column: string, value: string): Filters
+}
+
+/** The same title and status rule on a `tasks` query. The caller picks the
+    school. Cast, because constraining Q to Supabase's builder is too deep for
+    the type checker (TS2589); its filters return the builder itself. */
+export function whereOpenEnrollment<Q extends object>(query: Q): Q {
+  return (query as unknown as Filters).in('title', ENROLL_TASKS).neq('status', 'done') as unknown as Q
 }
 
 /** What Today says about the commitment, or null when there is nothing to say:

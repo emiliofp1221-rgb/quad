@@ -29,6 +29,7 @@ when every input is right. Implied negatives count: a branch reached only becaus
 | gradYear | `useWorkspace().workspace.grad_year` (null when no class year is saved) |
 | now | the brief's memo: `new Date()` |
 | lastFlourishOn | `lastFlourishOn(uid)` in BriefParts.tsx (localStorage) |
+| enrollment | `load()`: `decisions` (`committed`, `list_school_id`) and open enrollment `tasks`, the tasks only with both `canView('decisions')` and `canView('planning')` → `enrollmentFor()` (src/lib/enrollment.ts), which holds the one rule Decisions shares. null when there is nothing to say or a read failed (#197) |
 
 **Sources, counselor** (CounselorDashboard.tsx):
 
@@ -79,9 +80,10 @@ when every input is right. Implied negatives count: a branch reached only becaus
 | S-work-desk | no late item; essays put on the desk today | how many on the desk; first one's word limit | essays (`on_deck_at`), now | desk Essays fact "· N on the desk" via `onDeckToday(essays)` with its own `new Date()` | no | no |
 | S-work-pile | none of the above; open writing, all of it supplements | open supplement count, wave, short ones, a batch for tonight | essays, schools (wave), now | desk Essays fact "N open" (`isOpenWriting`) | no | yes |
 | S-work-headliner | as above, but a non-supplement is open | the headliner's word count and limit; supplements behind it; wave; short ones; batch | essays, schools, now | desk Essays fact | no | yes |
-| S-work-nextup | no late item, no open writing; an undone dated item today or later | nothing late; the next item and when | dated, now | "Also this week" (same dated, own `new Date()`), desk Planner fact | no | yes |
-| S-work-undated | nothing at all is dated (judged before the done filter, #39) | nothing has a date; whether schools exist; the first school without a date | dated, schools | desk Planner `DESK_PLANNER.none`, desk Schools fact | no | yes |
-| S-work-alldone | everything dated is done | every dated item is done, nothing is late | dated | desk Planner `DESK_PLANNER.noneLeft` (#127) | no | yes |
+| S-work-committed | no late item, no desk, no open writing; `enrollment` set (#197) | the committed school, how many of its enrollment to-dos are open; then the next item and when, or that nothing is dated, or that nothing dated is ahead (`NEXT_COMMITTED`). Never that the student has finished applying | enrollment, dated, now | Decisions committed banner (own `decisions` read), Planner To-dos | no | yes |
+| S-work-nextup | no late item, no open writing; an undone dated item today or later; `enrollment` is null (#197) | nothing late; the next item and when | dated, now | "Also this week" (same dated, own `new Date()`), desk Planner fact | no | yes |
+| S-work-undated | nothing at all is dated (judged before the done filter, #39); `enrollment` is null (#197) | nothing has a date; whether schools exist; the first school without a date | dated, schools | desk Planner `DESK_PLANNER.none`, desk Schools fact | no | yes |
+| S-work-alldone | everything dated is done; `enrollment` is null (#197) | every dated item is done, nothing is late | dated | desk Planner `DESK_PLANNER.noneLeft` (#127) | no | yes |
 
 ### Lane 3: Shape
 
@@ -103,12 +105,13 @@ when every input is right. Implied negatives count: a branch reached only becaus
 | S-head-unsorted | none of the above; a school `needsSorting` (#165) | nothing late, nobody waiting on you (PEOPLE_UNREAD.unsortedHeadline when unreadMessages is not 0); deck: unsorted count | schools, unreadMessages; "nobody waiting" as in S-head-late | S-shape-unsorted, S-people-asks | no | yes |
 | S-head-allclear | none of the above; every lane done | no feedback waiting, nothing late, list sorted; flourish only when the gate allows | lanes, firstName, lastFlourishOn, now | none | yes (`lastFlourishOn?`, closed) | yes |
 | S-head-open-asks | none of the above; a lane open; incomingAsks > 0 | nothing late; someone is waiting on a read; list sorted, no writing open | incomingAsks, lanes | S-people-asks | no | yes |
-| S-head-open-unread | as above; no asks; unreadMessages ≥ 1 | nothing late, list sorted; one thing open: Messages (#186) | unreadMessages, lanes | S-people-unread | no | yes |
-| S-head-open-undated | as above; no asks; work lane open and nothing dated | list sorted; no school has a deadline | dated, schools | S-work-undated, desk Planner fact | no | yes |
-| S-head-open-nudge | as above; a stale outgoing ask | nothing late, list sorted; a read hasn't come back | outgoingAsks | S-people-nudge | no | yes |
-| S-head-open-solo | as above; alone in the workspace | nothing late, list sorted; one thing open (who else should see this) | othersInWorkspace | S-people-solo, desk People fact | no | yes |
-| S-head-open-pending | as above; unreadMessages is null | nothing late, list sorted; messages still loading (#186) | unreadMessages | S-people-pending | no | yes |
-| S-head-open-other | as above; any other open lane | nothing late, list sorted; one thing open | lanes | none | no | yes |
+| S-head-open-unread | as above; no asks; unreadMessages ≥ 1 | nothing late, list sorted; one thing open: Messages (#186). With `enrollment` set the deck is `NEXT_COMMITTED.unreadDeck`: start with Messages, N enrollment to-dos open too (#197) | unreadMessages, lanes, enrollment | S-people-unread | no | yes |
+| S-head-open-committed | as above; no asks, no unread messages; `enrollment` set (#197) | nothing late; how many enrollment to-dos are open; deck: where they are, and that the next date is below when there is one. Never how many things are open in total | enrollment, dated | S-work-committed (same input) | no | yes |
+| S-head-open-undated | as above; no asks; work lane open and nothing dated; `enrollment` is null (#197) | list sorted; no school has a deadline | dated, schools | S-work-undated, desk Planner fact | no | yes |
+| S-head-open-nudge | as above; a stale outgoing ask; `enrollment` is null (#197) | nothing late, list sorted; a read hasn't come back | outgoingAsks | S-people-nudge | no | yes |
+| S-head-open-solo | as above; alone in the workspace; `enrollment` is null (#197) | nothing late, list sorted; one thing open (who else should see this) | othersInWorkspace | S-people-solo, desk People fact | no | yes |
+| S-head-open-pending | as above; unreadMessages is null; `enrollment` is null (#197) | nothing late, list sorted; messages still loading (#186) | unreadMessages | S-people-pending | no | yes |
+| S-head-open-other | as above; any other open lane; `enrollment` is null (#197) | nothing late, list sorted; one thing open | lanes | none | no | yes |
 
 "list sorted" in S-head-allclear and S-head-open-* holds only when every school has a category. When nothing needs sorting but a school is uncategorised (past applying, or a commitment), the same rows use `ALL_CLEAR.deckNoList` and `OPEN_DESK_NO_LIST`, the same lines with the list clause cut (#165).
 
@@ -145,7 +148,7 @@ parameter: `null` means "no class year saved", and only then is any year's cycle
 | `lastFlourishOn` (both) | optional | `string \| null` | the flourish gate is part of S-head-allclear and C-head-calm; null means "never shown" |
 | `CounselorBriefInput.firstInQueue` | optional | `… \| null` | C-work-queue's link (#75); the roster fallback is for null only |
 | `CounselorBriefInput.askedOfMe` | separate input from `totalsFor(rows)` | removed; the composer sums `my_pending_requests` | the same fact loaded twice could disagree with the rows |
-| `BriefInput.requirements`, `.tasks` | passed | removed | no sentence read them. The dashboard keeps its requirements query (desk Planner fact) and drops its tasks query; dated tasks still arrive through `fetchDatedItems` |
+| `BriefInput.requirements`, `.tasks` | passed | removed | no sentence read them. The dashboard keeps its requirements query (desk Planner fact) and drops its tasks query; dated tasks still arrive through `fetchDatedItems`. #197 added a narrower one: the enrollment to-dos, for `enrollment` |
 
 Not flagged: CaseloadRow's optional columns (`overdue_total`, `student_last_active_at`, `next_deadline_kind`). The
 brief and the roster both read them through `overdueCount()` and `studentLastSeenAt()`, so the page has one

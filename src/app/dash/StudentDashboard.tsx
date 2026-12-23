@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import { fetchDatedItems, type DatedItem } from '../../lib/deadlines'
 import { dropPastPlannedTests } from '../../lib/deadlines-shape'
+import { enrollmentFor, whereOpenEnrollment, type EnrollmentTask } from '../../lib/enrollment'
 import {
   composeBrief, daysBetween, isOpenWriting, listDeskFact, onDeckToday, waves, weekAhead,
 } from '../../lib/brief'
@@ -43,6 +44,8 @@ interface AskRow {
   created_at: string
 }
 
+type OutcomeRow = Pick<Decision, 'outcome' | 'committed' | 'list_school_id'>
+
 export default function Dashboard() {
   const { wsId, workspace, profile, members, session, canView } = useWorkspace()
   const version = useTableVersion(
@@ -67,7 +70,8 @@ export default function Dashboard() {
   const [drafts, setDrafts] = useState<Array<Pick<EssayDraft, 'id' | 'essay_id' | 'draft_number' | 'frozen'>>>([])
   const [asks, setAsks] = useState<AskRow[]>([])
   const [suggestions, setSuggestions] = useState(0)
-  const [outcomes, setOutcomes] = useState<Array<Pick<Decision, 'outcome' | 'committed'>>>([])
+  const [outcomes, setOutcomes] = useState<OutcomeRow[]>([])
+  const [enrollTasks, setEnrollTasks] = useState<EnrollmentTask[]>([])
   const [loaded, setLoaded] = useState(false)
 
   const uid = session?.user.id
@@ -75,9 +79,9 @@ export default function Dashboard() {
   const load = useCallback(async () => {
     if (!wsId) return
     const seeEssays = canView('essays')
-    // No tasks query of its own (#130): no brief sentence reads the task
-    // list; dated tasks reach Today through fetchDatedItems.
-    const [ls, rq, es, cm, rr, sg, dt, dc, dr] = await Promise.all([
+    // Dated tasks reach Today through fetchDatedItems (#130). The one tasks
+    // query here is the enrollment to-dos, which have no date (#197).
+    const [ls, rq, es, cm, rr, sg, dt, dc, dr, et] = await Promise.all([
       supabase.from('list_schools').select('*').eq('workspace_id', wsId).order('position'),
       supabase.from('requirements').select('*').eq('workspace_id', wsId),
       seeEssays
@@ -116,11 +120,18 @@ export default function Dashboard() {
       // no decisions view, no request, and the fact stays a quiet line.
       canView('decisions')
         // #165: committed too, so Today stops asking a committed senior to sort.
-        ? supabase.from('decisions').select('outcome, committed').eq('workspace_id', wsId)
+        ? supabase.from('decisions').select('outcome, committed, list_school_id').eq('workspace_id', wsId)
         : Promise.resolve({ data: [] }),
       // #136: the version each essay opens on, so Today counts what its rail shows.
       seeEssays
         ? supabase.from('essay_drafts').select('id, essay_id, draft_number, frozen').eq('workspace_id', wsId)
+        : Promise.resolve({ data: [] }),
+      // #197: asked for only with both views; a failed read is null data, so
+      // Today says nothing about the commitment.
+      canView('decisions') && canView('planning')
+        ? whereOpenEnrollment(
+            supabase.from('tasks').select('title, list_school_id, status').eq('workspace_id', wsId),
+          )
         : Promise.resolve({ data: [] }),
     ])
     setSchools((ls.data as ListSchool[]) ?? [])
@@ -132,7 +143,8 @@ export default function Dashboard() {
     setSuggestions(sg.count ?? 0)
     setDated(dt.filter((d) => d.kind !== 'test'))
     setPlannedTests(dt.filter((d) => d.kind === 'test'))
-    setOutcomes((dc.data as Array<Pick<Decision, 'outcome' | 'committed'>>) ?? [])
+    setOutcomes((dc.data as OutcomeRow[]) ?? [])
+    setEnrollTasks((et.data as EnrollmentTask[]) ?? [])
     setLoaded(true)
   }, [wsId, canView])
 
@@ -202,6 +214,11 @@ export default function Dashboard() {
   // #165: no decisions view means no rows, so no commitment is assumed.
   const committed = outcomes.some((d) => d.committed)
 
+  const enrollment = useMemo(
+    () => enrollmentFor(outcomes, enrollTasks, schools),
+    [outcomes, enrollTasks, schools],
+  )
+
   // #186: the Messages badge's own count; null until it lands.
   const unreadMessages = useChatUnreadCount()
 
@@ -222,8 +239,9 @@ export default function Dashboard() {
         gradYear: workspace?.grad_year ?? null,
         committed,
         unreadMessages,
+        enrollment,
       }),
-    [firstName, schools, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year, committed, unreadMessages],
+    [firstName, schools, essays, dated, incoming, outgoing, incomingAsks, othersInWorkspace, uid, workspace?.grad_year, committed, unreadMessages, enrollment],
   )
 
   // Record the day a flourish fired so the rare line never lands twice running.

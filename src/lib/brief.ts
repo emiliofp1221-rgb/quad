@@ -21,7 +21,7 @@
  */
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
-  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO, PEOPLE_UNREAD,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_COMMITTED, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO, PEOPLE_UNREAD,
   spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE, LIST_UNSORTED, OPEN_WRITING_HEADLINE,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
@@ -37,6 +37,7 @@ import type { Essay, ListSchool } from './types'
 import { ucCampusFor } from './uc-facts'
 import { balanceConcern } from './list-balance'
 import type { DatedItem } from './deadlines'
+import { PLANNER_LINKS } from './deadlines-shape'
 
 /** #29: the longest task or deadline title that may appear in a headline.
     Longer titles stay in their item; the h1 must lead to the action, not bury it. */
@@ -280,6 +281,7 @@ export function composeBrief(input: BriefInput): Brief {
   const wave = ws[0]
   const batch = suggestedBatch(openWriting.length, wave?.daysAway ?? null)
   const committed = input.committed
+  const enrollment = input.enrollment
   const unsorted = input.schools.filter((s) => needsSorting(s, committed))
   // "Sorted" is only true when every school has a category; a list with nothing
   // left to sort can still be uncategorised (#165), and must not be called sorted.
@@ -454,6 +456,21 @@ export function composeBrief(input: BriefInput): Brief {
         alt: openSupps.length > 0 ? { label: 'See the pile', to: '/app/essays' } : undefined,
       })
     }
+  } else if (enrollment) {
+    // #197: the commitment first (the link acts on it), then the next date in
+    // the same card for every round: committed is not finished applying. Not
+    // done, so the all-clear can't sit above open to-dos.
+    items.push({
+      lane: 'work',
+      eyebrow: 'Next up',
+      body: [
+        `${NEXT_COMMITTED.committed(committedSchoolName(enrollment.school), enrollment.open)} `,
+        nextUp ? NEXT_COMMITTED.nextDate(nextUp.title, relDay(daysBetween(now, nextUp.date)))
+          : input.dated.length === 0 ? NEXT_COMMITTED.undated
+          : NEXT_COMMITTED.noneAhead,
+      ],
+      action: { label: NEXT_COMMITTED.action, to: PLANNER_LINKS.todos },
+    })
   } else if (nextUp) {
     items.push({
       lane: 'work',
@@ -583,8 +600,12 @@ export function composeBrief(input: BriefInput): Brief {
     const workOpen = items.some((i) => i.lane === 'work' && !i.done)
     // #165: every OPEN_DESK line says the list is sorted; only true when it is.
     const desk = allSorted ? OPEN_DESK : OPEN_DESK_NO_LIST
+    // #197: with the commitment card up, no line may count or name a single
+    // loose end, so it answers for every state but someone waiting.
     const open = input.incomingAsks > 0 ? desk.asks
-      : unread !== null && unread > 0 ? desk.unread
+      : unread !== null && unread > 0
+        ? (enrollment ? { headline: desk.unread.headline, deck: NEXT_COMMITTED.unreadDeck(enrollment.open) } : desk.unread)
+      : enrollment ? { headline: NEXT_COMMITTED.headline(enrollment.open), deck: NEXT_COMMITTED.deck(enrollment.open, !!nextUp) }
       : workOpen && input.dated.length === 0 ? desk.undated
       : staleAsk ? desk.nudge
       : input.othersInWorkspace === 0 ? desk.solo
@@ -672,8 +693,24 @@ export function seasonMarker(now: Date, gradYear: number | null): string {
 
 /** #197: the longest committed school name the Next up card shows. */
 export const COMMITTED_NAME_MAX = 40
+
+/** The whole name when it fits: shortName turns "Boston College" into "Boston",
+    and this is the one school that must not be ambiguous. Otherwise the short
+    name, cut after the last whole word that fits. */
 export function committedSchoolName(name: string): string {
-  return name
+  if (name.length <= COMMITTED_NAME_MAX) return name
+  const short = shortName(name)
+  if (short.length <= COMMITTED_NAME_MAX) return short
+  const room = COMMITTED_NAME_MAX - 1 // the ellipsis takes one
+  let cut = ''
+  let taken = ''
+  for (const word of short.split(/\s+/)) {
+    taken = taken ? `${taken} ${word}` : word
+    const bare = taken.replace(/[\s\p{P}]+$/u, '')
+    if (bare.length > room) break
+    cut = bare
+  }
+  return `${cut || short.slice(0, room)}…`
 }
 
 /** "University of Vermont" → "Vermont"; keeps prose from reading like a form.
