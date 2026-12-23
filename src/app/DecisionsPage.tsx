@@ -291,10 +291,10 @@ export default function DecisionsPage() {
       userIds: decisionRecipients(members),
       kind: 'decision',
       title: DECISION_COPY.notice('committed', studentName, school.name),
-      body: 'Enrollment tasks were added to the board.',
+      body: DECISION_COPY.committedNoticeBody,
       link: '/app/decisions',
     })
-    toast('Committed! Enrollment checklist added to Tasks.')
+    toast(DECISION_COPY.committedToast)
   }
 
   // Reverse a commitment — the escape hatch for a wrong pick or a mis-click.
@@ -482,7 +482,7 @@ export default function DecisionsPage() {
       {uncommitting && (
         <ConfirmDialog
           title={`Uncommit from ${uncommitting.name}?`}
-          message={`This clears your commitment and removes the enrollment tasks that were added for ${uncommitting.name}. Anything you've already checked off stays on the board — and you can commit again anytime.`}
+          message={DECISION_COPY.uncommitMessage(uncommitting.name)}
           confirmLabel="Uncommit"
           onConfirm={() => uncommit(uncommitting)}
           onClose={() => setUncommitting(null)}
