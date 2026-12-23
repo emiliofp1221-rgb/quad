@@ -57,3 +57,10 @@ export const UC_FEES_COPY = {
   pointer: ' · UC campuses are in the row below',
   nonUcNoun: (n: number) => (n === 1 ? 'the non-UC school' : 'any non-UC school'),
 } as const
+
+/**
+ * Toast after "Add FAFSA & CSS tasks" when the workspace has no parent to
+ * assign them to. It names the page the tasks are on: there is no Tasks page,
+ * and "the board" means Notes (#198). The copywriter owns these words.
+ */
+export const AID_TASKS_ADDED = 'Aid tasks added to Planner, under To-dos.'

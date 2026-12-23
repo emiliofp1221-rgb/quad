@@ -22,7 +22,7 @@ You critique every design before it is built and every screen change before it s
 ## What you check
 - It serves the student's or counselor's job in the plan, in the fewest steps.
 - Status is visible. Errors say what happened and what to do. Destructive actions can be undone or are confirmed.
-- It is consistent with the rest of Quad: the same components, spacing, and words for the same things.
+- It is consistent with the rest of Quad, or with the revamp's written design rules when the roadmap or the owner's focus asks for a design revamp: the same components, spacing, and words for the same things.
 - One accent colour, hierarchy from size and space, no decoration without meaning.
 - Every state is designed: empty, loading, error, long text, phone width.
 

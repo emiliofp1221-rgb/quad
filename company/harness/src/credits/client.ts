@@ -7,12 +7,13 @@ import type { Sql } from '../db.js';
  * Plain Claude API calls paid from the owner's monthly API credits (ANTHROPIC_API_KEY only). Every call is written to
  * credits_ledger with its cost, and no call starts once this month's recorded spend reaches the budget.
  */
-export const MODEL = 'claude-opus-5-5';
+export const MODEL = 'claude-opus-5-6';
 export const DEFAULT_BUDGET_USD = 30;
 
-/** Dollars per million tokens. The one place prices live. Opus 5.5 is the model asked; the others are where the
+/** Dollars per million tokens. The one place prices live. Opus 5.6 is the model asked; the others are where the
  *  API's refusal fallback may send a call, so the ledger prices what actually ran. */
 export const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
   'claude-opus-4-8': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
@@ -74,7 +75,7 @@ function plainError(e: unknown): CreditsError {
 }
 
 /**
- * One request to Claude Opus 5.5 whose answer must match `schema` (structured outputs). Adaptive thinking stays on.
+ * One request to Claude Opus 5.6 whose answer must match `schema` (structured outputs). Adaptive thinking stays on.
  * Throws a CreditsError with a plain message when the key is missing, the budget is spent, the API fails, or the
  * model stopped without a usable answer (checked from stop_reason before the answer is read).
  */

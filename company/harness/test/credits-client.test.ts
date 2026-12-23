@@ -11,7 +11,7 @@ const env = { ANTHROPIC_API_KEY: 'sk-test-not-real' };
 const now = new Date('2026-12-11T04:00:00Z');
 
 describe('credits client', () => {
-  it('prices calls from one table: Opus 5.5 at $4 in, $20 out, $0.20 cache reads, $5 cache writes per million', () => {
+  it('prices calls from one table: Opus 5.6 at $4 in, $20 out, $0.20 cache reads, $5 cache writes per million', () => {
     expect(costUsd(MODEL, { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6, cache_creation_input_tokens: 1e6 })).toBeCloseTo(29.2);
     // A model missing from the table is priced at the dearest entry, never as free.
     expect(costUsd('claude-unknown', { input_tokens: 1e6, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })).toBeGreaterThanOrEqual(4);
@@ -27,12 +27,12 @@ describe('credits client', () => {
     expect(monthlyBudget({ CREDITS_MONTHLY_BUDGET_USD: '-1' })).toBe(30);
   });
 
-  it('asks Opus 5.5 with adaptive thinking and a JSON schema, and records the call in the ledger', async () => {
+  it('asks Opus 5.6 with adaptive thinking and a JSON schema, and records the call in the ledger', async () => {
     const sql = await signalsNotebook();
     const api = vi.fn<ParseApi>(async () => reply() as never);
     expect(await askJson({ sql, env, now, api }, 'dedupe', Answer, 'system text', 'user text')).toEqual({ ok: true });
     const p = api.mock.calls[0][0] as Record<string, any>;
-    expect(p.model).toBe('claude-opus-5-5');
+    expect(p.model).toBe('claude-opus-5-6');
     expect(p.thinking).toEqual({ type: 'adaptive' });
     expect(p.output_config.format.type).toBe('json_schema');
     expect(p.system).toBe('system text');

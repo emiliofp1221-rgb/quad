@@ -121,7 +121,7 @@ describe('runShift', () => {
     const [e] = await sql.q<{ state: string }>("select state from employees where id = 'hello'");
     expect(e.state).toBe('off');
     expect(await sql.q("select 1 from events where tool = 'office.set_status'")).toHaveLength(1);
-    expect(sawOptions).toMatchObject({ model: 'sonnet', maxTurns: 30, cwd: '/srv/work' });
+    expect(sawOptions).toMatchObject({ model: 'claude-sonnet-5-6', maxTurns: 30, cwd: '/srv/work' });
     // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB forces the default permission mode: bypassPermissions would be dead, so it is not set.
     expect(sawOptions.permissionMode).toBeUndefined();
     expect(sawOptions.allowDangerouslySkipPermissions).toBeUndefined();

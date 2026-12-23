@@ -6,7 +6,8 @@
  * student (the owner), never the person who pressed the button: a counselor
  * with edit rights pressing Accepted still sends "<student> …". A missing name
  * falls back to DECISION_NOTICE_NO_NAME, never "null"/"undefined"/a blank.
- * The commit body is unchanged. #153: outcome notices link to that student's
+ * The commit body, the commit toast and the un-commit dialog name the place the
+ * enrollment tasks are: Planner, To-dos (#198). #153: outcome notices link to that student's
  * Decisions (studentDecisionsPath); the commit notice keeps /app/decisions.
  *
  * Backend: stubbed (pattern: decisions-outcome-pressed.spec.ts); the
@@ -193,6 +194,19 @@ test.describe('#131 pure: DECISION_COPY.notice', () => {
   })
 })
 
+test('#198 pure: the commit toast, notice body and un-commit message name Planner, To-dos', () => {
+  const { committedToast, committedNoticeBody, uncommitMessage } = DECISION_COPY
+  for (const t of [committedToast, committedNoticeBody, uncommitMessage(SCHOOL.name)]) {
+    expect(t).toContain('Planner')
+    expect(t).toContain('To-dos')
+    // Neither is where the tasks are: no page is called Tasks, and the board is Notes.
+    expect(t).not.toMatch(/\bTasks\b|\bboard\b/)
+  }
+  // Parents and counselors read the notice too.
+  expect(committedNoticeBody).not.toMatch(/\byour?\b/i)
+  expect(uncommitMessage(SCHOOL.name)).toContain(SCHOOL.name)
+})
+
 test.describe('#131 bell title for a decision names the student', () => {
   test('student presses Accepted: the counselor and parent get a title with the student and school', async ({ page }) => {
     const { notices, actorId } = await open(page, { as: 'student' })
@@ -215,13 +229,20 @@ test.describe('#131 bell title for a decision names the student', () => {
     }
   })
 
-  test('commit: title names the student and school; the body is unchanged', async ({ page }) => {
+  test('commit: title names the student and school; the body says where the checklist is', async ({ page }) => {
     const { notices, actorId } = await open(page, { as: 'counselor', outcome: 'accepted' })
     await page.locator('button.decision-commit').click()
     await expect.poll(() => notices.length).toBe(2)
     expectRows(notices, actorId, DECISION_COPY.notice('committed', STUDENT_NAME, SCHOOL.name), '/app/decisions')
-    // Done 2: the body stays exactly as it was before #131.
-    for (const n of notices) expect(n.body).toBe('Enrollment tasks were added to the board.')
+    for (const n of notices) expect(n.body).toBe(DECISION_COPY.committedNoticeBody)
+  })
+
+  test('#198 commit toast, then the un-commit dialog, show the copy that names Planner, To-dos', async ({ page }) => {
+    await open(page, { as: 'student', outcome: 'accepted' })
+    await page.locator('button.decision-commit').click()
+    await expect(page.locator('.toast-text')).toHaveText(DECISION_COPY.committedToast)
+    await page.getByRole('button', { name: 'Uncommit', exact: true }).click()
+    await expect(page.getByRole('dialog')).toContainText(DECISION_COPY.uncommitMessage(SCHOOL.name))
   })
 
   for (const studentName of [null, '  ']) {

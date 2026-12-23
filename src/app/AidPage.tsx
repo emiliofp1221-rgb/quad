@@ -8,7 +8,7 @@ import { costBasesMixed, MIXED_BASIS_NOTE } from '../lib/cost-basis'
 import { fmtDate, fmtDaysUntil, fmtMoney, safeExternalUrl } from '../lib/utils'
 import { UC_FEE_WAIVER_CAMPUSES, isUCSchool, ucFees, ucSchools } from '../lib/uc'
 import { hasTwoRates } from '../lib/tuition'
-import { COST_CELL_LABELS, COST_ROW_NAMES, HOME_STATE_PROMPT, SCHOLARSHIP_ROW_NAMES, UC_FEES_COPY } from './aid-copy'
+import { AID_TASKS_ADDED, COST_CELL_LABELS, COST_ROW_NAMES, HOME_STATE_PROMPT, SCHOLARSHIP_ROW_NAMES, UC_FEES_COPY } from './aid-copy'
 import { HOME_STATE_SETTINGS_PATH } from '../lib/settings-tabs'
 import { Dialog, EmptyState, useToast } from '../components/ui'
 import { StickerCost } from '../components/StickerCost'
@@ -240,7 +240,7 @@ export default function AidPage() {
     const { error } = await supabase.from('tasks').insert(rows)
     if (error) toast('Could not add tasks')
     else {
-      toast(supporter ? `Aid tasks added — assigned to ${supporter.profile?.name}` : 'Aid tasks added to the board')
+      toast(supporter ? `Aid tasks added — assigned to ${supporter.profile?.name}` : AID_TASKS_ADDED)
       setAidTasksAdded(true)
     }
   }
