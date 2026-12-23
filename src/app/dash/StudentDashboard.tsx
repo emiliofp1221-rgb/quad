@@ -54,6 +54,8 @@ export default function Dashboard() {
     'decisions',
     // Which version each essay opens on, for the feedback count (#136).
     'essay_drafts',
+    // Planned tests, for the Planner desk row (#188, #195).
+    'test_scores',
   )
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [reqs, setReqs] = useState<Requirement[]>([])
