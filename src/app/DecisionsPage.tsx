@@ -8,6 +8,7 @@ import { decisionRecipients, outcomeNoticeRecipients } from '../lib/decision-rec
 import { studentDecisionsPath } from '../lib/caseload-signals'
 import { cls, fmtMoney } from '../lib/utils'
 import { PLANNER_LINKS } from '../lib/deadlines-shape'
+import { ENROLL_TASKS, whereOpenEnrollment } from '../lib/enrollment'
 import { ConfirmDialog, EmptyState, useToast } from '../components/ui'
 import { confettiBurst } from '../components/confetti'
 import { MoneyInput } from '../components/MoneyInput'
@@ -15,14 +16,6 @@ import type { Decision, ListSchool } from '../lib/types'
 import { DECISION_COPY, OUTCOMES, appStatusForOutcome, decisionGroupLabel, decisionRowStatus } from './decisions-copy'
 import { decisionsRow } from './decisions-row'
 import { AID_SAVE_DELAY_MS, latestSaver } from './latest-save'
-
-const ENROLL_TASKS = [
-  'Pay the enrollment deposit',
-  'Apply for housing',
-  'Register for orientation',
-  'Submit immunization forms',
-  'Send final transcript',
-]
 
 export default function DecisionsPage() {
   const { wsId, session, members, canEdit, canView, isSupportingAdult, ownerName } = useWorkspace()
@@ -211,13 +204,9 @@ export default function DecisionsPage() {
   // auto-added for a school, but never anything already checked off — an undo
   // shouldn't erase work someone actually did. Returns how many were removed.
   async function removeEnrollmentTasks(schoolId: string) {
-    const { data } = await supabase
-      .from('tasks')
-      .delete()
-      .eq('list_school_id', schoolId)
-      .in('title', ENROLL_TASKS)
-      .neq('status', 'done')
-      .select('id')
+    const { data } = await whereOpenEnrollment(
+      supabase.from('tasks').delete().eq('list_school_id', schoolId),
+    ).select('id')
     return data?.length ?? 0
   }
 

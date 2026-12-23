@@ -5780,6 +5780,7 @@ a.aw-box:hover {
   font-size: var(--text-lg);
   line-height: var(--leading-normal);
   max-width: 60ch;
+  overflow-wrap: break-word;
 }
 
 .brief-item p a {

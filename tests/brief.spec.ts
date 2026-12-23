@@ -1580,7 +1580,7 @@ test.describe('#165 sorting advice only while still choosing', () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../src/app/dash/StudentDashboard.tsx', import.meta.url), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-    expect(src).toMatch(/from\('decisions'\)\.select\('outcome, committed'\)/)
+    expect(src).toMatch(/from\('decisions'\)\.select\('outcome, committed, list_school_id'\)/)
     expect(src).toMatch(/committed,?\s/)
     expect(src).toMatch(/listDeskFact\(schools, committed\)/)
     expect(src).not.toMatch(/unsorted/)
