@@ -522,6 +522,39 @@ export const NEXT_ALL_DONE = {
   body: 'Everything with a date is done, and nothing is late.',
 } as const
 
+/* ------------------------------------------------------------------ *
+ * Lane 2, "Next up", after a student commits (#197).
+ *
+ * Shown while the committed school has enrollment to-dos open. Committing is
+ * not the same as finishing: Quad offers Commit on any accepted school, so no
+ * line here may say or imply the student has finished applying, and the next
+ * date always stays on the card. `n` is the open enrollment to-dos, never 0.
+ * ------------------------------------------------------------------ */
+
+export const NEXT_COMMITTED = {
+  /** Always the card's first sentence. */
+  committed: (school: string, n: number): string => n === 1
+    ? `You committed to ${school}, and one enrollment to-do is open.`
+    : `You committed to ${school}, and ${spell(n)} enrollment to-dos are open.`,
+  /** Then one of three: a date ahead, */
+  nextDate: (title: string, when: string): string => `Nothing is late. The next date is ${title}, ${when}.`,
+  /** nothing ever dated, */
+  undated: 'No deadlines are set yet. If you’re still applying somewhere, add that one on the school’s page.',
+  /** or every dated item done. */
+  noneAhead: 'Nothing is late, and no deadline you’ve set is coming up.',
+  action: LATE_ACTION.todos,
+  headline: (n: number): string => n === 1
+    ? 'Nothing is late, and one enrollment to-do is open.'
+    : `Nothing is late, and ${spell(n)} enrollment to-dos are open.`,
+  /** Never counts what is open in total, so it holds with the People lane open too. */
+  deck: (n: number, hasDate: boolean): string =>
+    `${n === 1 ? 'It’s in your Planner, under To-dos.' : 'They’re in your Planner, under To-dos.'}${hasDate ? ' The next date is below.' : ''}`,
+  /** Deck under OPEN_DESK.unread's headline, which still leads. */
+  unreadDeck: (n: number): string => n === 1
+    ? 'Start with what’s new in Messages. One enrollment to-do is open too.'
+    : `Start with what’s new in Messages. ${cap(spell(n))} enrollment to-dos are open too.`,
+} as const
+
 /**
  * The Planner fact in the student's "The rest of the desk" when no
  * requirements are tracked (#127). With every dated item done it said

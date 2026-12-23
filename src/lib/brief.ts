@@ -32,6 +32,7 @@ import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
 import { DEADLINE_SOON_DAYS, deadlineSoon, hasPendingOutcome, overdueCount, pendingOutcomeReason, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import { CHAT_COPY } from './chat-copy'
 import { PENDING_OUTCOME_COPY } from '../app/decisions-copy'
+import type { Enrollment } from './enrollment'
 import type { Essay, ListSchool } from './types'
 import { ucCampusFor } from './uc-facts'
 import { balanceConcern } from './list-balance'
@@ -117,6 +118,10 @@ export interface BriefInput {
       count (useChatUnreadCount, #186). null until it has loaded, so no
       sentence may claim nobody is waiting until it has. */
   unreadMessages: number | null
+  /** The committed school and its open enrollment to-dos (#197, never 0 open);
+      null when there is none to say, or the caller can't see both Decisions
+      and Planning. */
+  enrollment: Enrollment | null
 }
 
 /* ------------------------------------------------------------------ *
@@ -663,6 +668,12 @@ export function seasonMarker(now: Date, gradYear: number | null): string {
     .filter((c) => c.days >= 0 && (!gradYear || c.days <= 365))
     .sort((a, b) => a.days - b.days)[0]
   return next ? `${next.label} ${relDay(next.days)}` : ''
+}
+
+/** #197: the longest committed school name the Next up card shows. */
+export const COMMITTED_NAME_MAX = 40
+export function committedSchoolName(name: string): string {
+  return name
 }
 
 /** "University of Vermont" → "Vermont"; keeps prose from reading like a form.
