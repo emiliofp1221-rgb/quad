@@ -48,6 +48,7 @@ import {
 } from '../../../lib/essays'
 import { BASE_EXTENSIONS } from '../../../lib/collab/schema'
 import { extractMentions, logActivity, notifyUsers } from '../../../lib/activity'
+import { firstNameOf } from '../../../lib/brief'
 import { charLimitFor } from '../../../lib/profile'
 import { avatarColor, cls, debounce, fmtAgo, fmtDate, wordCount } from '../../../lib/utils'
 import { EssayDocStore } from '../../../lib/collab/persistence'
@@ -1612,7 +1613,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             {watchers.length > 0 && (
               <span className="watchers" title={watchers.join(', ')}>
                 <Eye />
-                {watchers.length === 1 ? `${watchers[0].split(' ')[0]} is here` : `${watchers.length} here`}
+                {watchers.length === 1 ? `${firstNameOf(watchers[0])} is here` : `${watchers.length} here`}
               </span>
             )}
             {editable && openVersion ? (
@@ -1928,7 +1929,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             <span className="u-row" style={{ gap: 6, marginLeft: 'auto' }}>
               {reviews.map((r) => (
                 <span className="chip chip-safety" key={r.user_id}>
-                  <Stamp /> {personName(r.user_id)?.split(' ')[0] ?? '?'}
+                  <Stamp /> {firstNameOf(personName(r.user_id) ?? '?')}
                 </span>
               ))}
             </span>
