@@ -113,11 +113,28 @@ async function open(page: Page, body: string) {
   await expect(replyBtn(page, body)).toHaveCount(1, { timeout: 15_000 })
 }
 
+const scrollY = (page: Page) => page.evaluate(() => window.scrollY)
+
+/** Wait out the page's smooth scroll: `b` is on screen and scrollY holds still. */
+async function settleOn(page: Page, b: Locator) {
+  await expect(b).toBeInViewport()
+  let last = -1
+  let still = 0
+  await expect.poll(async () => {
+    const y = await scrollY(page)
+    still = y === last ? still + 1 : 0
+    last = y
+    return still
+  }, { intervals: [100] }).toBeGreaterThanOrEqual(3)
+  return last
+}
+
 /** Press a button from the keyboard and wait until it has left the page. */
 async function press(page: Page, name: string) {
   const b = btn(page, name)
   await expect(b).toHaveCount(1)
   await b.focus()
+  await settleOn(page, b) // focusing it starts a smooth scroll
   await page.keyboard.press('Enter')
   await expect(b).toHaveCount(0, { timeout: 15_000 })
 }
@@ -261,6 +278,19 @@ test('a card someone else settles moves focus only when focus was inside it', as
   await expect(replyBtn(page, 'three')).toBeFocused()
 })
 
+test('focus that left a card for the page body stays there when someone else settles the card', async ({ page }) => {
+  const one = await seed(ids.counselor, 'one')
+  await seed(ids.counselor, 'two')
+  await open(page, 'two')
+  await page.waitForTimeout(3000) // the realtime channel joins
+  await btn(page, resolveName(COUNSELOR, 'one')).focus()
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  must(await admin.from('comments').update({ status: 'resolved' }).eq('id', one))
+  await expect(replyBtn(page, 'one')).toHaveCount(0, { timeout: 15_000 })
+  await page.waitForTimeout(300)
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
+})
+
 test('focus stays on the pressed button when the update fails', async ({ page }) => {
   const one = await seed(ids.counselor, 'one')
   await seed(ids.counselor, 'two')
@@ -292,19 +322,36 @@ for (const kind of ['focuses the button', 'leaves the button unfocused, as Safar
     }
     const b = btn(page, resolveName(COUNSELOR, 'one'))
     await b.scrollIntoViewIfNeeded()
-    // Let the smooth scroll settle before reading it.
-    const y = () => page.evaluate(() => window.scrollY)
-    let before = -1
-    await expect.poll(async () => { const was = before; before = await y(); return was === before }).toBe(true)
+    const before = await settleOn(page, b)
     const box = (await b.boundingBox())!
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await expect(b).toHaveCount(0, { timeout: 15_000 })
     await expect(replyBtn(page, tall)).toBeFocused()
     await page.waitForTimeout(500)
-    expect(await y()).toBe(before)
+    expect(await scrollY(page)).toBe(before)
     await expect(replyBtn(page, tall)).not.toBeInViewport()
   })
 }
+
+test('a mouse click that sends focus to the Feedback tab does not scroll', async ({ page }) => {
+  // A long essay, so the page stays scrolled, tabs stuck, once the card has gone.
+  must(await admin.from('essays').update({ content: 'Alpha bravo charlie.' + '\n\nmore essay text here'.repeat(80) })
+    .eq('id', ids.essay))
+  await page.setViewportSize({ width: 1280, height: 600 })
+  await seed(ids.counselor, 'only')
+  await open(page, 'only')
+  await tabBtn(page).evaluate((el) =>
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 60, behavior: 'instant' }))
+  const b = btn(page, resolveName(COUNSELOR, 'only'))
+  const before = await settleOn(page, b)
+  expect(before).toBeGreaterThan(0)
+  const box = (await b.boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(b).toHaveCount(0, { timeout: 15_000 })
+  await expect(tabBtn(page)).toBeFocused()
+  await page.waitForTimeout(1000)
+  expect(await scrollY(page)).toBe(before)
+})
 
 test('Accept leaves focus in the essay text', async ({ page }) => {
   await seed(ids.counselor, 'edit one', edit('Alpha'))
