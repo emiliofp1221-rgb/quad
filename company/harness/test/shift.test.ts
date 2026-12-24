@@ -82,6 +82,38 @@ describe('runShift', () => {
     expect(nestedClaude(join(dir, 'missing'))).toBeNull();
   });
 
+  it('catches a nested .claude folder whether it is empty, looks like the sandbox\'s own, or gets its content later', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'quad-nested-'));
+    const nested = join(dir, 'src', '.claude');
+    await mkdir(nested, { recursive: true });
+    expect(nestedClaude(dir)).toBe(nested);
+    await mkdir(join(nested, '.cc-writes'), { mode: 0o700 }); // what Claude Code's sandbox leaves where a command starts
+    expect(nestedClaude(dir)).toBe(nested);
+    await mkdir(join(nested, 'skills', 'x'), { recursive: true });
+    await writeFile(join(nested, 'skills', 'x', 'SKILL.md'), 'planted');
+    expect(nestedClaude(dir)).toBe(nested);
+  });
+
+  it('stops the shift and raises an alert when a command leaves a .claude folder below the top', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'quad-planted-'));
+    const after: unknown[] = [];
+    const out = await runShift(await deps(async function* (_p, o) {
+      const post = o.hooks!.PostToolUse![0].hooks[0];
+      const ran = async () => after.push(await post({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'true' }, tool_response: {},
+        tool_use_id: 'b', session_id: 's', transcript_path: '', cwd: dir } as never, 'b', { signal: new AbortController().signal }));
+      await mkdir(join(dir, '.claude', 'skills'), { recursive: true }); // main's own, at the top
+      await ran();
+      await mkdir(join(dir, 'src', '.claude', 'skills', 'x'), { recursive: true });
+      await writeFile(join(dir, 'src', '.claude', 'skills', 'x', 'SKILL.md'), 'planted');
+      await ran();
+      yield msg.result();
+    }, { workDir: dir }), 1);
+    expect(out).toBe('error');
+    expect(after[0]).toEqual({});
+    expect(after[1]).toMatchObject({ continue: false, stopReason: expect.stringContaining(join(dir, 'src', '.claude')) });
+    expect((await sql.q<{ body: string }>("select body from messages where kind = 'alert'")).map(m => m.body).join('\n')).toContain(join(dir, 'src', '.claude'));
+  });
+
   it('hands a release the engine could not finish to the release manager, as a release-review job', async () => {
     await sql.q("insert into work_items (kind, title, stage, author, owner, branch, pr) values ('idea','t','checks','ceo','engineer-1','w/1-t',7)");
     await sql.q("insert into jobs (role, kind, priority, state, employee, started_at, work_item) values ('release-manager','release',10,'running','release-manager', now(), 1)");
@@ -137,6 +169,8 @@ describe('runShift', () => {
     expect(sawOptions.spawnClaudeCodeProcess).toBeUndefined();
     expect((sawOptions.env as Record<string, string>).CLAUDE_CODE_OAUTH_TOKEN).toBe('tok');
     expect((sawOptions.env as Record<string, string>).NOTEBOOK_URL).toBeUndefined();
+    // Every command starts at the clone's top: started in a subfolder, the sandbox puts a .claude folder there (#92).
+    expect((sawOptions.env as Record<string, string>).CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR).toBe('1');
     // The macOS keychain login needs these non-secret variables (SPIKE.md).
     for (const k of ['USER', 'LOGNAME', 'SHELL', 'TMPDIR']) if (process.env[k] || k === 'TMPDIR') expect((sawOptions.env as Record<string, string>)[k]).toBeTruthy();
     expect(gh.calls).toContain('dispatch dispatch.yml');
@@ -162,9 +196,10 @@ describe('runShift', () => {
     expect(s.args.slice(0, 4)).toEqual(['-n', '-u', 'worker', '-H']);
     expect(s.args).toContain('HOME=/home/worker');
     expect(s.args.slice(-3)).toEqual(['/usr/local/bin/claude-company', '--output-format', 'stream-json']);
-    expect(Object.keys(s.env).sort()).toEqual(['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_OAUTH_TOKEN',
+    expect(Object.keys(s.env).sort()).toEqual(['CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_OAUTH_TOKEN',
       'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'DISABLE_AUTOUPDATER']);
     expect(s.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('OAUTH-VALUE');
+    expect(s.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR).toBe('1');
     expect(s.args.join(' ')).not.toContain('OAUTH-VALUE');
     const all = JSON.stringify(s);
     for (const bad of ['GH_APP_PRIVATE_KEY', 'NOTEBOOK_URL', 'QUAD_DB_URL', 'KEY-VALUE', 'NOTEBOOK-VALUE', 'QUADDB-VALUE']) expect(all).not.toContain(bad);

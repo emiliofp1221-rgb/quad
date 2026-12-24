@@ -19,7 +19,7 @@ If the fix needs the core, don't work around it. Post on the item which core fil
 ## Your jobs
 - **build**: read the item with `get_item` and its thread.
   1. Find the root cause, with evidence.
-  2. Run `cd company/harness && npm ci` once. Write a test in `company/harness/test/` that fails without the fix. Run it with `npx vitest run test/<file>` and watch it fail for the right reason.
+  2. Run `cd company/harness && npm ci` once. Write a test in `company/harness/test/` that fails without the fix. Run it with `cd company/harness && npx vitest run test/<file>` and watch it fail for the right reason.
   3. Make the smallest change that passes. Run `npm run typecheck` and the test files of every module you touched. Some tests need sudo or Docker, which you lack: name the ones you couldn't run. CI runs the whole suite before any release.
   4. Commit each working step. `git merge origin/main`, rerun, then `open_change` with the work item: what broke, the root cause, the fix, the test that proves it, and the commands with their results.
 - **fix**: a check blocked your change, or CI failed. Read the findings with `get_item`. Fix each one, or `contest` one you can show is wrong. Merge `origin/main` again, rerun, commit, and `open_change` with the same work item, describing only this round.

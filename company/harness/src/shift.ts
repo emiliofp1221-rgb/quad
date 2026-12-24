@@ -461,6 +461,10 @@ export async function runShift(d: ShiftDeps, jobId: number): Promise<Outcome> {
         // Not secrets: the Mac's claude login lives in the keychain, which needs these (SPIKE.md). The isolated spawn drops them.
         ...keychainEnv(),
         CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', DISABLE_AUTOUPDATER: '1',
+        // Every command starts at the clone's top: a `cd` doesn't carry over (the Bash tool's own description says so then).
+        // Claude Code's sandbox makes a .claude folder wherever a command starts, so a command started in a subfolder
+        // planted one there itself, and nestedClaude stopped the shift (#92). The guards also resolve paths from the top.
+        CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1',
         ...authEnv,
       },
       ...(d.claudeBin ? { pathToClaudeCodeExecutable: d.claudeBin } : {}),
