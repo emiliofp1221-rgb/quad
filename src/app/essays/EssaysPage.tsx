@@ -235,7 +235,7 @@ export default function EssaysPage() {
             : 'tag-line'
 
     return (
-      <div className="row" style={{ gridTemplateColumns: 'minmax(0,1fr) 128px 92px 96px' }}>
+      <div className="row" style={{ gridTemplateColumns: 'minmax(0,1fr) 112px 224px' }}>
         <span style={{ minWidth: 0 }}>
           <Link to={`/app/essays/${e.id}`} className="essay-row-title">
             <strong>{e.title}</strong>
@@ -245,7 +245,7 @@ export default function EssaysPage() {
               a blank due date is the norm and never appears as an empty slot.
               Set it in the essay itself; it shows up on the Planner too. */}
           {e.due_date && (
-            <span className={cls('rsub', late && 'warn')}>due {fmtDate(e.due_date, false)}</span>
+            <span className={cls('rsub essay-due', late && 'warn')}>due {fmtDate(e.due_date, false)}</span>
           )}
           {unread > 0 ? (
             <span className="rsub unread-dot">{FEEDBACK_COPY.listNew(unread)}</span>
@@ -258,12 +258,15 @@ export default function EssaysPage() {
             </span>
           )}
         </span>
-        <span className={cls('meta', over && 'warn')}>
-          {words}
-          {e.word_limit ? ` / ${e.word_limit}` : ''}
+        <span className="essay-counts">
+          <span className={cls('meta', over && 'warn')}>
+            {words}
+            {e.word_limit ? ` / ${e.word_limit}` : ''}
+          </span>
+          {/* Kept when empty: on a phone it is a flex item, and dropping it shifts the row. */}
+          <span className="meta">{vc > 1 ? `${spell(vc)} versions` : ''}</span>
         </span>
-        <span className="meta">{vc > 1 ? `${spell(vc)} versions` : ''}</span>
-        <span style={{ textAlign: 'right', display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'baseline' }}>
+        <span className="essay-actions">
           {/* isOpenWriting, not isOpenSupplement: the desk takes any unfinished
               piece. A student whose only live draft was the personal statement
               could not put it on tonight's desk at all. */}
