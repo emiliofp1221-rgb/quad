@@ -1417,6 +1417,8 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
      page body, move to a control nearby that is harmless to press twice.
      React fires no blur for a node it removes, so the note outlives the card. */
   const railFocus = useRef<{ key: string; el: Element; order: string[]; byKey: boolean } | null>(null)
+  // Set while a click's focus move runs, so the tablist doesn't scroll to the tab.
+  const quietTabFocus = useRef(false)
   const railCards = () => [...(railRef.current?.querySelectorAll<HTMLElement>('[data-rail-card]') ?? [])]
   const railKeys = () => railCards().map((el) => el.dataset.railCard!)
   function noteRailFocus(e: React.FocusEvent) {
@@ -1457,7 +1459,9 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
     }
     target ??= feedbackTabRef.current
     if (!target) return
+    quietTabFocus.current = !was.byKey
     target.focus({ preventScroll: true, ...(was.byKey && { focusVisible: true }) } as FocusOptions)
+    quietTabFocus.current = false
     if (!was.byKey) return
     // Off screen, or under the sticky tabs: bring it clear. A click never scrolls.
     const r = target.getBoundingClientRect()
@@ -2003,7 +2007,13 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
         }}
         onClickCapture={noteRailPress}
       >
-        <div className="tabs" role="tablist" onFocus={revealFocusedTab}>
+        <div
+          className="tabs"
+          role="tablist"
+          onFocus={(e) => {
+            if (!quietTabFocus.current) revealFocusedTab(e)
+          }}
+        >
           <button
             ref={feedbackTabRef}
             className="tab"
