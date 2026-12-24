@@ -365,7 +365,7 @@ function BragTemplateCard({
       )}
       {onStart && (
         <button
-          className="btn btn-primary btn-sm"
+          className="btn btn-secondary btn-sm"
           style={{ marginTop: 12, alignSelf: 'flex-start' }}
           aria-label={BRAG_CONTROL_NAMES.start(name)}
           onClick={onStart}

@@ -184,9 +184,9 @@ test('1280px: the Access row is as before (one line, link first) and other butto
   expect(await btns.nth(1).evaluate((el) => el.tagName)).toBe('BUTTON')
   expect(Math.abs(a.y - b.y), 'same line').toBeLessThan(1)
   expect(a.x + a.width).toBeLessThanOrEqual(b.x)
-  // Each label on one line: the buttons keep their 36px height.
-  expect(Math.round(a.height)).toBe(36)
-  expect(Math.round(b.height)).toBe(36)
+  // Each label on one line: the buttons keep their 40px height.
+  expect(Math.round(a.height)).toBe(40)
+  expect(Math.round(b.height)).toBe(40)
 
   // Done 5: the rule is scoped to this row; every other .btn on the page keeps nowrap.
   const others = await page.evaluate(() =>
@@ -201,7 +201,7 @@ test('1280px: the Access row is as before (one line, link first) and other butto
 test.describe('touch screen', () => {
   test.use({ hasTouch: true, isMobile: true })
 
-  test('375px: the Access buttons are as tall as other Settings buttons (finger-sized, 40px)', async ({ page }) => {
+  test('375px: the Access buttons are as tall as other Settings buttons (finger-sized, 44px)', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 })
     await signIn(page, 'owner')
     const card = await openWorkspace(page)
@@ -217,7 +217,7 @@ test.describe('touch screen', () => {
     )
     expect(otherHeights.length).toBeGreaterThan(0)
     const target = Math.max(...otherHeights)
-    expect(target).toBeGreaterThanOrEqual(40)
+    expect(target).toBeGreaterThanOrEqual(44)
 
     for (const btn of await card.locator('.btn').all()) {
       const h = (await btn.boundingBox())!.height

@@ -340,4 +340,48 @@
   --t-fast:    var(--dur-fast);
   --t-med:     var(--dur-normal);
   --t-slow:    var(--dur-slow);
+
+  /* control heights (design rules P1, P2) */
+  --control-h-36: 36px;
+  --control-h-40: 40px;
+  --control-h-44: 44px;
+  --control-h-48: 48px;
+
+  /* buttons: with a mouse; touch sizes are in the next block */
+  --btn-h:                var(--control-h-40);
+  --btn-h-lg:             var(--control-h-44);
+  --btn-icon-size:        var(--control-h-36);
+  --btn-accent-bg:        var(--brand);
+  --btn-accent-bg-hover:  var(--brand-hover);
+  --btn-accent-bg-active: var(--brand-active);
+  --btn-shadow:           none;
+}
+
+/* Finger-sized buttons. */
+@media (pointer: coarse) {
+  :root {
+    --btn-h:         var(--control-h-44);
+    --btn-h-lg:      var(--control-h-48);
+    --btn-icon-size: var(--control-h-44);
+  }
+}
+
+/* The public website keeps the buttons it had before the revamp (#203):
+   clay, a resting shadow and the old sizes. .mk is its root element. */
+.mk {
+  --btn-h:                36px;
+  --btn-h-lg:             44px;
+  --btn-icon-size:        32px;
+  --btn-accent-bg:        var(--accent-fill);
+  --btn-accent-bg-hover:  var(--accent-hover);
+  --btn-accent-bg-active: var(--accent-active);
+  --btn-shadow:           var(--shadow-1);
+}
+
+@media (pointer: coarse) {
+  .mk {
+    --btn-h:         40px;
+    --btn-h-lg:      48px;
+    --btn-icon-size: 38px;
+  }
 }

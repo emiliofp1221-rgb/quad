@@ -17,6 +17,7 @@ import {
   syncSubscription,
 } from '../../lib/billing'
 import { useToast } from '../../components/ui'
+import { cls } from '../../lib/utils'
 import type { BillingSubscription, CounselorSeat } from '../../lib/types'
 import { AddStudentDialog } from './AddStudentDialog'
 
@@ -265,7 +266,7 @@ function CounselorPlanCard() {
       )}
 
       <div className="u-row" style={{ marginTop: 12, gap: 8 }}>
-        <button className="btn btn-primary" onClick={() => setAdding(true)}>
+        <button className={cls('btn', needsSubscribe ? 'btn-secondary' : 'btn-primary')} onClick={() => setAdding(true)}>
           <Users size={15} aria-hidden /> Add a student
         </button>
         {needsSubscribe ? (

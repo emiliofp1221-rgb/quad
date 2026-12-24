@@ -4147,6 +4147,20 @@ a.aw-box:hover {
   background: var(--line);
 }
 
+/* Held at the old size: bigger icons would push Undo out of the box at 320 and
+   375px (#203). The toolbar needs its own layout first. */
+.doc-toolbar,
+.doc-expand {
+  --btn-icon-size: 32px;
+}
+
+@media (pointer: coarse) {
+  .doc-toolbar,
+  .doc-expand {
+    --btn-icon-size: 38px;
+  }
+}
+
 /* Live collaboration carets (rendered by TipTapDoc's custom caretRender) */
 .yjs-caret {
   position: relative;
@@ -4442,16 +4456,9 @@ a.aw-box:hover {
   max-width: 100%;
   white-space: normal;
   height: auto;
-  min-height: 36px;
+  min-height: var(--btn-h);
   padding-block: 4px;
   text-align: center;
-}
-
-/* Keep finger-sized targets (ui.css coarse .btn is 40px tall). */
-@media (pointer: coarse) {
-  .set-access-actions > .btn {
-    min-height: 40px;
-  }
 }
 
 /* Owner-only: a title per collaborator (workspace_members.title). */
@@ -4717,7 +4724,7 @@ a.aw-box:hover {
 /* The roster's Student cell: the name link, then its Message link (#91). */
 .roster-who-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 /* The roster's Message link with an unread count (#129): weight, not colour. */
-.btn-icon.has-count { width: auto; min-width: 32px; padding: 0 6px; gap: 4px; }
+.btn-icon.has-count { width: auto; min-width: var(--btn-icon-size); padding: 0 6px; gap: 4px; }
 /* A tight Student cell must not shrink the icon beside the count (review #873). */
 .btn-icon.has-count svg { flex-shrink: 0; }
 .msg-count { font-size: var(--text-xs); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; line-height: 1; }
@@ -5318,6 +5325,12 @@ a.aw-box:hover {
   height: 42px;
   padding: 0;
 }
+@media (pointer: coarse) {
+  .chat-composer .btn {
+    width: var(--control-h-44);
+    height: var(--control-h-44);
+  }
+}
 
 /* Unread / attention pill on a sidebar link ("Messages"). */
 .side-link .side-badge {
@@ -5705,7 +5718,7 @@ a.aw-box:hover {
 /* ============================================================
    THE MORNING BRIEF (v0.27.0)
    The dashboard is a dated brief in prose: at most three things
-   today needs, one clay spotlight, and no number that reads as a
+   today needs, one main action, and no number that reads as a
    grade. Counts live in the index at the foot, deliberately small.
    ============================================================ */
 
