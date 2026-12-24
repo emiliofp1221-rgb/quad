@@ -47,10 +47,11 @@ test.beforeAll(async () => {
   test.setTimeout(120_000)
   admin = createClient(ENV.VITE_SUPABASE_URL!, ENV.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } })
   for (const who of [writer, reader]) {
-    const u = must(await admin.auth.admin.createUser({
+    const u = await admin.auth.admin.createUser({
       email: who.email, password: PASSWORD, email_confirm: true, user_metadata: { name: who.name, age_attested: true },
-    }))
-    who.id = u.user!.id
+    })
+    if (u.error) throw new Error(u.error.message)
+    who.id = u.data.user.id
   }
   const ws = must(await admin.from('workspaces')
     .insert({ name: 'Toolbar fit', owner_id: writer.id, grad_year: 2027 }).select().single())
@@ -65,8 +66,11 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  test.setTimeout(120_000)
-  for (const who of [writer, reader]) if (admin && who.id) await admin.auth.admin.deleteUser(who.id).catch(() => {})
+  // The local auth server can hold a call open for minutes. A stalled clean-up
+  // is not a failed layout, so give up on it after 20 seconds.
+  const cleanUp = [writer, reader].filter((w) => admin && w.id)
+    .map((w) => admin.auth.admin.deleteUser(w.id).catch(() => {}))
+  await Promise.race([Promise.all(cleanUp), new Promise((done) => setTimeout(done, 20_000))])
 })
 
 async function openEssay(browser: Browser, touch: boolean, width: number, who = writer): Promise<Page> {

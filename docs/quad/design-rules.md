@@ -7,10 +7,11 @@ you design, build or review a screen.
 
 Only buttons in the app follow these rules so far: C1, P1, P2 and P3 (#203,
 [before and after pictures](revamp/buttons-203/README.md)). Where the tables say
-what those four still need, buttons have it. `.btn-sm`, `.btn-icon-sm`, the essay
-toolbar, fields and cards don't yet. The other rules describe where the look is
-going. Changing a token value, a shared piece or a live screen each needs its own
-approval (work item #194).
+what those four still need, buttons have it, the essay toolbar's included (#206,
+[pictures](revamp/toolbar-206/README.md)). `.btn-sm`, `.btn-icon-sm`, fields and
+cards don't yet. The other rules describe where the look is going. Changing a
+token value, a shared piece or a live screen each needs its own approval (work
+item #194).
 
 ## Where the rules come from
 
