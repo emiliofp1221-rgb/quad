@@ -3557,8 +3557,11 @@ button.review-ask-version.is-link:hover {
   opacity: 0;
   transition: opacity var(--t-fast);
 }
-.class-row:hover .class-del {
-  opacity: 1;
+.class-row:hover .class-del,
+.class-row:focus-within .class-del { opacity: 1; }
+
+@media (hover: none) {
+  .class-del { opacity: 1; }
 }
 .lvl-chip {
   display: inline-flex;

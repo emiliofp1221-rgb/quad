@@ -45,7 +45,7 @@ const SAVED = [
 
 type Inserted = { workspace_id: string; grade_level: number | null; name: string }
 
-async function setup(page: Page) {
+async function setup(page: Page, perm: 'edit' | 'view' = 'edit') {
   const state = { failInsert: false, inserts: [] as Inserted[], updates: [] as Record<string, unknown>[] }
   const user = {
     id: USER_ID, aud: 'authenticated', role: 'authenticated', email: 'someone@quadtest.dev',
@@ -57,7 +57,7 @@ async function setup(page: Page) {
     id: s.ws, name: wsName(s), owner_id: ownerId(STUDENTS.indexOf(s)), grad_year: 2028, home_state: null, created_at: NOW,
   })
   const mineIn = (ws: string) => ({
-    workspace_id: ws, user_id: USER_ID, role: 'advisor', perms: { profile: 'edit' }, title: null, created_at: NOW,
+    workspace_id: ws, user_id: USER_ID, role: 'advisor', perms: { profile: perm }, title: null, created_at: NOW,
   })
   const memberships = STUDENTS.map((s) => ({ ...mineIn(s.ws), workspace: workspaceOf(s) }))
   const membersOf = (ws: string) => {
@@ -320,5 +320,48 @@ test.describe('no path where one workspace\'s pick reaches another', () => {
     await expect(page.locator('.class-row')).toHaveCount(SAVED.length)
     await openAdd(page)
     await expect(gradeLevel(page)).toHaveValue('')
+  })
+})
+
+// Work item #218: the delete button on a class row is never an invisible target.
+const del = (page: Page) => page.getByRole('button', { name: 'Delete class' })
+
+test('#218 mouse: delete is hidden at rest, shown on row hover and on keyboard focus with its ring', async ({ page }) => {
+  await setup(page)
+  await gotoProfile(page)
+  await expect(del(page).first()).toHaveCSS('opacity', '0')
+  // Retried: the page scrolls smoothly, so the row can slide out from under the pointer.
+  await expect(async () => {
+    await page.locator('.class-row').first().hover()
+    await expect(del(page).first()).toHaveCSS('opacity', '1', { timeout: 1000 })
+  }).toPass()
+  await page.mouse.move(0, 0)
+  await expect(del(page).first()).toHaveCSS('opacity', '0')
+  await page.getByRole('button', { name: 'Add class' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(del(page).first()).toBeFocused()
+  await expect(del(page).first()).toHaveCSS('opacity', '1')
+  await expect(del(page).first()).toHaveCSS('outline-style', 'solid')
+  await expect(del(page).last()).toHaveCSS('opacity', '0')
+})
+
+test('#218 a viewer gets no delete button', async ({ page }) => {
+  await setup(page, 'view')
+  await gotoProfile(page)
+  await expect(del(page)).toHaveCount(0)
+})
+
+test.describe('#218 touch', () => {
+  test.use({ hasTouch: true, isMobile: true })
+  for (const width of [320, 375]) test(`${width}px: every delete shows untapped, inside its row`, async ({ page }) => {
+    await setup(page)
+    await page.setViewportSize({ width, height: 800 })
+    await gotoProfile(page)
+    for (const b of await del(page).all()) await expect(b).toHaveCSS('opacity', '1')
+    await page.locator('.class-name').first().evaluate((el) => { el.textContent = 'Advanced Biology '.repeat(5) })
+    const fits = await page.locator('.class-row').evaluateAll((rows) => rows.every((r) =>
+      r.scrollWidth <= r.clientWidth && r.querySelector('.class-del')!.getBoundingClientRect().right <= r.getBoundingClientRect().right))
+    expect(fits).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 })
