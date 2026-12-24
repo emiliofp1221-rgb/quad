@@ -4,9 +4,6 @@
  * essay editor doesn't open on a stub. The rest is in fields-204.spec.ts.
  */
 import { test, expect } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { makeEssay, openEssay } from './support/field-essay'
 import { expectFocusOutline, expectTouchFields, fontSize, height } from './support/field-checks'
 
@@ -48,16 +45,4 @@ test.describe('mouse', () => {
       await expectFocusOutline(page, page.locator(f).first(), f)
     }
   })
-})
-
-test('no field sets its height inline, where the touch size could not reach it', () => {
-  // Only one of the two essay status menus shows at a time, so check both here.
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  const src = readFileSync(resolve(root, 'src/app/essays/workbench/EssayWorkbench.tsx'), 'utf8')
-  const menus = [...src.matchAll(/<select\b[\s\S]*?aria-label="(Version|Essay) status"/g)].map((m) => m[0])
-  expect(menus).toHaveLength(2)
-  for (const m of menus) {
-    expect(m).toContain('select-sm')
-    expect(m).not.toMatch(/height/)
-  }
 })

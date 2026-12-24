@@ -48,7 +48,12 @@ export function makeEssay(test: TestType<any, any>): EssayFixture {
     }).select())
   })
   test.afterAll(async () => {
-    if (admin && userId) await admin.auth.admin.deleteUser(userId).catch(() => {})
+    if (!admin || !userId) return
+    // A local auth call sometimes never answers (#46); don't fail finished tests over clean-up.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const giveUp = new Promise<void>((done) => { timer = setTimeout(done, 20_000) })
+    await Promise.race([admin.auth.admin.deleteUser(userId).catch(() => {}), giveUp])
+    clearTimeout(timer)
   })
   return out
 }

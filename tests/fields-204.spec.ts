@@ -5,7 +5,7 @@
  * Sizes are written out on purpose: they are the rule, so a changed token must
  * fail. Colours are compared with the token they should come from.
  *
- * Backend: stubbed (support/field-screens.ts). The essay page's fields are in
+ * Backend: stubbed (support/field-screens.ts). The essay page's fields are measured in
  * fields-204-db.spec.ts, which needs the local database.
  */
 import { test, expect, type Locator, type Page } from '@playwright/test'
@@ -279,4 +279,16 @@ test.describe('edge, focus and errors', () => {
       await expect(page.locator(cls).first()).toHaveCSS('font-size', '13px')
     }
   })
+})
+
+test('no field sets its height inline, where the touch size could not reach it', () => {
+  // Only one of the two essay status menus shows at a time, so read both in the
+  // source. Here, not in the db spec, so it runs without a database.
+  const src = readFileSync(resolve(root, 'src/app/essays/workbench/EssayWorkbench.tsx'), 'utf8')
+  const menus = [...src.matchAll(/<select\b[\s\S]*?aria-label="(Version|Essay) status"/g)].map((m) => m[0])
+  expect(menus).toHaveLength(2)
+  for (const m of menus) {
+    expect(m).toContain('select-sm')
+    expect(m).not.toMatch(/height/)
+  }
 })
