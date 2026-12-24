@@ -1824,7 +1824,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
           </div>
         )}
 
-        <div className="doc-wrap" ref={docWrapRef}>
+        <div className={cls('doc-wrap', editable && 'has-toolbar')} ref={docWrapRef}>
           {expanded && (
             <div className="doc-focus-bar">
               <span className="doc-focus-title">{essay.title}</span>

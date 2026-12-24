@@ -153,13 +153,11 @@ test.describe('app, touch screen', () => {
     expect(h).toBe(44)
   })
 
-  // The one named exception to 44px: bigger icons would push Undo out of the
-  // toolbar at 320 and 375px. The toolbar needs its own layout first.
-  test('the essay toolbar and Expand keep 38px icons', async ({ page }) => {
+  // Held at 38px until the toolbar had its own layout (#206).
+  test('the essay toolbar and Expand have 44px icons', async ({ page }) => {
     await openSchools(page)
-    expect(await probe(page, 'btn-icon', 'doc-toolbar')).toEqual([38, 38])
-    // Expand has its own 1px border, inside the same box.
-    expect(await probe(page, 'btn-icon doc-expand', 'doc-wrap')).toEqual([38, 38])
+    expect(await probe(page, 'btn-icon', 'doc-toolbar')).toEqual([44, 44])
+    expect(await probe(page, 'btn-icon doc-expand', 'doc-wrap')).toEqual([44, 44])
   })
 })
 
@@ -173,8 +171,8 @@ test.describe('app, mouse', () => {
     expect((await probe(page, 'btn btn-sm'))[1]).toBe(30)
     expect(await probe(page, 'btn-icon btn-icon-sm')).toEqual([26, 26])
     expect((await probe(page, 'btn-icon has-count'))[0]).toBeGreaterThanOrEqual(36)
-    expect(await probe(page, 'btn-icon', 'doc-toolbar')).toEqual([32, 32])
-    expect(await probe(page, 'btn-icon doc-expand', 'doc-wrap')).toEqual([32, 32])
+    expect(await probe(page, 'btn-icon', 'doc-toolbar')).toEqual([36, 36])
+    expect(await probe(page, 'btn-icon doc-expand', 'doc-wrap')).toEqual([36, 36])
   })
 
   test('the main button is the brand colour at rest, on hover and pressed', async ({ page }) => {
