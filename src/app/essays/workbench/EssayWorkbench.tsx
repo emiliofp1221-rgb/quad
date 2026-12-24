@@ -1617,8 +1617,8 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             )}
             {editable && openVersion ? (
               <select
-                className="select"
-                style={{ width: 'auto', height: 32 }}
+                className="select select-sm"
+                style={{ width: 'auto' }}
                 value={openVersion.status}
                 onChange={(e) => setVersionStatus(e.target.value as EssayDraft['status'])}
                 aria-label="Version status"
@@ -1631,8 +1631,8 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
               </select>
             ) : editable ? (
               <select
-                className="select"
-                style={{ width: 'auto', height: 32 }}
+                className="select select-sm"
+                style={{ width: 'auto' }}
                 value={essay.status}
                 onChange={async (e) => {
                   const status = e.target.value as Essay['status']

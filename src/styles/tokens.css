@@ -236,7 +236,7 @@
   --shadow-inset: inset 0 1px 2px rgba(43, 39, 31, 0.08);
 
   /* focus — keyboard focus is a solid 2px outline in --focus-color (base.css).
-     --ring / --focus-ring stay for the soft halo on focused inputs. */
+     Fields use it too since #204, so nothing draws --ring / --focus-ring now. */
   --focus-color: var(--ivy-600);
   --ring: color-mix(in srgb, var(--ivy-500) 45%, transparent);
   --focus-ring: 0 0 0 3px var(--ring);
@@ -341,7 +341,8 @@
   --t-med:     var(--dur-normal);
   --t-slow:    var(--dur-slow);
 
-  /* control heights (design rules P1, P2) */
+  /* control heights (design rules P1, P2). Fields use this scale too (#204):
+     if the button look is undone, keep these four. */
   --control-h-36: 36px;
   --control-h-40: 40px;
   --control-h-44: 44px;
@@ -363,6 +364,30 @@
     --btn-h:         var(--control-h-44);
     --btn-h-lg:      var(--control-h-48);
     --btn-icon-size: var(--control-h-44);
+  }
+}
+
+/* Fields (#204). A compact field sets its own --field-h; on touch
+   --field-min-h and --field-text-min are the floor under every one of them. */
+:root {
+  --field-h:        var(--control-h-44);
+  --field-min-h:    0px;
+  --field-text-min: 0px;
+  --field-border:   var(--stone-500); /* 3:1 or more on white and on the page */
+}
+
+/* iOS Safari zooms the page into a focused field whose text is under 16px. */
+@media (max-width: 900px) {
+  :root {
+    --field-text-min: 1rem;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --field-h:        var(--control-h-48);
+    --field-min-h:    var(--control-h-44);
+    --field-text-min: 1rem;
   }
 }
 
