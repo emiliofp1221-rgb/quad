@@ -6,7 +6,7 @@ import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sd
 export const SAFE_PATH = [dirname(process.execPath), '/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'].join(':');
 
 /** The only variables the employee's claude may receive: Claude auth and Claude's own settings. */
-export const CLAUDE_ENV = /^(CLAUDE_CODE_[A-Z0-9_]+|CLAUDE_AGENT_SDK_[A-Z0-9_]+|ANTHROPIC_API_KEY|DISABLE_AUTOUPDATER|BUN_ENABLE_CRASH_REPORTING)$/;
+export const CLAUDE_ENV = /^(CLAUDE_CODE_[A-Z0-9_]+|CLAUDE_AGENT_SDK_[A-Z0-9_]+|CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR|ANTHROPIC_API_KEY|DISABLE_AUTOUPDATER|BUN_ENABLE_CRASH_REPORTING)$/;
 
 const USER = /^[a-z_][a-z0-9_-]{0,31}$/;
 
