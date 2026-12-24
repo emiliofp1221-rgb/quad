@@ -217,7 +217,8 @@ for (const { name, control, next } of REMOVALS) {
     const release = hold()
     await control(page).focus()
     await page.keyboard.press('Enter')
-    await expect(next(page)).toBeFocused()
+    // Asked once, with no waiting: focus moves when the button goes.
+    expect(await next(page).evaluate((el) => el === document.activeElement)).toBe(true)
     expect(saved).toEqual([])
 
     const elsewhere = adaptIn(page, 'Roommate letter')
