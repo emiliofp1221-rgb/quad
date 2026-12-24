@@ -6379,8 +6379,31 @@ html:has(.shell-masthead) {
   text-transform: uppercase;
 }
 
-.essay-reuse { width: 26px; height: 26px; }
+.essay-reuse { flex: none; width: 26px; height: 26px; }
 .essay-reuse svg { width: 13px; height: 13px; }
+
+/* The row's columns (#211): the version count sits under the word count, and
+   "+ desk", Adapt and the status share one line in the last column. Wrapping
+   there is a safety net for much larger text: drop a line, never overlap. */
+.essay-counts { min-width: 0; }
+.essay-counts .meta { display: block; }
+.essay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  align-items: baseline;
+  text-align: right;
+}
+.essay-actions .desk-add { white-space: nowrap; }
+
+@media (min-width: 901px) {
+  .essay-due { white-space: nowrap; }
+}
+@media (max-width: 900px) {
+  .essay-counts { display: contents; }  /* the phone row places each count itself */
+  .essay-actions { flex-wrap: nowrap; }
+}
 
 @media (hover: hover) and (pointer: fine) {
   .row .desk-add,
