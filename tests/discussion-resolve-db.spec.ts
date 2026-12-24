@@ -183,7 +183,9 @@ test('a commenter who cannot edit sees Resolve on their own comment only', async
 
   await expect(btn(openCard(page, THEIRS), COMMENT_ROW_NAMES.reply(COUNSELOR, THEIRS))).toHaveCount(1)
   await expect(openCard(page, THEIRS).getByRole('button', { name: /Resolve/ })).toHaveCount(0)
-  await btn(openCard(page, MINE), COMMENT_ROW_NAMES.resolve(MEMBER, MINE)).click()
+  const resolveMine = btn(openCard(page, MINE), COMMENT_ROW_NAMES.resolve(MEMBER, MINE))
+  await expect(resolveMine).toHaveCount(1)
+  await resolveMine.click()
   await expect(foldCard(page, MINE)).toHaveCount(1, { timeout: 15_000 })
   expect(await statusOf(mine)).toBe('resolved')
   expect(await statusOf(theirs)).toBe('open')
