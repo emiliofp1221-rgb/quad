@@ -80,7 +80,7 @@ No new colours. These are the roles.
 |---|---|---|
 | **C1. The main action is ivy, with white text.** | `--brand` at rest, `--brand-hover` on hover, `--brand-active` when pressed, `--on-brand` for the text | `.btn-accent` is clay today. It needs `--brand` at rest, `--brand-hover` on hover and `--brand-active` when pressed. Keep its text on `--on-accent` (see "Before you build", item 3) |
 | **C2. Field labels and headings use the main text colour.** | `--text-primary` | None. `.field-label` and `.field-check` use a grey today |
-| **C3. Supporting text is a grey that still reads at 4.5:1.** | `--text-secondary`, or `--text-muted` as the lightest | None. `--ink-3`, `--stone-500` and `--stone-400` are for borders and icons only. Placeholders, `.u-caps`, `.kv .v.none` and other words in `app.css` still use them, and must move to `--text-muted` |
+| **C3. Supporting text is a grey that still reads at 4.5:1.** | `--text-secondary`, or `--text-muted` as the lightest | None. `--ink-3`, `--stone-500` and `--stone-400` are for borders and icons only. Placeholders, `.kv .v.none` and other words in `app.css` still use them, and must move to `--text-muted` |
 | **C4. A field's edge is easy to see:** at least 3:1 against what is around it. | None. `--border-default` is 1.60:1 on white | New token for a field border, set to `--stone-500`: 4.04:1 on white, 3.80:1 on the page colour. Ship it together with a stronger focus style: a focused field also gets the 2px `--focus-color` outline. With the darker edge, the change to ivy is only 1.89:1 (4.77:1 today) and the soft ring is 1.96:1 on white |
 
 ### Space and corners

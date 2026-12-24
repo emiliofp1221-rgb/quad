@@ -205,7 +205,7 @@ a:hover {
   font-weight: var(--fw-medium);
   letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
-  color: var(--ink-3);
+  color: var(--text-muted);
 }
 
 .visually-hidden {

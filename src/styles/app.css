@@ -1619,7 +1619,7 @@
 .resolved-fold summary {
   cursor: pointer;
   font-size: var(--text-sm);
-  color: var(--ink-3);
+  color: var(--text-muted);
   font-weight: 560;
   margin: 4px 0 8px;
 }
@@ -3278,7 +3278,10 @@ button.review-ask-version.is-link:hover {
 }
 
 .note-card.settled {
-  opacity: 0.7;
+  /* Quieter than an open card by its fill, never by opacity: fading the card
+     takes its text under 4.5:1 (#202). Not --paper-deep, the chip's own fill. */
+  background: var(--surface-2);
+  box-shadow: none;
   cursor: default;
 }
 
