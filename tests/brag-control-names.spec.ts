@@ -173,7 +173,7 @@ test.describe('at 375px', () => {
 
     // (a) One Start per card, each with its own name that begins with "Start".
     const cardNames = [...BUILTIN_BRAG_TEMPLATES.map((t) => t.name), CUSTOM.name]
-    const startButtons = page.locator('.brag-templates button.btn-primary')
+    const startButtons = page.locator('.brag-templates button.btn')
     await expect(startButtons).toHaveCount(cardNames.length)
     const startNames = cardNames.map((n) => BRAG_CONTROL_NAMES.start(n))
     expect(new Set(startNames).size).toBe(startNames.length)
