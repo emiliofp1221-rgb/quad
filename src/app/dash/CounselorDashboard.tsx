@@ -208,7 +208,7 @@ export default function CounselorDashboard() {
   const holders = useMemo(() => taskHolders(rows), [rows])
   const tasksOnMe = holders.reduce((n, h) => n + h.n, 0)
 
-  // The brief allows itself exactly one clay action; it stays the page's, and
+  // The brief allows itself exactly one main action; it stays the page's, and
   // the lane that owns it drops its own link rather than saying it twice.
   const spotlight = brief.items.find((i) => i.action?.spotlight)?.action
 

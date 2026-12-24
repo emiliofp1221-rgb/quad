@@ -10,7 +10,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 36px;
+  height: var(--btn-h);
   padding: 0 14px;
   border-radius: var(--r-sm);
   font-size: var(--text-base);
@@ -45,7 +45,7 @@
 .btn-primary {
   background: var(--moss);
   color: #fff;
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--btn-shadow);
 }
 
 .btn-primary:hover {
@@ -56,27 +56,27 @@
   background: var(--brand-active);
 }
 
-/* DS accent — a spotlight, not a default. At most one per screen,
-   for the single high-energy CTA (e.g. "Start your essay"). */
+/* The view's one main action, in ivy (design rules C1, P4). Only the public
+   website still shows it in clay; tokens.css holds that under .mk. */
 .btn-accent {
-  background: var(--accent-fill);
+  background: var(--btn-accent-bg);
   color: var(--on-accent);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--btn-shadow);
 }
 
 .btn-accent:hover {
-  background: var(--accent-hover);
+  background: var(--btn-accent-bg-hover);
 }
 
 .btn-accent:active {
-  background: var(--accent-active);
+  background: var(--btn-accent-bg-active);
 }
 
 .btn-secondary {
   background: var(--surface);
   border-color: var(--line-2);
   color: var(--ink);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--btn-shadow);
 }
 
 .btn-secondary:hover {
@@ -120,15 +120,15 @@
 }
 
 .btn-lg {
-  height: 44px;
+  height: var(--btn-h-lg);
   padding: 0 22px;
   font-size: var(--text-md);
   border-radius: var(--r-md);
 }
 
 .btn-icon {
-  width: 32px;
-  height: 32px;
+  width: var(--btn-icon-size);
+  height: var(--btn-icon-size);
   padding: 0;
   border-radius: var(--r-sm);
   color: var(--ink-2);
@@ -1086,20 +1086,13 @@
 }
 
 @media (pointer: coarse) {
-  /* Finger-sized targets. */
-  .btn {
-    height: 40px;
-  }
-
+  /* Finger-sized targets. .btn, .btn-lg and .btn-icon grow through their
+     tokens (tokens.css). */
   .btn-sm {
     height: 34px;
   }
 
-  .btn-lg {
-    height: 48px;
-  }
-
-  .btn-icon {
+  .btn-icon-sm {
     width: 38px;
     height: 38px;
   }
@@ -1137,7 +1130,7 @@
    Six primitives build every module page, which is what makes the
    redesign consistent structurally rather than by memory:
 
-     .ph     page head — serif title + at most ONE clay action
+     .ph     page head — serif title + at most ONE main action
      .sec    a titled section (uses .rule-head)
      .rows   a ruled list  →  .row  (grid; each page sets its columns)
      .kv     label/value pairs, mono label over serif value

@@ -5,8 +5,10 @@ you design, build or review a screen.
 
 **The direction: roomy, plain, one clear next step.**
 
-Nothing in the app has changed yet. These rules describe where the look is
-going. Changing a token value, a shared piece or a live screen each needs its
+Only buttons in the app follow these rules so far: C1, P1, P2 and P3 (#203). Where
+the tables say what those four still need, that is done; `.btn-sm`,
+`.btn-icon-sm`, the essay toolbar, fields and cards are not. The other rules
+describe where the look is going. Changing a token value, a shared piece or a live screen each needs its
 own approval (work item #194).
 
 ## Where the rules come from
