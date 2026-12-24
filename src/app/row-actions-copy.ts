@@ -104,3 +104,13 @@ export const COMMENT_ROW_NAMES = {
   pass: (author: Name, body?: Name) => withExcerpt(`Pass on ${COMMENT_ROW_NAMES.ofEdit(author)}`, body),
   remove: (author: Name, body?: Name) => withExcerpt(`Delete ${COMMENT_ROW_NAMES.of(author)}`, body),
 }
+
+/** The essay workbench's Discussion list (#200). A general comment can be
+ * settled, so these say "open" and what Clear keeps: Clear deletes only the
+ * open comments the list is showing, never one in the settled fold. */
+export const DISCUSSION_COPY = {
+  clearMessage:
+    'The open discussion comments shown here, and their replies, will be permanently deleted. Settled comments, inline comments and suggested edits are kept.',
+  clearTip: 'Delete open discussion comments',
+  empty: 'No open discussion.',
+} as const

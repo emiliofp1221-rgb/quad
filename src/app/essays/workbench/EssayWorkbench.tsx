@@ -96,7 +96,7 @@ import { DueDateDialog } from './DueDateDialog'
 import { revealFocusedTab } from '../../../lib/tabs'
 import { essayFeedbackPath, FEEDBACK_HASH } from '../../../lib/essay-links'
 import { openFeedback, openVersionId, unreadFeedback } from '../../../lib/feedback'
-import { COMMENT_ROW_NAMES } from '../../row-actions-copy'
+import { COMMENT_ROW_NAMES, DISCUSSION_COPY } from '../../row-actions-copy'
 import { essayEditorName } from '../../../lib/a11y-copy'
 
 type FeedbackFilter = 'all' | 'comments' | 'suggestions' | 'praise' | 'questions' | 'unread'
@@ -1510,10 +1510,12 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   const openSuggestions = roots.filter(
     (c) => c.kind === 'suggestion' && c.status === 'open' && matchesFilter(c),
   )
+  // Open only: a settled one shows once, in the settled fold (#200).
   const general = roots.filter(
     (c) =>
       !c.anchor &&
       c.kind === 'comment' &&
+      c.status === 'open' &&
       (c.visibility === 'shared' || c.author_id === userId) &&
       matchesFilter(c),
   )
@@ -2184,7 +2186,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                 <button
                   className="btn btn-ghost btn-sm rail-clear"
                   onClick={() => setClearDiscOpen(true)}
-                  data-tip="Delete the whole discussion"
+                  data-tip={DISCUSSION_COPY.clearTip}
                 >
                   <Trash2 /> Clear
                 </button>
@@ -2192,13 +2194,13 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             </div>
             {general.length === 0 && (
               <p className="u-sm u-muted">
-                {commenter ? 'Select any passage to comment inline, or start the discussion below.' : 'No discussion yet.'}
+                {commenter ? 'Select any passage to comment inline, or start the discussion below.' : DISCUSSION_COPY.empty}
               </p>
             )}
             {general.map((c) => {
               const name = personName(c.author_id)
               return (
-                <div key={c.id} className={cls('note-card card card-pad', c.status === 'resolved' && 'settled')}>
+                <div key={c.id} className="note-card card card-pad">
                   <div className="u-row" style={{ gap: 7 }}>
                     <Avatar name={name ?? '?'} size="sm" />
                     <strong className="u-sm">{name}</strong>
@@ -2220,6 +2222,16 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                     )}
                   </div>
                   <p className="u-sm">{c.body}</p>
+                  {(editable || c.author_id === userId) && (
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      style={{ marginTop: 6 }}
+                      aria-label={COMMENT_ROW_NAMES.resolve(name, c.body)}
+                      onClick={() => resolveComment(c, true)}
+                    >
+                      <Check /> Resolve
+                    </button>
+                  )}
                   {renderReplies(c)}
                 </div>
               )
@@ -2485,7 +2497,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
       {clearDiscOpen && (
         <ConfirmDialog
           title="Clear the discussion?"
-          message="Every general comment here — and their replies — will be permanently deleted. Inline comments and suggestions are kept."
+          message={DISCUSSION_COPY.clearMessage}
           confirmLabel="Clear discussion"
           onConfirm={() => clearDiscussion(general.map((c) => c.id))}
           onClose={() => setClearDiscOpen(false)}
