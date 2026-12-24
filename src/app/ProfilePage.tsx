@@ -20,6 +20,7 @@ import { cls, debounce, fmtDate } from '../lib/utils'
 import {
   LEVEL_CLASS,
   LEVEL_LABELS,
+  TERM_LABELS,
   TERM_SHORT,
   TEST_KIND_LABELS,
   bestScore,
@@ -36,8 +37,8 @@ import {
   agCoverage, ucCategoryGuess, ucGpa, ucSchools,
 } from '../lib/uc'
 import { spell } from '../lib/brief-copy'
-import { Dialog, EmptyState, useToast } from '../components/ui'
-import { ENTRY_ROW_NAMES, SCORE_ROW_NAMES } from './row-actions-copy'
+import { ConfirmDialog, Dialog, EmptyState, useToast } from '../components/ui'
+import { ENTRY_ROW_NAMES, PROFILE_DELETE_COPY, SCORE_ROW_NAMES } from './row-actions-copy'
 import { ucGpaBasisNote, ucGpaEmptyNote } from './uc-view-copy'
 import { CA_LIMITS, ENTRY_OVER_LIMIT, overLimitFields } from './entry-limits'
 import type {
@@ -566,6 +567,17 @@ function CourseDialog({
 
 /* ============================ Page ============================ */
 
+type PendingDelete = { kind: 'course'; row: Course } | { kind: 'score'; row: TestScore }
+
+function deleteMessage(p: PendingDelete): string {
+  if (p.kind === 'course') {
+    return PROFILE_DELETE_COPY.course.message(p.row.name, p.row.grade_level, TERM_LABELS[p.row.term])
+  }
+  const s = p.row
+  const label = SCORE_ROW_NAMES.label(TEST_KIND_LABELS[s.kind], s.kind === 'ap' ? s.subject : null, formatScoreValue(s))
+  return PROFILE_DELETE_COPY.score.message(label, s.planned, s.test_date ? fmtDate(s.test_date) : null)
+}
+
 export default function ProfilePage() {
   const { wsId, isSupportingAdult, ownerName, canEdit } = useWorkspace()
   const toast = useToast()
@@ -579,6 +591,11 @@ export default function ProfilePage() {
   const [entryDialog, setEntryDialog] = useState<{ entry: ActivityEntry | null; kind: 'activity' | 'honor' } | null>(null)
   const [scoreDialog, setScoreDialog] = useState<{ score: TestScore | null } | null>(null)
   const [courseDialog, setCourseDialog] = useState<{ course: Course | null } | null>(null)
+  /** The class or score whose delete is waiting for a yes (#217). */
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
+  const deletingRef = useRef(false)
+  const addScoreRef = useRef<HTMLButtonElement>(null)
+  const addCourseRef = useRef<HTMLButtonElement>(null)
   /* Add class opens at the grade level of the last class added in this visit
      (#115). Kept with the workspace it was saved in, so switching student
      never carries one student's grade to another; leaving Profile drops it.
@@ -591,6 +608,7 @@ export default function ProfilePage() {
   if (pickWs !== wsId) {
     setPickWs(wsId)
     setLastAdded(null)
+    setPendingDelete(null)
   }
   const wsRef = useRef(wsId)
   useEffect(() => { wsRef.current = wsId }, [wsId])
@@ -699,6 +717,50 @@ export default function ProfilePage() {
     toast('Removed')
   }
 
+  /** Deletes the one row the confirm named (#217). It asks for the deleted row
+      back, because row-level security answers a refused delete with no error
+      and 0 rows. */
+  async function confirmDelete(target: PendingDelete) {
+    if (deletingRef.current) return
+    deletingRef.current = true
+    const dropRow = () => {
+      if (target.kind === 'course') setCourses((list) => list.filter((c) => c.id !== target.row.id))
+      else setScores((list) => list.filter((s) => s.id !== target.row.id))
+    }
+    try {
+      const table = target.kind === 'course' ? 'courses' : 'test_scores'
+      const { data, error } = await supabase.from(table).delete().eq('id', target.row.id).select('id')
+      if (!error && data?.length) {
+        dropRow()
+        toast(PROFILE_DELETE_COPY.removed)
+        return
+      }
+      toast(PROFILE_DELETE_COPY[target.kind].failed, 'error')
+      // Show what is really there: the row may already be gone. If this read
+      // fails too, the list stays as it was rather than going empty.
+      const left = await supabase.from(table).select('id').eq('id', target.row.id)
+      if (!left.error && left.data.length === 0) dropRow()
+    } finally {
+      deletingRef.current = false
+    }
+  }
+
+  /* Once the confirm closes, Dialog gives focus back to the delete button. If
+     that row is gone, focus would fall to the page body, so it goes to the
+     section's Add button instead. Runs after Dialog's own cleanup. */
+  const lastDeleteKind = useRef<PendingDelete['kind'] | null>(null)
+  useEffect(() => {
+    if (pendingDelete) {
+      lastDeleteKind.current = pendingDelete.kind
+      return
+    }
+    const kind = lastDeleteKind.current
+    lastDeleteKind.current = null
+    const active = document.activeElement
+    if (!kind || (active && active !== document.body)) return
+    ;(kind === 'course' ? addCourseRef : addScoreRef).current?.focus()
+  }, [pendingDelete])
+
   /* ---------- activities / honors list ----------
    * Plain render functions, called as entryList(…) / scoreRow(…), never as
    * <EntryList>: a component declared inside ProfilePage is a new type on every
@@ -780,7 +842,7 @@ export default function ProfilePage() {
             <button
               className="btn-icon"
               aria-label={SCORE_ROW_NAMES.remove(TEST_KIND_LABELS[s.kind], s.kind === 'ap' ? s.subject : null, formatScoreValue(s))}
-              onClick={() => supabase.from('test_scores').delete().eq('id', s.id)}
+              onClick={() => setPendingDelete({ kind: 'score', row: s })}
             >
               <Trash2 />
             </button>
@@ -831,7 +893,7 @@ export default function ProfilePage() {
             <ClipboardList style={{ width: 16, height: 16, color: 'var(--sky-deep)' }} /> Test scores
           </h2>
           {editable && (
-            <button className="btn btn-secondary btn-sm" onClick={() => setScoreDialog({ score: null })}>
+            <button ref={addScoreRef} className="btn btn-secondary btn-sm" onClick={() => setScoreDialog({ score: null })}>
               <Plus /> Add score
             </button>
           )}
@@ -909,7 +971,7 @@ export default function ProfilePage() {
             <GraduationCap style={{ width: 17, height: 17, color: 'var(--moss-deep)' }} /> Classes
           </h2>
           {editable && (
-            <button className="btn btn-secondary btn-sm" onClick={() => setCourseDialog({ course: null })}>
+            <button ref={addCourseRef} className="btn btn-secondary btn-sm" onClick={() => setCourseDialog({ course: null })}>
               <Plus /> Add class
             </button>
           )}
@@ -943,7 +1005,7 @@ export default function ProfilePage() {
                           aria-label="Delete class"
                           onClick={(ev) => {
                             ev.stopPropagation()
-                            supabase.from('courses').delete().eq('id', c.id)
+                            setPendingDelete({ kind: 'course', row: c })
                           }}
                         >
                           <Trash2 />
@@ -1160,6 +1222,18 @@ export default function ProfilePage() {
             if (savedWs === wsRef.current) setLastAdded({ wsId: savedWs, gradeLevel })
           }}
           onClose={() => setCourseDialog(null)}
+        />
+      )}
+      {pendingDelete && (
+        <ConfirmDialog
+          title={PROFILE_DELETE_COPY[pendingDelete.kind].title}
+          message={deleteMessage(pendingDelete)}
+          onConfirm={() => confirmDelete(pendingDelete)}
+          // Once Delete is pressed it can't be called off, so the dialog stays
+          // until the answer is in; closing early would lose keyboard focus.
+          onClose={() => {
+            if (!deletingRef.current) setPendingDelete(null)
+          }}
         />
       )}
     </div>
