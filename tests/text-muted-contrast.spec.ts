@@ -86,6 +86,9 @@ test.describe('#107 secondary text contrast', () => {
     ['src/styles/app.css', '.meta.is-stale'],
     ['src/styles/ui.css', '.rsub'],
     ['src/styles/app.css', '.clane .eyebrow'],
+    // #202: the small caps labels and the settled/resolved comment folds.
+    ['src/styles/base.css', '.u-caps'],
+    ['src/styles/app.css', '.resolved-fold summary'],
     ['src/marketing/marketing.css', '.mk-tabs a'],
     ['src/marketing/marketing.css', '.ed-fine'],
   ];
