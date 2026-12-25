@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import { peerName } from './peer-name'
 import { effectivePerm, atLeast } from './permissions'
 import { personaFor, type Persona } from './personas'
 import type {
@@ -329,7 +330,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           const list: PresencePeer[] = []
           for (const key of Object.keys(state)) {
             const metas = state[key]
-            if (metas.length > 0) list.push(metas[metas.length - 1])
+            if (metas.length === 0) continue
+            // Sent by someone else's browser: the name may not be text (#222).
+            const meta = metas[metas.length - 1]
+            list.push({ ...meta, name: peerName(meta.name) })
           }
           setPeers(list)
         })
