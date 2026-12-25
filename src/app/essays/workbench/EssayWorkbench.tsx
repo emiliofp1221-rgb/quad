@@ -979,12 +979,13 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   }, [])
 
   /* ---------- posting feedback ---------- */
-  async function submitAnchored(body: string, isPrivate: boolean) {
+  // Each returns true once the comment is saved; the box keeps its text otherwise (#227).
+  async function submitAnchored(body: string, isPrivate: boolean): Promise<boolean> {
     const anchor = pendingAnchorRef.current
     const e = essayRef.current
-    if (!e || !userId || !anchor) return
+    if (!e || !userId || !anchor) return false
     // Never store a suggestion that changes nothing (#224).
-    if (composing === 'suggest' && suggestText === anchor.quote) return
+    if (composing === 'suggest' && suggestText === anchor.quote) return false
     try {
       await postEssayComment({
         workspaceId: ctx.wsId,
@@ -1002,20 +1003,22 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
         logToFeed: ctx.isWorkspaceMember,
         client,
       })
-      setComposing(null)
-      setSelection(null)
-      setSuggestText('')
-      setComposeTag(null)
-      setTab('feedback')
-      ping('comments')
     } catch {
       toast('Could not post — check your access')
+      return false
     }
+    setComposing(null)
+    setSelection(null)
+    setSuggestText('')
+    setComposeTag(null)
+    setTab('feedback')
+    ping('comments')
+    return true
   }
 
-  async function submitReply(parent: Comment, body: string, isPrivate: boolean) {
+  async function submitReply(parent: Comment, body: string, isPrivate: boolean): Promise<boolean> {
     const e = essayRef.current
-    if (!e || !userId) return
+    if (!e || !userId) return false
     try {
       await postEssayComment({
         workspaceId: ctx.wsId,
@@ -1032,16 +1035,18 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
         logToFeed: ctx.isWorkspaceMember,
         client,
       })
-      setReplyTo(null)
-      ping('comments')
     } catch {
       toast('Could not post — check your access')
+      return false
     }
+    setReplyTo(null)
+    ping('comments')
+    return true
   }
 
-  async function submitGeneral(body: string, isPrivate: boolean) {
+  async function submitGeneral(body: string, isPrivate: boolean): Promise<boolean> {
     const e = essayRef.current
-    if (!e || !userId) return
+    if (!e || !userId) return false
     try {
       await postEssayComment({
         workspaceId: ctx.wsId,
@@ -1056,10 +1061,12 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
         logToFeed: ctx.isWorkspaceMember,
         client,
       })
-      ping('comments')
     } catch {
       toast('Could not post — check your access')
+      return false
     }
+    ping('comments')
+    return true
   }
 
   /* ---------- jump / accept / resolve ---------- */

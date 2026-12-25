@@ -32,7 +32,9 @@ export function MentionComposer({
   people,
 }: {
   placeholder: string
-  onSubmit: (body: string, isPrivate: boolean) => Promise<void> | void
+  /** Resolve true only when the comment was saved. On false the box keeps the
+      text and the private switch, so it can be sent again (#227). */
+  onSubmit: (body: string, isPrivate: boolean) => Promise<boolean>
   busy?: boolean
   allowPrivate?: boolean
   compact?: boolean
@@ -85,7 +87,7 @@ export function MentionComposer({
   async function submit() {
     const text = body.trim()
     if (blocked || (!text && !allowEmpty)) return
-    await onSubmit(text, isPrivate)
+    if (!(await onSubmit(text, isPrivate))) return
     setBody('')
     setIsPrivate(false)
   }
@@ -185,8 +187,9 @@ export function CommentThread({
   const roots = comments.filter((c) => !c.parent_id)
   const childrenOf = (id: string) => comments.filter((c) => c.parent_id === id)
 
-  async function post(body: string, isPrivate: boolean, parentId?: string) {
-    if (!wsId || !userId) return
+  /** True once the comment is saved; the notification and feed entry don't count. */
+  async function post(body: string, isPrivate: boolean, parentId?: string): Promise<boolean> {
+    if (!wsId || !userId) return false
     const { error } = await supabase.from('comments').insert({
       workspace_id: wsId,
       entity_type: entityType,
@@ -198,7 +201,7 @@ export function CommentThread({
     })
     if (error) {
       toast('Could not post comment')
-      return
+      return false
     }
     setReplyTo(null)
     if (!isPrivate) {
@@ -226,6 +229,7 @@ export function CommentThread({
         summary: `commented on ${entityLabel}`,
       })
     }
+    return true
   }
 
   async function setStatus(c: Comment, status: 'open' | 'resolved') {
