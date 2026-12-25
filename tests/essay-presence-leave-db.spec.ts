@@ -143,6 +143,8 @@ for (const first of ['the one who stays', 'the one who stops']) {
     await expect.poll(() => heardLive, { timeout: 20_000 }).toBe(true)
     cut = true
     await expect(line(student)).toHaveCount(0, { timeout: GONE_WITHIN_MS })
+    // Cleared by the silence, not by the server dropping her, which can take longer than the limit.
+    expect(heardLive).toBe(true)
   })
 }
 
