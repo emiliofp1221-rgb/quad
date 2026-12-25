@@ -44,6 +44,29 @@ export const SCORE_ROW_NAMES = {
     rowActionName('Delete', SCORE_ROW_NAMES.label(test, subject, score), SCORE_ROW_NAMES.fallback),
 }
 
+/** "<row>, <details>. This can’t be undone." Blank details are left out. */
+const namedRow = (name: string, details: Name[]) =>
+  `${[name, ...details].map((p) => (typeof p === 'string' ? p.trim() : '')).filter(Boolean).join(', ')}. This can’t be undone.`
+
+/** Deleting a class or a test score on Profile (#217): the confirm and what is
+ * said afterwards. The message names the row plus what tells it apart from one
+ * of the same name: a class's grade and term, a score's date, "Goal" when planned. */
+export const PROFILE_DELETE_COPY = {
+  removed: 'Removed',
+  course: {
+    title: 'Delete this class?',
+    message: (name: string, gradeLevel: number | null, term: Name) =>
+      namedRow(name.trim() || 'Untitled class', [gradeLevel != null ? `Grade ${gradeLevel}` : null, term]),
+    failed: 'We couldn’t delete that class. Reload the page and try again.',
+  },
+  score: {
+    title: 'Delete this test score?',
+    /** `label` is SCORE_ROW_NAMES.label(…), so the dialog and the button agree. */
+    message: (label: string, planned: boolean, date: Name) => namedRow(label, [planned ? 'Goal' : null, date]),
+    failed: 'We couldn’t delete that test score. Reload the page and try again.',
+  },
+} as const
+
 /** Recommender cards on Materials. */
 export const RECOMMENDER_ROW_NAMES = {
   fallback: 'recommender',
