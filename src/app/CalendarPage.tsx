@@ -248,7 +248,7 @@ export default function CalendarPage({ embedded = false }: { embedded?: boolean 
       )}
 
       {conflicts.length > 1 && (
-        <div className="balance-note" style={{ background: 'var(--danger-bg)', color: 'var(--danger)' }}>
+        <div className="balance-note" style={{ background: 'var(--danger-bg)', color: 'var(--danger-text)' }}>
           <AlertTriangle />
           {conflicts.map((s) => s.name).join(' and ')} are both set to Early Decision — only
           one school can be ED.

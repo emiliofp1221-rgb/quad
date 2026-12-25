@@ -2173,7 +2173,7 @@
 
 .next-date.late {
   background: var(--danger-tint);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .essay-mini {
@@ -3317,7 +3317,7 @@ button.review-ask-version.is-link:hover {
 
 .word-diff del {
   background: var(--danger-tint);
-  color: var(--danger);
+  color: var(--danger-text);
   border-radius: 3px;
   padding: 0 2px;
 }
@@ -4689,7 +4689,7 @@ a.aw-box:hover {
 }
 
 .set-impact-danger .set-impact-head {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .set-impact-list {
@@ -4768,7 +4768,7 @@ a.aw-box:hover {
 /* Tone colours the number, not the whole tile — a wall of red reads as
    decoration and stops being a signal. */
 .kpi-urgent strong { color: var(--danger); }
-.kpi-warn strong   { color: var(--warning); }
+.kpi-warn strong   { color: var(--warning-text); }
 .kpi-good strong   { color: var(--success); }
 
 /* ---------- roster ---------- */
@@ -4841,7 +4841,7 @@ a.aw-box:hover {
   line-height: 1.3;
 }
 
-.roster-soon { color: var(--warning); }
+.roster-soon { color: var(--warning-text); }
 
 /* ---------- at-risk list ---------- */
 .risk-row {
