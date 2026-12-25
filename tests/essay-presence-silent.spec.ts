@@ -201,7 +201,8 @@ test.describe('live silence', () => {
     const r = await twoReaders()
     r.pass(20)
     r.anaDrops()
-    r.pass(20)
+    // Long enough to miss two of Bea's messages, and back just before her 30 seconds are up.
+    r.pass(26)
     r.anaReturns()
     r.pass(45)
     expect(r.silent()).toEqual({})
