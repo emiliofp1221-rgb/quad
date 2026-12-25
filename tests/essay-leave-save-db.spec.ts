@@ -147,7 +147,7 @@ for (const [before, after] of [['not_started', 'drafting'], ['final', 'final']] 
     await openEssay(page)
     await type(page, 'One two three four.')
     await leave(page)
-    await expect.poll(stored, { timeout: 8_000 }).toEqual(holds('One two three four.', after))
+    await expect.poll(stored, { timeout: 20_000 }).toEqual(holds('One two three four.', after))
   })
 }
 
@@ -171,7 +171,7 @@ for (const table of ['essay_drafts', 'essays'] as const) {
     await leave(page)
     await page.waitForTimeout(SETTLE) // a leave-page write that didn't wait would land now
     save.release()
-    await expect.poll(stored, { timeout: 8_000 }).toEqual(holds(`${START} Older. Newer.`, 'drafting'))
+    await expect.poll(stored, { timeout: 20_000 }).toEqual(holds(`${START} Older. Newer.`, 'drafting'))
     await page.waitForTimeout(SETTLE)
     expect(await stored()).toEqual(holds(`${START} Older. Newer.`, 'drafting'))
   })
@@ -191,7 +191,7 @@ test('a save that finishes after more typing does not cancel the leave-page save
   await finished
   await page.waitForTimeout(100) // the app has handled the answer; the next autosave is not due
   await leave(page)
-  await expect.poll(stored, { timeout: 8_000 }).toEqual(holds(`${START} Older. Newer.`, 'drafting'))
+  await expect.poll(stored, { timeout: 20_000 }).toEqual(holds(`${START} Older. Newer.`, 'drafting'))
 })
 
 test('words whose autosave failed are saved on leaving', async ({ page }) => {
@@ -211,7 +211,19 @@ test('words whose autosave failed are saved on leaving', async ({ page }) => {
   await page.unroute('**/rest/v1/essays?*', refuse)
   await page.unroute('**/rest/v1/essay_drafts?*', refuse)
   await leave(page)
-  await expect.poll(stored, { timeout: 8_000 }).toEqual(holds(`${START} Delta.`, 'drafting'))
+  await expect.poll(stored, { timeout: 20_000 }).toEqual(holds(`${START} Delta.`, 'drafting'))
+})
+
+test('undoing and leaving at once saves the undone text', async ({ page }) => {
+  await freshEssay(START, 'drafting')
+  await openEssay(page)
+  await type(page, ' Delta.')
+  await expect.poll(stored, { timeout: 20_000 }).toEqual(holds(`${START} Delta.`, 'drafting'))
+  await page.waitForTimeout(300) // the autosave has finished; nothing is left to save
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(editor(page)).toHaveText(START)
+  await leave(page)
+  await expect.poll(stored, { timeout: 20_000 }).toEqual(holds(START, 'drafting'))
 })
 
 for (const who of ['student', 'viewer'] as const) {

@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import * as Y from 'yjs'
 import { ySyncPluginKey } from 'y-prosemirror'
+import { ySyncPluginKey as editorSyncKey } from '@tiptap/y-tiptap'
 import type { Editor } from '@tiptap/react'
 import type { Transaction } from '@tiptap/pm/state'
 import { diffWords } from 'diff'
@@ -57,6 +58,7 @@ import { bytesToBase64, plainTextToPMJson } from '../../../lib/collab/ydoc'
 import { Avatar, ConfirmDialog, Dialog, Spinner, useToast } from '../../../components/ui'
 import { MentionComposer } from '../../../components/CommentThread'
 import { EssayInfoDialog } from '../EssayInfoDialog'
+import { queueSave } from './save-queue'
 import type {
   Comment,
   Essay,
@@ -310,7 +312,10 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   const editorRef = useRef<Editor | null>(null)
   const storeRef = useRef<EssayDocStore | null>(null)
   const providerRef = useRef<SupabaseYjsProvider | null>(null)
-  const dirtyRef = useRef(false)
+  /** The version holding typed words its plain copies don't have yet. */
+  const dirtyRef = useRef<string | null>(null)
+  /** Counts local edits, so a finishing save can tell if more was typed. */
+  const editSeqRef = useRef(0)
   const lastSnapshotRef = useRef<{ at: number; content: string } | null>(null)
   const selectionSnapshotRef = useRef<SelectionInfo | null>(null)
   const composingRef = useRef<typeof composing>(null)
@@ -504,65 +509,78 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   }, [ctx.essayTick])
 
   /* ---------- derived-content autosave (essays.content stays plain text) ---------- */
+  /** Write one version's plain text + rich JSON, and mirror it onto the essay.
+      The version you're editing IS the essay's current one — there's no "active
+      version" to pick — so cards, word count and the review queue always follow
+      the most recently edited version. Call it through queueSave. */
+  const writeDerived = useCallback(
+    async (e: Essay, openId: string, value: string, pmJson: unknown, uid: string) => {
+      const draft = await client
+        .from('essay_drafts')
+        .update({ content: value, content_rich: pmJson as Record<string, unknown> | null })
+        .eq('id', openId)
+      const fields: Partial<Essay> = {
+        active_draft_id: openId,
+        content: value,
+        last_edited_by: uid,
+        last_edited_at: new Date().toISOString(),
+      }
+      if (e.status === 'not_started') fields.status = 'drafting'
+      const essay = await client.from('essays').update(fields).eq('id', e.id)
+      return { draftErr: draft.error, essayErr: essay.error }
+    },
+    [client],
+  )
+
   const persistContent = useMemo(
     () =>
-      debounce(async (e: Essay, value: string, pmJson: unknown, uid: string) => {
-        setSaveState('saving')
-        const openId = openVersionRef.current?.id ?? null
-        // Each version keeps its own derived plain text + rich JSON.
-        if (openId) {
-          await client
-            .from('essay_drafts')
-            .update({ content: value, content_rich: pmJson as Record<string, unknown> | null })
-            .eq('id', openId)
-        }
-        // The version you're editing IS the essay's current one — there's no
-        // "active version" to pick. Its text mirrors onto essays.content and
-        // active_draft_id points at it, so cards, word count and the review
-        // queue always follow the most recently edited version.
-        let essayErr: unknown = null
-        if (openId) {
-          const fields: Partial<Essay> = {
-            active_draft_id: openId,
-            content: value,
-            last_edited_by: uid,
-            last_edited_at: new Date().toISOString(),
+      debounce((typedIn: Essay, value: string, pmJson: unknown, uid: string, openId: string | null) => {
+        const seq = editSeqRef.current
+        void queueSave(typedIn.id, async () => {
+          // More was typed in this version while waiting: a later save covers it.
+          if (seq !== editSeqRef.current && dirtyRef.current === openId) return
+          // Read now, not when typed: the status may have been changed since.
+          const e = essayRef.current ?? typedIn
+          setSaveState('saving')
+          let essayErr: unknown = null
+          if (openId) {
+            const res = await writeDerived(e, openId, value, pmJson, uid)
+            essayErr = res.essayErr
+            if (!essayErr) {
+              // Keep local essay state in sync so the "Latest" tag moves at once.
+              setEssay((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      active_draft_id: openId,
+                      content: value,
+                      status: prev.status === 'not_started' ? 'drafting' : prev.status,
+                    }
+                  : prev,
+              )
+            }
+            // Only what this save wrote is clean: newer words, or a refused save,
+            // still need the leave-page save below.
+            if (seq === editSeqRef.current && !essayErr && !res.draftErr) dirtyRef.current = null
           }
-          if (e.status === 'not_started') fields.status = 'drafting'
-          const { error } = await client.from('essays').update(fields).eq('id', e.id)
-          essayErr = error
-          if (!error) {
-            // Keep local essay state in sync so the "Latest" tag moves at once.
-            setEssay((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    active_draft_id: openId,
-                    content: value,
-                    status: prev.status === 'not_started' ? 'drafting' : prev.status,
-                  }
-                : prev,
-            )
-          }
-        }
-        dirtyRef.current = false
-        setSaveState(essayErr ? 'dirty' : 'saved')
+          setSaveState(essayErr ? 'dirty' : 'saved')
 
-        const last = lastSnapshotRef.current
-        if (uid && (!last || Date.now() - last.at > 8 * 60_000) && value.trim()) {
-          if (!last || last.content !== value) {
-            lastSnapshotRef.current = { at: Date.now(), content: value }
-            snapshotVersion({
-              essay: e,
-              userId: uid,
-              content: value,
-              client,
-              draftId: openId,
-            })
+          const last = lastSnapshotRef.current
+          if (uid && (!last || Date.now() - last.at > 8 * 60_000) && value.trim()) {
+            if (!last || last.content !== value) {
+              lastSnapshotRef.current = { at: Date.now(), content: value }
+              snapshotVersion({
+                essay: e,
+                userId: uid,
+                content: value,
+                client,
+                draftId: openId,
+              })
+            }
           }
-        }
+        })
       }, 800),
-    [client],
+    [client, writeDerived],
   )
 
   /* Coalesce week-old unlabeled autosnapshots (editors only, once per open). */
@@ -576,30 +594,21 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   /* Flush a pending derived-content write when leaving the page. */
   useEffect(() => {
     return () => {
-      persistContent.cancel()
       const e = essayRef.current
       const editor = editorRef.current
       const openId = openVersionRef.current?.id ?? null
-      if (dirtyRef.current && e && editor) {
-        const value = plainTextFromDoc(editor.state.doc)
-        if (openId) {
-          void client
-            .from('essay_drafts')
-            .update({ content: value, content_rich: editor.getJSON() })
-            .eq('id', openId)
-          void client
-            .from('essays')
-            .update({
-              content: value,
-              active_draft_id: openId,
-              last_edited_by: userId,
-              last_edited_at: new Date().toISOString(),
-            })
-            .eq('id', e.id)
-        }
-      }
+      const unsaved = dirtyRef.current
+      // Words typed in a version that is no longer open keep their own timer.
+      if (unsaved === null || unsaved === openId) persistContent.cancel()
+      if (!e || !editor || !openId || unsaved !== openId) return
+      // Read the text now: the editor is gone by the time the queue gets here.
+      const value = plainTextFromDoc(editor.state.doc)
+      const pmJson = editor.getJSON()
+      void queueSave(e.id, async () => {
+        await writeDerived(e, openId, value, pmJson, userId)
+      })
     }
-  }, [client, userId, persistContent])
+  }, [userId, persistContent, writeDerived])
 
   /* ---------- anchor resolution: relative positions first, quote fallback ---------- */
   const resolveCommentRange = useCallback((editor: Editor, c: Comment): [number, number] | null => {
@@ -899,9 +908,17 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
       // y-sync meta; only local edits drive the derived-content autosave.
       const isRemote = transaction.getMeta(ySyncPluginKey) != null
       if (!isRemote && access === 'edit' && userId) {
-        dirtyRef.current = true
+        const openId = openVersionRef.current?.id ?? null
+        // Loading the text and other people's edits arrive as sync changes, and
+        // are not this writer's to save on leaving. Their own undo and redo do
+        // too, but are. (The key is the editor's own; the one above never matches.)
+        const sync = transaction.getMeta(editorSyncKey)
+        if (!sync?.isChangeOrigin || sync.isUndoRedoOperation) {
+          dirtyRef.current = openId
+          editSeqRef.current += 1
+        }
         setSaveState('dirty')
-        persistContent(e, value, editor.getJSON(), userId)
+        persistContent(e, value, editor.getJSON(), userId, openId)
       }
     },
     [access, userId, persistContent, debouncedRecompute, debouncedCheck],
@@ -1248,18 +1265,23 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
     const e = essayRef.current
     const editor = editorRef.current
     const openId = openVersionRef.current?.id ?? null
-    if (dirtyRef.current && e && editor && openId) {
+    if (e && editor && openId && dirtyRef.current === openId) {
       const value = plainTextFromDoc(editor.state.doc)
-      await client
-        .from('essay_drafts')
-        .update({ content: value, content_rich: editor.getJSON() })
-        .eq('id', openId)
-      // The version you just edited is now the essay's current one.
-      await client
-        .from('essays')
-        .update({ content: value, active_draft_id: openId })
-        .eq('id', e.id)
-      dirtyRef.current = false
+      const pmJson = editor.getJSON()
+      const seq = editSeqRef.current
+      // Queued, so it can't pass an autosave or a leave-page save (#254).
+      await queueSave(e.id, async () => {
+        await client
+          .from('essay_drafts')
+          .update({ content: value, content_rich: pmJson })
+          .eq('id', openId)
+        // The version you just edited is now the essay's current one.
+        await client
+          .from('essays')
+          .update({ content: value, active_draft_id: openId })
+          .eq('id', e.id)
+      })
+      if (seq === editSeqRef.current) dirtyRef.current = null
     }
     setActiveComment(null)
     setSelection(null)
