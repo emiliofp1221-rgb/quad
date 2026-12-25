@@ -28,6 +28,7 @@ export function MentionComposer({
   compact,
   autoFocus,
   allowEmpty,
+  blocked,
   people,
 }: {
   placeholder: string
@@ -38,6 +39,8 @@ export function MentionComposer({
   autoFocus?: boolean
   /** Permit sending with an empty body (e.g. suggestion rationale is optional). */
   allowEmpty?: boolean
+  /** Refuse to send for a reason outside this box, by button or shortcut; what was typed stays. */
+  blocked?: boolean
   /** Mention pool override — the guest surface has no workspace members. */
   people?: Array<{ user_id: string; name: string }>
 }) {
@@ -81,7 +84,7 @@ export function MentionComposer({
 
   async function submit() {
     const text = body.trim()
-    if (!text && !allowEmpty) return
+    if (blocked || (!text && !allowEmpty)) return
     await onSubmit(text, isPrivate)
     setBody('')
     setIsPrivate(false)
@@ -131,7 +134,7 @@ export function MentionComposer({
         <button
           className="btn btn-primary btn-sm"
           onClick={submit}
-          disabled={busy || (!body.trim() && !allowEmpty)}
+          disabled={busy || blocked || (!body.trim() && !allowEmpty)}
           aria-label="Send"
         >
           <Send /> Send

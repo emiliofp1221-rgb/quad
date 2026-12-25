@@ -48,6 +48,7 @@ import {
 } from '../../../lib/essays'
 import { BASE_EXTENSIONS } from '../../../lib/collab/schema'
 import { extractMentions, logActivity, notifyUsers } from '../../../lib/activity'
+import { firstNameOf } from '../../../lib/brief'
 import { charLimitFor } from '../../../lib/profile'
 import { avatarColor, cls, debounce, fmtAgo, fmtDate, wordCount } from '../../../lib/utils'
 import { EssayDocStore } from '../../../lib/collab/persistence'
@@ -969,11 +970,21 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
     return { ...quoteAnchor, ...(rel ?? {}), v: 2 }
   }
 
+  /** Start the replacement box with the caret after the text and nothing
+      selected, so typing edits the sentence and a stray key can't wipe it (#224). */
+  const startReplacement = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return
+    el.setSelectionRange(el.value.length, el.value.length)
+    el.focus()
+  }, [])
+
   /* ---------- posting feedback ---------- */
   async function submitAnchored(body: string, isPrivate: boolean) {
     const anchor = pendingAnchorRef.current
     const e = essayRef.current
     if (!e || !userId || !anchor) return
+    // Never store a suggestion that changes nothing (#224).
+    if (composing === 'suggest' && suggestText === anchor.quote) return
     try {
       await postEssayComment({
         workspaceId: ctx.wsId,
@@ -1672,7 +1683,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             {watchers.length > 0 && (
               <span className="watchers" title={watchers.join(', ')}>
                 <Eye />
-                {watchers.length === 1 ? `${watchers[0].split(' ')[0]} is here` : `${watchers.length} here`}
+                {watchers.length === 1 ? `${firstNameOf(watchers[0])} is here` : `${watchers.length} here`}
               </span>
             )}
             {editable && openVersion ? (
@@ -1944,6 +1955,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                 onClick={() => {
                   selectionSnapshotRef.current = selection
                   pendingAnchorRef.current = captureAnchor(selection)
+                  setTab('feedback') // the box is on this tab
                   setComposing('comment')
                 }}
               >
@@ -1954,7 +1966,9 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                 onClick={() => {
                   selectionSnapshotRef.current = selection
                   pendingAnchorRef.current = captureAnchor(selection)
-                  setSuggestText(selection.quote)
+                  // The text stored as `original`, so an untouched box always equals it.
+                  setSuggestText(pendingAnchorRef.current.quote)
+                  setTab('feedback')
                   setComposing('suggest')
                 }}
               >
@@ -1988,7 +2002,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             <span className="u-row" style={{ gap: 6, marginLeft: 'auto' }}>
               {reviews.map((r) => (
                 <span className="chip chip-safety" key={r.user_id}>
-                  <Stamp /> {personName(r.user_id)?.split(' ')[0] ?? '?'}
+                  <Stamp /> {firstNameOf(personName(r.user_id) ?? '?')}
                 </span>
               ))}
             </span>
@@ -2098,6 +2112,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                 )}
                 {composing === 'suggest' && (
                   <textarea
+                    ref={startReplacement}
                     className="textarea"
                     style={{ marginBottom: 8 }}
                     value={suggestText}
@@ -2107,10 +2122,11 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                 )}
                 <MentionComposer
                   compact
-                  autoFocus
+                  autoFocus={composing === 'comment'}
                   placeholder={composing === 'suggest' ? 'Why this change? (optional)' : 'Your comment — @ to mention'}
                   allowPrivate={composing === 'comment'}
                   allowEmpty={composing === 'suggest'}
+                  blocked={composing === 'suggest' && suggestText === pendingAnchorRef.current?.quote}
                   people={ctx.people}
                   onSubmit={submitAnchored}
                 />

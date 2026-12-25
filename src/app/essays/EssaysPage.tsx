@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Copy as CopyIcon, Dices, PenLine, Plus, Stamp } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
@@ -21,6 +22,24 @@ import type { Comment, Essay, EssayDraft, EssayReview, ListSchool } from '../../
 
 type LinkedEntry = { id: string; kind: 'activity' | 'honor'; title: string }
 
+/**
+ * Makes a change that removes `button`, then moves focus to `next` if the button
+ * had it (#212). Focus moves with the change, not after the save, so it never
+ * pulls back someone who has moved on.
+ */
+function removeButton(button: HTMLElement, next: HTMLElement | null | undefined, change: () => void) {
+  const hadFocus = document.activeElement === button
+  flushSync(change)
+  if (!hadFocus || !next) return
+  next.focus()
+  // Enter may still be held down: its repeats must not press `next` too.
+  const ignoreRepeat = (k: KeyboardEvent) => {
+    if (k.repeat) k.preventDefault()
+  }
+  next.addEventListener('keydown', ignoreRepeat)
+  window.addEventListener('keyup', () => next.removeEventListener('keydown', ignoreRepeat), { once: true })
+}
+
 export default function EssaysPage() {
   const { wsId, session, canEdit, members, isSupportingAdult, ownerName } = useWorkspace()
   const version = useTableVersion('essays', 'comments', 'essay_reviews', 'list_schools', 'essay_reads', 'essay_drafts', 'activities_entries')
@@ -36,6 +55,7 @@ export default function EssaysPage() {
   const [dialog, setDialog] = useState<{ copyFrom?: Essay; kind?: Essay['kind']; title?: string } | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [schoolList, setSchoolList] = useState<ListSchool[]>([])
+  const pickRef = useRef<HTMLButtonElement>(null)
   const toast = useToast()
   const editable = canEdit('essays')
 
@@ -190,14 +210,20 @@ export default function EssaysPage() {
     toast(`Tonight: ${e.title}${e.word_limit ? ` — ${e.word_limit} words` : ''}.`)
   }
 
-  async function takeOff(e: Essay) {
-    setEssays((list) => list.map((x) => (x.id === e.id ? { ...x, on_deck_at: null } : x)))
+  async function takeOff(e: Essay, button: HTMLElement) {
+    removeButton(button, pickRef.current, () =>
+      setEssays((list) => list.map((x) => (x.id === e.id ? { ...x, on_deck_at: null } : x))),
+    )
     await clearFromDesk(e.id)
     toast('Back in the pile — nothing recorded.')
   }
 
-  async function putOn(e: Essay) {
-    setEssays((list) => list.map((x) => (x.id === e.id ? { ...x, on_deck_at: new Date().toISOString() } : x)))
+  async function putOn(e: Essay, button: HTMLElement) {
+    // The title, not Adapt: UC questions have no Adapt button.
+    const title = button.closest('.row')?.querySelector<HTMLElement>('.essay-row-title')
+    removeButton(button, title, () =>
+      setEssays((list) => list.map((x) => (x.id === e.id ? { ...x, on_deck_at: new Date().toISOString() } : x))),
+    )
     await putOnDesk(e.id)
     toast(`${e.title} is on tonight's desk.`)
   }
@@ -212,7 +238,9 @@ export default function EssaysPage() {
     ).length
   }
 
-  function EssayRow({ e }: { e: Essay }) {
+  /* Called as a function, never as <EssayRow/>: a component declared in here is a
+     new type on every render, so React would rebuild every row and drop focus (#212). */
+  function essayRow(e: Essay) {
     const words = wordCount(e.content)
     const over = e.word_limit != null && words > e.word_limit
     const uid = session?.user.id
@@ -235,7 +263,7 @@ export default function EssaysPage() {
             : 'tag-line'
 
     return (
-      <div className="row" style={{ gridTemplateColumns: 'minmax(0,1fr) 112px 224px' }}>
+      <div key={e.id} className="row" style={{ gridTemplateColumns: 'minmax(0,1fr) 112px 224px' }}>
         <span style={{ minWidth: 0 }}>
           <Link to={`/app/essays/${e.id}`} className="essay-row-title">
             <strong>{e.title}</strong>
@@ -271,7 +299,7 @@ export default function EssaysPage() {
               piece. A student whose only live draft was the personal statement
               could not put it on tonight's desk at all. */}
           {editable && isOpenWriting(e) && !deckToday && (
-            <button className="linkish desk-add" onClick={() => putOn(e)} data-tip="Put on tonight's desk">
+            <button className="linkish desk-add" onClick={(ev) => putOn(e, ev.currentTarget)} data-tip="Put on tonight's desk">
               + desk
             </button>
           )}
@@ -333,9 +361,7 @@ export default function EssaysPage() {
       </div>
       {ucPiqs.length > 0 && (
         <div className="rows" style={{ marginTop: 16 }}>
-          {ucPiqs.map((e) => (
-            <EssayRow key={e.id} e={e} />
-          ))}
+          {ucPiqs.map(essayRow)}
         </div>
       )}
       {editable && (
@@ -410,7 +436,7 @@ export default function EssaysPage() {
                 Pick {batch === 1 ? 'one' : `${spell(batch)} or so`} for tonight.
               </p>
               <div className="pile-acts">
-                <button className="btn btn-accent" onClick={pickForMe}>
+                <button ref={pickRef} className="btn btn-accent" onClick={pickForMe}>
                   <Dices /> Pick one for me
                 </button>
                 <span className="quiet">TONIGHT'S PICKS CLEAR AT MIDNIGHT — NOTHING CARRIES OVER</span>
@@ -442,7 +468,7 @@ export default function EssaysPage() {
                             .join(' · ')}
                         </span>
                       </span>
-                      <button className="off linkish" onClick={() => takeOff(e)}>
+                      <button className="off linkish" onClick={(ev) => takeOff(e, ev.currentTarget)}>
                         put back
                       </button>
                     </div>
@@ -458,9 +484,7 @@ export default function EssaysPage() {
                 <span>The long one</span>
               </div>
               <div className="rows">
-                {personal.map((e) => (
-                  <EssayRow key={e.id} e={e} />
-                ))}
+                {personal.map(essayRow)}
               </div>
             </section>
           )}
@@ -480,17 +504,13 @@ export default function EssaysPage() {
                   <div key={g.key} style={{ marginTop: 18 }}>
                     <div className="quiet" style={{ paddingBottom: 6 }}>{g.name}</div>
                     <div className="rows plain">
-                      {g.list.map((e) => (
-                        <EssayRow key={e.id} e={e} />
-                      ))}
+                      {g.list.map(essayRow)}
                     </div>
                   </div>
                 ))
               ) : (
                 <div className="rows">
-                  {supplements.map((e) => (
-                    <EssayRow key={e.id} e={e} />
-                  ))}
+                  {supplements.map(essayRow)}
                 </div>
               )}
             </section>
@@ -502,9 +522,7 @@ export default function EssaysPage() {
                 <span>Scholarship &amp; other</span>
               </div>
               <div className="rows">
-                {otherEssays.map((e) => (
-                  <EssayRow key={e.id} e={e} />
-                ))}
+                {otherEssays.map(essayRow)}
               </div>
             </section>
           )}
