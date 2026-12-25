@@ -157,6 +157,17 @@ export const LATE_ACTION = {
   todos: 'Open your to-dos',
 } as const
 
+/** Student Today headline when something is late (#243). It says what is late and
+ *  never that this is all that is left: the brief can't see all unfinished work. */
+export const LATE_HEADLINE = {
+  /** One late item whose title fits (HEADLINE_TITLE_MAX). */
+  named: (title: string): string => `${title} is the one late thing.`,
+  /** One late item with a longer title; the late card below names it. */
+  unnamed: 'One late thing to finish.',
+  /** `n` ≥ 2. */
+  many: (n: number): string => `${cap(spell(n))} late things to finish.`,
+} as const
+
 /* ------------------------------------------------------------------ *
  * Turns — the perspective clause. Situation-scoped pools.
  * ------------------------------------------------------------------ */
@@ -318,6 +329,12 @@ export const PEOPLE_COMMENTS = {
   deck: (n: number, others: number): string => others > 0
     ? `Answer ${n === 1 ? 'it' : 'them'} tonight and the draft can move. ${cap(spell(others))} other ${others === 1 ? 'thing is' : 'things are'} worth a look; the rest can wait.`
     : 'Nothing else needs you today.',
+} as const
+
+/** Opening clause of Today's "The list" card once every school is sorted (#243).
+ *  One and two schools have their own words; `n` ≥ 1. */
+export const LIST_SORTED = {
+  lead: (n: number): string => n === 1 ? 'Your one school is sorted' : `${cap(allOf(n, 'school'))} are sorted`,
 } as const
 
 /** The closing sentence of Today's "The list" card once every school is sorted

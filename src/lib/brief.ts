@@ -23,6 +23,7 @@ import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
   ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_COMMITTED, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO, PEOPLE_UNREAD,
   spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE, LIST_UNSORTED, OPEN_WRITING_HEADLINE,
+  LATE_HEADLINE, LIST_SORTED,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
 /* ./caseload-signals, NOT ./caseload — the latter imports the supabase client,
@@ -533,7 +534,7 @@ export function composeBrief(input: BriefInput): Brief {
       eyebrow: 'The list',
       done: true,
       body: [
-        `All ${spell(input.schools.length)} schools are sorted — `,
+        `${LIST_SORTED.lead(input.schools.length)} — `,
         `${andList([
           plural(balance.reach, 'reach', 'reaches'),
           plural(balance.target, 'target'),
@@ -559,10 +560,10 @@ export function composeBrief(input: BriefInput): Brief {
   } else if (overdue.length > 0) {
     const o = overdue[0]
     headline = overdue.length > 1
-      ? `${cap(spell(overdue.length))} late things stand between you and a finished file.`
+      ? LATE_HEADLINE.many(overdue.length)
       : o.title.length <= HEADLINE_TITLE_MAX
-        ? `${o.title} is the only thing standing between you and a finished file.`
-        : 'One late thing to finish.'
+        ? LATE_HEADLINE.named(o.title)
+        : LATE_HEADLINE.unnamed
     deck = !unreadKnown0 ? PEOPLE_UNREAD.lateDeck(unread, openSupps.length) : `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
   } else if (onDesk.length > 0 || openWriting.length > 0) {
     const n = onDesk.length || openWriting.length
