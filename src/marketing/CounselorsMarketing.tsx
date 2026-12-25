@@ -398,7 +398,7 @@ export default function CounselorsMarketing() {
               <div className="cboard">
                 {/* Every string in this replica is one `composeCounselorBrief()`
                     really emits, and the numbers agree with each other: 12
-                    students = 3 needing a nudge + 9 moving; the queue figure (5)
+                    students = 3 needing a nudge + 2 quiet + 7 moving; the queue figure (5)
                     is the sum of the To-read column; Marcus is the lead, so the
                     headline takes its short branch — the long one is only
                     composed when the lead has an upcoming deadline, and his row
@@ -411,7 +411,7 @@ export default function CounselorsMarketing() {
                 <p className="brief-headline">Start with Marcus Delgado.</p>
                 <p className="brief-deck">
                   Two more need a nudge today. Five essays sit in your queue, and the other
-                  nine students are moving without you.
+                  seven students are moving without you.
                 </p>
 
                 <div className="clanes">

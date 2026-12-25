@@ -1104,6 +1104,69 @@ test('#109 The quiet joins one name list with a single "and", in both branches',
   }
 })
 
+/* #242: a student quiet for 14+ days is named by The quiet lane, so the deck
+   can't also count them "moving without you". */
+const daysAgo = (days: number) => new Date(cbase().now.getTime() - days * 86_400_000).toISOString()
+const seenDaysAgo = (id: string, name: string, days: number) =>
+  row({ ...active(id, name), last_activity_at: daysAgo(days) })
+
+test('#242 one behind, one quiet: the deck ends on the queue sentence', () => {
+  const b = composeCounselorBrief(cbase({ rows: [urgent('b', 'Ben Okafor'), seenDaysAgo('a', 'Ana Ruiz', 33)] }))
+  expect(b.deck).toBe(`${COUNSELOR_DECK.nobodyElseBehind} ${COUNSELOR_DECK.queueClear}.`)
+  badDeck(b.deck)
+})
+
+test('#242 a third, active student is the only one moving; the lane names only the quiet one', () => {
+  const b = composeCounselorBrief(cbase({
+    rows: [urgent('b', 'Ben Okafor'), seenDaysAgo('a', 'Ana Ruiz', 33), seenDaysAgo('c', 'Cal Ng', 2)],
+  }))
+  expect(b.deck.endsWith(`, and ${COUNSELOR_DECK.othersMoving(1)}.`)).toBe(true)
+  const lane = quietItem(b).body.join('')
+  expect(lane.startsWith('Ana has ')).toBe(true)
+  expect(lane).not.toMatch(/Ben|Cal/)
+})
+
+test('#242 boundary: 13 days ago is moving, 14 days ago is quiet', () => {
+  const at = (days: number) =>
+    composeCounselorBrief(cbase({ rows: [urgent('b', 'Ben Okafor'), seenDaysAgo('a', 'Ana Ruiz', days)] }))
+  expect(at(13).deck.endsWith(`, and ${COUNSELOR_DECK.othersMoving(1)}.`)).toBe(true)
+  expect(quietItem(at(13)).done).toBe(true)
+  expect(at(14).deck.endsWith(` ${COUNSELOR_DECK.queueClear}.`)).toBe(true)
+  expect(quietItem(at(14)).body.join('').startsWith('Ana has ')).toBe(true)
+})
+
+test('#242 invariant: over mixed rosters, "moving" counts only active, not-behind, not-quiet students', () => {
+  const many = (n: number, make: (i: number) => CaseloadRow) => Array.from({ length: n }, (_, i) => make(i))
+  // Every mix of 0, 1 or 2 of each kind, always with one more student behind to lead.
+  for (let mix = 0; mix < 3 ** 5; mix++) {
+    const [behindQuiet, behindNever, quiet, neverSeen, moving] =
+      [0, 1, 2, 3, 4].map((i) => Math.floor(mix / 3 ** i) % 3)
+    const rows = [
+      ...many(moving, (i) => seenDaysAgo(`m${i}`, `Moving${i} Z`, i ? 13 : 0)),
+      ...many(quiet, (i) => seenDaysAgo(`q${i}`, `Quiet${i} Z`, i ? 60 : 14)),
+      ...many(neverSeen, (i) => never(`n${i}`, `Never${i} Z`)),
+      ...many(behindQuiet, (i) => row({ ...urgent(`bq${i}`, `BehindQuiet${i} Z`), last_activity_at: daysAgo(20) })),
+      ...many(behindNever, (i) => row({ ...urgent(`bn${i}`, `BehindNever${i} Z`), last_activity_at: null })),
+      urgent('lead', 'Lead Z'),
+    ]
+    for (const queueLength of [0, 2]) {
+      const b = composeCounselorBrief(cbase({ rows, queueLength }))
+      const where = JSON.stringify({ behindQuiet, behindNever, quiet, neverSeen, moving, queueLength })
+      const others = behindQuiet + behindNever
+      const nudge = others ? COUNSELOR_DECK.othersBehind(others) : COUNSELOR_DECK.nobodyElseBehind
+      const queue = queueLength ? COUNSELOR_DECK.queueSits(queueLength) : COUNSELOR_DECK.queueClear
+      const clause = moving ? `, and ${COUNSELOR_DECK.othersMoving(moving)}` : ''
+      expect(b.deck, where).toBe(`${nudge} ${queue}${clause}.`)
+      // The lane holds everyone quiet, behind or not, and nobody the deck calls moving.
+      const inLane = quiet + behindQuiet
+      const lane = quietItem(b).body.join('')
+      expect(lane, where).not.toContain('Moving')
+      if (inLane) expect(lane, where).toContain('gone quiet')
+      if (inLane > 2) expect(lane, where).toContain(`and ${plural(inLane - 2, 'other')} `)
+    }
+  }
+})
+
 /* #112: the student's The list read "A and B and one other are still unsorted"
    with 3+ unsorted schools. It now uses the same namesAndOthers join as #109. */
 test('#112 The list names unsorted schools with a single "and"', () => {

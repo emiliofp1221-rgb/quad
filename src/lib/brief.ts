@@ -29,7 +29,7 @@ import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
    which cannot load in the node process that runs tests/brief.spec.ts. The
    split exists so the counselor's brief and the counselor's roster can share
    ONE definition of "behind"; see A3 in that file's header. */
-import { DEADLINE_SOON_DAYS, deadlineSoon, hasPendingOutcome, overdueCount, pendingOutcomeReason, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
+import { DEADLINE_SOON_DAYS, QUIET_DAYS, deadlineSoon, hasPendingOutcome, overdueCount, pendingOutcomeReason, queueItemPath, studentChatPath, studentLastSeenAt, triageFor, type CaseloadRow, type ReviewQueueRow } from './caseload-signals'
 import { CHAT_COPY } from './chat-copy'
 import { PENDING_OUTCOME_COPY } from '../app/decisions-copy'
 import type { Enrollment } from './enrollment'
@@ -817,6 +817,11 @@ export interface CounselorBriefInput {
 const daysSinceISO = (iso: string | null, now: Date): number | null =>
   iso == null ? null : Math.floor((now.getTime() - new Date(iso).getTime()) / dayMs)
 
+/** Quiet for a fortnight or more, given days since last seen (null = never active,
+    which is not "quiet"). The quiet lane and the deck's "moving" count both use
+    this test, so no student is in both (#242). */
+const isQuiet = (days: number | null): boolean => days !== null && days >= QUIET_DAYS
+
 export function composeCounselorBrief(input: CounselorBriefInput): Brief {
   const now = input.now
   const today = todayKey(now)
@@ -832,7 +837,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       (triage.level === 'urgent' ? 100 : triage.level === 'watch' ? 50 : 0) +
       Math.min(late, 9) * 4 +
       (due !== null && due <= 7 ? 6 : due !== null && due <= DEADLINE_SOON_DAYS ? 2 : 0) +
-      (quiet !== null && quiet >= 14 ? 3 : quiet !== null && quiet >= 7 ? 1 : 0)
+      (isQuiet(quiet) ? 3 : quiet !== null && quiet >= 7 ? 1 : 0)
     return { row: r, triage, rank, due, quiet, late }
   })
   const needy = scored
@@ -852,7 +857,7 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
         pending.length,
       )
     : null
-  const quietOnes = scored.filter((s) => (s.quiet ?? 0) >= 14)
+  const quietOnes = scored.filter((s) => isQuiet(s.quiet))
   // #76: never active (the roster's "Last seen: never"). Not "quiet for a
   // fortnight", but not active either: they can't be called "moving" or
   // "touched their application".
@@ -972,7 +977,8 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
   }
 
   // #76: "moving without you" needs movement — a never-active student is not it.
-  const calm = scored.filter((s) => s.triage.level !== 'urgent' && s.quiet !== null).length
+  // #242: nor is one The quiet lane names.
+  const calm = scored.filter((s) => s.triage.level !== 'urgent' && s.quiet !== null && !isQuiet(s.quiet)).length
   let headline: string
   let deck: string
   if (lead) {
