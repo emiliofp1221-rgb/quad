@@ -91,6 +91,18 @@ test.describe('#107 secondary text contrast', () => {
     ['src/styles/app.css', '.resolved-fold summary'],
     ['src/marketing/marketing.css', '.mk-tabs a'],
     ['src/marketing/marketing.css', '.ed-fine'],
+    // #246: help text, times, captions and not-yet-reached steps.
+    ['src/styles/app.css', '.field-help'],
+    ['src/styles/app.css', '.cat-col-def'],
+    ['src/styles/app.css', '.notif-item time'],
+    ['src/styles/app.css', '.school-rank'],
+    ['src/styles/app.css', '.task-title.done'],
+    ['src/styles/app.css', '.feed-row time'],
+    ['src/styles/app.css', '.essay-card-prompt'],
+    ['src/styles/app.css', '.stat-cap'],
+    ['src/styles/app.css', '.stat-sub'],
+    ['src/styles/app.css', '.rec-step'],
+    ['src/styles/app.css', '.brag-q-num'],
   ];
 
   for (const [file, selector] of rules) {
