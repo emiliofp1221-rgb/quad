@@ -55,7 +55,8 @@ const member = (ws: string, owner: string, name: string) => ({
 })
 const memberships = [member(BEN_WS, BEN_ID, 'Ben Quadtest'), member(CARA_WS, CARA_ID, 'Cara Quadtest')]
 
-const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString()
+/** `from` defaults to the clock; pass the `now` a time is compared with when the exact day count matters. */
+const daysAgo = (d: number, from = new Date()) => new Date(from.getTime() - d * 86_400_000).toISOString()
 
 /** A student with a list and essays under way, so nothing but "last seen" is in play. */
 const row = (ws: string, id: string, name: string, over: Partial<CaseloadRow> = {}): CaseloadRow => ({
@@ -170,21 +171,21 @@ test.describe('signals read the student-only time', () => {
   const now = new Date()
   // Adult commented today; the student was last here 20 days ago.
   const stale = row(CARA_WS, CARA_ID, 'Cara Quadtest', {
-    last_activity_at: daysAgo(0),
-    student_last_active_at: daysAgo(20),
+    last_activity_at: daysAgo(0, now),
+    student_last_active_at: daysAgo(20, now),
   })
   // The student wrote today; no adult has done anything for a month.
   const fresh = row(BEN_WS, BEN_ID, 'Ben Quadtest', {
-    last_activity_at: daysAgo(30),
-    student_last_active_at: daysAgo(0),
+    last_activity_at: daysAgo(30, now),
+    student_last_active_at: daysAgo(0, now),
   })
 
   test('withStudentChat raises the time to the later chat, only for its own workspace', () => {
-    const [b, c] = withStudentChat([BEN, stale], [{ workspace_id: BEN_WS, last_chat_at: daysAgo(1) }])
+    const [b, c] = withStudentChat([BEN, stale], [{ workspace_id: BEN_WS, last_chat_at: daysAgo(1, now) }])
     expect(Math.round((now.getTime() - Date.parse(b.student_last_active_at!)) / 86_400_000)).toBe(1)
     expect(c.student_last_active_at).toBe(stale.student_last_active_at)
     // An earlier chat never lowers a later own action.
-    const [f] = withStudentChat([fresh], [{ workspace_id: BEN_WS, last_chat_at: daysAgo(9) }])
+    const [f] = withStudentChat([fresh], [{ workspace_id: BEN_WS, last_chat_at: daysAgo(9, now) }])
     expect(f.student_last_active_at).toBe(fresh.student_last_active_at)
   })
 
@@ -202,7 +203,7 @@ test.describe('signals read the student-only time', () => {
   })
 
   test('the brief: a silent student whose counselor commented is "not started"; one who only chatted is not', () => {
-    const silent = row(CARA_WS, CARA_ID, 'Cara Quadtest', { last_activity_at: daysAgo(0) })
+    const silent = row(CARA_WS, CARA_ID, 'Cara Quadtest', { last_activity_at: daysAgo(0, now) })
     const [chatted] = withStudentChat([BEN], CHAT)
     const brief = composeCounselorBrief({ counselorFirstName: "Quadtest", rows: [chatted, silent], queueLength: 0, firstInQueue: null, userId: USER_ID, now, lastFlourishOn: null })
     const text = JSON.stringify(brief)
