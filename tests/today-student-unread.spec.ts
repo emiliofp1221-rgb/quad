@@ -14,6 +14,10 @@
  *  6. "From your people" never says "Nothing unanswered." while unread ≥ 1 or
  *     before the count lands; with unread ≥ 1 it points to Messages.
  *
+ * Work item #241: the late deck, the writing deck and the unsorted headline
+ * ignored incoming requests, so they said nobody was waiting above a lane that
+ * said someone was. See the second describe block.
+ *
  * Logic tests call composeBrief directly. Browser tests stub Supabase with
  * page.route (pattern from today-people-solo.spec.ts) and hold or answer
  * chat_unread_total, the Messages badge's RPC. No backend.
@@ -24,7 +28,8 @@ import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
 import { composeBrief, type BriefInput } from '../src/lib/brief'
 import {
-  ALL_CLEAR, FLOURISH, FROM_YOUR_PEOPLE, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_UNREAD, todayKey,
+  ALL_CLEAR, FLOURISH, FROM_YOUR_PEOPLE, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_ASKS, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_NONE_WAITING,
+  PEOPLE_UNREAD, todayKey,
 } from '../src/lib/brief-copy'
 import type { Essay, ListSchool } from '../src/lib/types'
 
@@ -186,6 +191,71 @@ test.describe('composeBrief with unread messages (logic)', () => {
     expect(FLOURISH.allClear.some((f) => b.headline.includes(f))).toBe(true)
     const again = composeBrief(base({ unreadMessages: 0, lastFlourishOn: todayKey(NOW) }))
     expect(again.headline).toBe(ALL_CLEAR.headline('Emma'))
+  })
+})
+
+/* ---------------- #241: requests to read, in and out ---------------- */
+
+const LATE = { dated: [late] }
+const LATE_SUPPS = { dated: [late], essays: [essay(), essay({ id: 'e2' })] }
+const WRITING = { essays: [essay()] }
+const DESK = { essays: [essay({ on_deck_at: NOW.toISOString(), status: 'drafting' as const })] }
+const UNSORTED = { schools: [school({ category: null })] }
+const SOMEONE_WAITING = /someone is waiting on your read/i
+
+test.describe('composeBrief with requests to read (logic, #241)', () => {
+  for (const unread of [0, 2, null] as const) {
+    for (const incomingAsks of [1, 3]) {
+      test(`invariant: no branch says nobody is waiting with ${incomingAsks} asked, unread ${unread}`, () => {
+        for (const [name, over] of branches) {
+          const b = composeBrief(base({ ...over, incomingAsks, unreadMessages: unread }))
+          expect.soft(b.headline, `${name}: headline`).not.toMatch(NOBODY_WAITING)
+          expect.soft(b.deck, `${name}: deck`).not.toMatch(NOBODY_WAITING)
+          for (const i of b.items) expect.soft(text(i.body), `${name}: ${i.lane}`).not.toMatch(NOBODY_WAITING)
+          expect.soft(`${b.headline} ${b.deck}`, `${name}: says someone is waiting`).toMatch(SOMEONE_WAITING)
+        }
+      })
+    }
+
+    test(`a request comes before unread ${unread}, and the rest of each line stays`, () => {
+      const at = (over: Partial<BriefInput>) => composeBrief(base({ ...over, incomingAsks: 1, unreadMessages: unread }))
+      expect.soft(at(LATE).deck).toBe(PEOPLE_ASKS.lateDeck(0))
+      expect.soft(at(LATE_SUPPS).deck).toBe(PEOPLE_ASKS.lateDeck(2))
+      expect.soft(at(WRITING).deck).toBe(PEOPLE_ASKS.writingDeck)
+      expect.soft(at(DESK).deck).toBe(PEOPLE_ASKS.writingDeck)
+      expect.soft(at(UNSORTED).headline).toBe(PEOPLE_ASKS.unsortedHeadline)
+      // The other half of each pair doesn't depend on who is waiting.
+      for (const over of [LATE, LATE_SUPPS, WRITING, DESK]) expect.soft(at(over).headline).toBe(composeBrief(base(over)).headline)
+      expect.soft(at(UNSORTED).deck).toBe(composeBrief(base(UNSORTED)).deck)
+    })
+  }
+
+  test('the request lines keep the supplement count, "nothing late" and the writing night, and count no people', () => {
+    expect(PEOPLE_ASKS.lateDeck(0)).not.toMatch(/supplement/)
+    expect(PEOPLE_ASKS.lateDeck(1)).toMatch(/one supplement sits/)
+    expect(PEOPLE_ASKS.lateDeck(2)).toMatch(/two supplements sit /)
+    expect(PEOPLE_ASKS.writingDeck).toMatch(/nothing is late.*writing night/i)
+    for (const s of [PEOPLE_ASKS.lateDeck(0), PEOPLE_ASKS.writingDeck, PEOPLE_ASKS.unsortedHeadline]) {
+      expect(s).not.toMatch(/\b(one|two|three|person|people)\b/i)
+    }
+  })
+
+  test('nothing asked, unread 0: nobody is waiting "on you", also when their own request is nine days old', () => {
+    for (const outgoingAsks of [[], [{ essayId: 'e1', of: 'Ms. Rivera', days: 9 }]]) {
+      const at = (over: Partial<BriefInput>) => composeBrief(base({ ...over, outgoingAsks }))
+      expect.soft(at(LATE).deck).toBe(PEOPLE_NONE_WAITING.lateDeck(0))
+      expect.soft(at(LATE_SUPPS).deck).toBe(PEOPLE_NONE_WAITING.lateDeck(2))
+      expect.soft(at(WRITING).deck).toBe(PEOPLE_NONE_WAITING.writingDeck)
+      expect.soft(at(DESK).deck).toBe(PEOPLE_NONE_WAITING.writingDeck)
+      expect.soft(at(UNSORTED).headline).toBe(PEOPLE_NONE_WAITING.unsortedHeadline)
+      for (const over of [LATE, LATE_SUPPS, WRITING, DESK, UNSORTED]) {
+        const b = at(over)
+        const line = `${b.headline} ${b.deck}`
+        expect.soft(line).toMatch(/nobody is waiting on you/i)
+        expect.soft(line).not.toMatch(/nobody is waiting(?! on you)/i)
+        if (outgoingAsks.length) expect.soft(text(lane1(b).body)).toContain('Ms. Rivera')
+      }
+    }
   })
 })
 

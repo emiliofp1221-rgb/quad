@@ -21,7 +21,7 @@
  */
 import {
   andList, cap, conditions, COUNSELOR_DECK, COUNSELOR_HEADLINE, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers, decayed, FLOURISH, flourishAllowed, pick, plural,
-  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_COMMITTED, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_SOLO, PEOPLE_UNREAD,
+  ALL_CLEAR, LATE_ACTION, NEXT_ALL_DONE, NEXT_COMMITTED, NEXT_UNDATED, OPEN_DESK, OPEN_DESK_NO_LIST, PEOPLE_ASKS, PEOPLE_CLEAR, PEOPLE_COMMENTS, PEOPLE_NONE_WAITING, PEOPLE_SOLO, PEOPLE_UNREAD,
   spell, todayKey, TURNS, NEAR_WAVE_DAYS, WRITING_NEAR_WAVE, LIST_SHAPE, LIST_UNSORTED, OPEN_WRITING_HEADLINE,
 } from './brief-copy'
 import { essayFeedbackPath, ESSAYS_PATH } from './essay-links'
@@ -301,9 +301,11 @@ export function composeBrief(input: BriefInput): Brief {
   comments.forEach((c) => byPerson.set(c.author, (byPerson.get(c.author) ?? 0) + 1))
   const topPerson = [...byPerson.entries()].sort((a, b) => b[1] - a[1])[0]
   const staleAsk = input.outgoingAsks.filter((a) => a.days >= 5).sort((a, b) => b.days - a.days)[0]
-  // #186: 0 is the only count that lets a line say nobody is waiting.
+  // #186: a line may say nobody is waiting only at 0, and only with no request (`asked`).
   const unread = input.unreadMessages
   const unreadKnown0 = unread === 0
+  // #241: a request to read outranks unread messages, in lane 1 and in the headline.
+  const asked = input.incomingAsks > 0
 
   if (comments.length > 0 && topPerson) {
     const [name, n] = topPerson
@@ -325,7 +327,7 @@ export function composeBrief(input: BriefInput): Brief {
         spotlight: spotlight(),
       },
     })
-  } else if (input.incomingAsks > 0) {
+  } else if (asked) {
     items.push({
       lane: 'people',
       eyebrow: 'Your people',
@@ -563,15 +565,18 @@ export function composeBrief(input: BriefInput): Brief {
       : o.title.length <= HEADLINE_TITLE_MAX
         ? `${o.title} is the only thing standing between you and a finished file.`
         : 'One late thing to finish.'
-    deck = !unreadKnown0 ? PEOPLE_UNREAD.lateDeck(unread, openSupps.length) : `Nobody is waiting on a reply${openSupps.length ? `, and ${plural(openSupps.length, 'supplement')} ${openSupps.length === 1 ? 'sits' : 'sit'} open behind it` : ''}.`
+    deck = asked ? PEOPLE_ASKS.lateDeck(openSupps.length)
+      : !unreadKnown0 ? PEOPLE_UNREAD.lateDeck(unread, openSupps.length)
+      : PEOPLE_NONE_WAITING.lateDeck(openSupps.length)
   } else if (onDesk.length > 0 || openWriting.length > 0) {
-    const n = onDesk.length || openWriting.length
     headline = onDesk.length > 0
       ? `You left ${plural(onDesk.length, 'thing')} on the desk for tonight.`
       : openSupps.length === openWriting.length
         ? OPEN_WRITING_HEADLINE.supplements(openSupps.length, wave)
         : OPEN_WRITING_HEADLINE.writing(openWriting.length, wave)
-    deck = !unreadKnown0 ? PEOPLE_UNREAD.writingDeck(unread) : `Nothing is late and nobody is waiting. ${n > 0 ? 'Tonight is a writing night, if you want it to be.' : ''}`
+    deck = asked ? PEOPLE_ASKS.writingDeck
+      : !unreadKnown0 ? PEOPLE_UNREAD.writingDeck(unread)
+      : PEOPLE_NONE_WAITING.writingDeck
   } else if (input.schools.length === 0) {
     /* THE ALL-CLEAR MUST NOT FIRE ON AN EMPTY WORKSPACE.
        The `else` below is reached both when everything is genuinely settled and
@@ -582,7 +587,9 @@ export function composeBrief(input: BriefInput): Brief {
     headline = `Day one, ${input.firstName}. Nothing is late because nothing is on the list yet.`
     deck = 'Add one school and the rest of Quad has something to hang off — its deadlines, its essays, its checklist. One is enough to start.'
   } else if (unsorted.length > 0) {
-    headline = !unreadKnown0 ? PEOPLE_UNREAD.unsortedHeadline(unread) : 'Nothing is late, and nobody is waiting on you.'
+    headline = asked ? PEOPLE_ASKS.unsortedHeadline
+      : !unreadKnown0 ? PEOPLE_UNREAD.unsortedHeadline(unread)
+      : PEOPLE_NONE_WAITING.unsortedHeadline
     deck = LIST_UNSORTED.deck(unsorted.length)
   } else if (liveItems === 0) {
     /* THE ALL-CLEAR ONLY OVER AN EMPTY DESK (#49). Reaching this point means
@@ -602,7 +609,7 @@ export function composeBrief(input: BriefInput): Brief {
     const desk = allSorted ? OPEN_DESK : OPEN_DESK_NO_LIST
     // #197: with the commitment card up, no line may count or name a single
     // loose end, so it answers for every state but someone waiting.
-    const open = input.incomingAsks > 0 ? desk.asks
+    const open = asked ? desk.asks
       : unread !== null && unread > 0
         ? (enrollment ? { headline: desk.unread.headline, deck: NEXT_COMMITTED.unreadDeck(enrollment.open) } : desk.unread)
       : enrollment ? { headline: NEXT_COMMITTED.headline(enrollment.open), deck: NEXT_COMMITTED.deck(enrollment.open, !!nextUp) }
