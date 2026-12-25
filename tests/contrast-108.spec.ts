@@ -184,3 +184,69 @@ test.describe('#108 remaining text contrast', () => {
     expect(resolveHex('--warning')).toBe('#de9b0a');
   });
 });
+
+// #228: the amber labels. --gold-deep and a few rules pointed text at sun-700,
+// which reads 3.95:1 on the amber tint and 4.44:1 even on white.
+test.describe('#228 amber text contrast', () => {
+  const FILES = ['src/styles/ui.css', 'src/styles/app.css', 'src/styles/base.css', 'src/marketing/marketing.css'];
+  const SUN_700 = '#a06e05';
+  const declsOf = (css: string) =>
+    [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, selector, block]) =>
+      block.split(';').flatMap((d) => {
+        const m = d.match(/^\s*([\w-]+)\s*:\s*([\s\S]+?)\s*$/);
+        return m ? [{ selector: selector.trim().replace(/\s+/g, ' '), prop: m[1], value: m[2] }] : [];
+      }));
+
+  /** Every value each custom property is given, in the tokens or in any rule. */
+  const customProps = new Map<string, Set<string>>();
+  for (const css of [tokens, ...FILES.map(read)])
+    for (const { prop, value } of declsOf(css))
+      if (prop.startsWith('--')) customProps.set(prop, (customProps.get(prop) ?? new Set()).add(value));
+
+  /** Can `value` come out as sun-700, through any chain of custom properties? */
+  function reaches700(value: string, seen: string[] = []): boolean {
+    if (value.toLowerCase().includes(SUN_700)) return true;
+    return [...value.matchAll(/var\(\s*(--[\w-]+)/g)].some(([, name]) =>
+      !seen.includes(name) && [...(customProps.get(name) ?? [])].some((v) => reaches700(v, [...seen, name])));
+  }
+
+  test('no rule sets text in sun-700, directly or through a token', () => {
+    expect(resolveHex('--sun-700')).toBe(SUN_700);
+    // The walk follows a token and a property set by another rule.
+    expect(reaches700('var(--cat-target)')).toBe(true);
+    expect(customProps.get('--note-accent')?.size ?? 0).toBeGreaterThan(3);
+    const colours = FILES.flatMap((f) =>
+      declsOf(read(f)).filter((d) => d.prop === 'color').map((d) => ({ ...d, f })));
+    expect(colours.length, 'text colours read').toBeGreaterThan(300);
+    expect(colours.filter((d) => reaches700(d.value)).map((d) => `${d.f} ${d.selector}: ${d.value}`)).toEqual([]);
+  });
+
+  const APP = 'src/styles/app.css', UI = 'src/styles/ui.css', MK = 'src/marketing/marketing.css';
+  const labels: Array<[file: string, selector: string]> = [
+    [UI, '.tag-sun'], [UI, '.chip-target'],
+    [APP, '.st-chip.st-drafting'], [APP, '.lvl-ib'], [APP, '.test-psat'], [APP, '.uc-warn'],
+    [APP, '.balance-note'], [APP, '.outcome-btn.on.waitlisted'], [APP, '.fit-below'],
+    [APP, '.req-check.is-in_progress'],
+    [MK, '.m-gold'], [MK, '.mk-save'], [MK, '.cm-sheet .c-yellow'],
+  ];
+  for (const [file, selector] of labels) {
+    test(`${selector} reaches 4.5:1 on its own background`, () => {
+      const fg = resolveHex(lastDecl(file, selector, 'color'));
+      const bg = resolveHex(lastDecl(file, selector, 'background'));
+      expect(ratio(fg, bg), `${selector} ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+
+  for (const selector of ['.topic-essay', '.note-color-sun']) {
+    test(`${selector} note labels reach 4.5:1 on the note tint`, () => {
+      const fg = resolveHex(lastDecl(APP, selector, '--note-accent'));
+      const bg = resolveHex(lastDecl(APP, selector, '--note-tint'));
+      expect(ratio(fg, bg), `${selector} ${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+
+  test('--gold-deep reads as text on every page surface', () => {
+    for (const [name, bg] of Object.entries(SURFACES))
+      expect(ratio(resolveHex('--gold-deep'), bg), `gold-deep on ${name}`).toBeGreaterThanOrEqual(4.5);
+  });
+});
