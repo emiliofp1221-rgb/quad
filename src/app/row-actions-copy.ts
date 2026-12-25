@@ -57,13 +57,13 @@ export const PROFILE_DELETE_COPY = {
     title: 'Delete this class?',
     message: (name: string, gradeLevel: number | null, term: Name) =>
       namedRow(name.trim() || 'Untitled class', [gradeLevel != null ? `Grade ${gradeLevel}` : null, term]),
-    failed: 'Could not delete that class',
+    failed: 'We couldn’t delete that class. Reload the page and try again.',
   },
   score: {
     title: 'Delete this test score?',
     /** `label` is SCORE_ROW_NAMES.label(…), so the dialog and the button agree. */
     message: (label: string, planned: boolean, date: Name) => namedRow(label, [planned ? 'Goal' : null, date]),
-    failed: 'Could not delete that test score',
+    failed: 'We couldn’t delete that test score. Reload the page and try again.',
   },
 } as const
 
