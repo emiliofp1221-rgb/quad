@@ -4911,7 +4911,7 @@ a.aw-box:hover {
 /* ---------- parent dashboard ---------- */
 .parent-grid {
   display: grid;
-  grid-template-columns: 7fr 4fr;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
   gap: 16px;
   align-items: start;
 }
@@ -5029,7 +5029,7 @@ a.aw-box:hover {
 .detail-essay:hover { background: var(--surface-sunken); }
 
 @media (max-width: 900px) {
-  .parent-grid { grid-template-columns: 1fr; }
+  .parent-grid { grid-template-columns: minmax(0, 1fr); }
   .roster-controls .seg { order: 3; width: 100%; overflow-x: auto; }
 }
 
