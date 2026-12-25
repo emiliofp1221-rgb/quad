@@ -12,6 +12,7 @@ import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { effectivePerm, atLeast } from './permissions'
 import { personaFor, type Persona } from './personas'
+import { PresenceRoster, type Heard } from './presence-roster'
 import type {
   Module,
   PermLevel,
@@ -21,12 +22,14 @@ import type {
   WorkspaceMember,
 } from './types'
 
-export interface PresencePeer {
+interface TrackedPresence {
   user_id: string
   name: string
   path: string
   online_at: string
 }
+
+export type PresencePeer = TrackedPresence & Heard
 
 interface Membership extends WorkspaceMember {
   workspace: Workspace
@@ -316,6 +319,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // join, or every member is refused too.
     let channel: RealtimeChannel | null = null
     let cancelled = false
+    const roster = new PresenceRoster<TrackedPresence>()
     ;(async () => {
       await supabase.realtime.setAuth()
       if (cancelled) return
@@ -324,17 +328,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       })
       presenceRef.current = channel
       channel
+        .on<TrackedPresence>('presence', { event: 'join' }, ({ key, newPresences }) => {
+          roster.join(key, newPresences)
+        })
+        .on<TrackedPresence>('presence', { event: 'leave' }, ({ key, leftPresences }) => {
+          roster.leave(key, leftPresences)
+        })
         .on('presence', { event: 'sync' }, () => {
-          const state = channel!.presenceState<PresencePeer>()
-          const list: PresencePeer[] = []
-          for (const key of Object.keys(state)) {
-            const metas = state[key]
-            if (metas.length > 0) list.push(metas[metas.length - 1])
-          }
-          setPeers(list)
+          setPeers(roster.list(channel!.presenceState<TrackedPresence>()))
         })
         .subscribe(async (status) => {
           if (status === 'SUBSCRIBED') {
+            roster.reset()
             await channel!.track({
               user_id: userId,
               name: profile.name,

@@ -84,9 +84,7 @@ export default function EssayEditorPage() {
         isWorkspaceMember: true,
         workspaceOwnerId: workspace?.owner_id ?? null,
         people: members.map((m) => ({ user_id: m.user_id, name: m.profile?.name ?? 'Member' })),
-        watchers: peers
-          .filter((p) => p.user_id !== userId && p.path === `/app/essays/${id}`)
-          .map((p) => p.name),
+        watchers: peers.filter((p) => p.user_id !== userId && p.path === `/app/essays/${id}`),
         refetchTick,
         essayTick,
         backTo,

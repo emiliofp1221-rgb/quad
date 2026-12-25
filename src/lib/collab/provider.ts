@@ -38,6 +38,8 @@ export class SupabaseYjsProvider {
   status: ProviderStatus = 'connecting'
   onStatus?: (s: ProviderStatus) => void
   onPeersChange?: (peers: Array<{ clientID: number; user: ProviderUser }>) => void
+  /** People whose connection went quiet with no goodbye, and when each was last heard. */
+  onPeersSilent?: (silent: Record<string, number>) => void
   onRefetchPing?: (table: string) => void
 
   private channel: RealtimeChannel | null = null
@@ -48,6 +50,8 @@ export class SupabaseYjsProvider {
   private awarenessTimer: ReturnType<typeof setTimeout> | undefined
   private resyncTimer: ReturnType<typeof setInterval> | undefined
   private destroyed = false
+  /** Everyone seen live, so a dropped client can still be named. */
+  private seen = new Map<number, string>()
 
   constructor(
     private client: SupabaseClient,
@@ -186,8 +190,9 @@ export class SupabaseYjsProvider {
     void this.channel.send({ type: 'broadcast', event: 'yjs', payload: { u: bytesToBase64(merged) } })
   }
 
-  private awarenessHandler = (_changes: unknown, origin: unknown) => {
+  private awarenessHandler = ({ removed }: { removed: number[] }, origin: unknown) => {
     this.emitPeers()
+    if (origin === 'timeout') this.emitSilent(removed)
     if (origin === 'remote' || this.destroyed) return
     clearTimeout(this.awarenessTimer)
     this.awarenessTimer = setTimeout(() => this.flushAwareness(), 150)
@@ -203,9 +208,22 @@ export class SupabaseYjsProvider {
     const peers: Array<{ clientID: number; user: ProviderUser }> = []
     this.awareness.getStates().forEach((state, clientID) => {
       const user = (state as { user?: ProviderUser })?.user
-      if (clientID !== this.awareness.clientID && user) peers.push({ clientID, user })
+      if (clientID !== this.awareness.clientID && user) {
+        peers.push({ clientID, user })
+        this.seen.set(clientID, user.id)
+      }
     })
     this.onPeersChange?.(peers)
+  }
+
+  private emitSilent(clientIDs: number[]): void {
+    const silent: Record<string, number> = {}
+    for (const clientID of clientIDs) {
+      const id = this.seen.get(clientID)
+      const last = this.awareness.meta.get(clientID)?.lastUpdated
+      if (id && last) silent[id] = Math.max(silent[id] ?? 0, last)
+    }
+    this.onPeersSilent?.(silent)
   }
 
   private visibilityHandler = () => {

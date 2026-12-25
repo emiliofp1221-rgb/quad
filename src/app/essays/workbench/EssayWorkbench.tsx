@@ -52,6 +52,7 @@ import { charLimitFor } from '../../../lib/profile'
 import { avatarColor, cls, debounce, fmtAgo, fmtDate, wordCount } from '../../../lib/utils'
 import { EssayDocStore } from '../../../lib/collab/persistence'
 import { SupabaseYjsProvider } from '../../../lib/collab/provider'
+import { withoutSilent, type Heard, type SilentSince } from '../../../lib/presence-roster'
 import { bytesToBase64, plainTextToPMJson } from '../../../lib/collab/ydoc'
 import { Avatar, ConfirmDialog, Dialog, Spinner, useToast } from '../../../components/ui'
 import { MentionComposer } from '../../../components/CommentThread'
@@ -128,7 +129,7 @@ export interface WorkbenchCtx {
   isWorkspaceMember: boolean
   workspaceOwnerId: string | null
   people: WorkbenchPerson[]
-  watchers: string[]
+  watchers: Array<{ user_id: string; name: string } & Heard>
   /** Bumps when comments / reviews / versions change. */
   refetchTick: number
   /** Bumps when the essays table changes. */
@@ -285,6 +286,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   const [ydoc, setYdoc] = useState<Y.Doc | null>(null)
   const [liveProvider, setLiveProvider] = useState<SupabaseYjsProvider | null>(null)
   const [watchersLive, setWatchersLive] = useState<string[] | null>(null)
+  const [silent, setSilent] = useState<SilentSince>({})
   const [plainText, setPlainText] = useState('')
 
   /* ---------- spell check ---------- */
@@ -467,7 +469,16 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
       canEdit: access === 'edit',
     })
     store.shouldCompact = () => provider.isLeaderForCompaction()
-    provider.onPeersChange = (peers) => setWatchersLive(peers.map((p) => p.user.name))
+    provider.onPeersChange = (peers) => {
+      setWatchersLive(peers.map((p) => p.user.name))
+      // Heard from again: the silence is over.
+      setSilent((s) =>
+        peers.some((p) => p.user.id in s)
+          ? Object.fromEntries(Object.entries(s).filter(([id]) => !peers.some((p) => p.user.id === id)))
+          : s,
+      )
+    }
+    provider.onPeersSilent = (gone) => setSilent((s) => ({ ...s, ...gone }))
     provider.onRefetchPing = () => setPingTick((n) => n + 1)
     storeRef.current = store
     providerRef.current = provider
@@ -1523,7 +1534,10 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   const countLimit = charLimit ?? essay.word_limit
   const countUnit = charLimit != null ? 'characters' : 'words'
   const over = countLimit != null && counted > countLimit
-  const watchers = watchersLive && watchersLive.length > 0 ? watchersLive : ctx.watchers
+  const watchers =
+    watchersLive && watchersLive.length > 0
+      ? watchersLive
+      : withoutSilent(ctx.watchers, silent).map((w) => w.name)
 
   const myRead = reads.find((r) => r.user_id === userId)
   const ownerRead = ctx.workspaceOwnerId ? reads.find((r) => r.user_id === ctx.workspaceOwnerId) : undefined
