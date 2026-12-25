@@ -6618,7 +6618,13 @@ html:has(.shell-masthead) {
    Same layers as .table-scroll, but the covers are --paper, the colour the
    sheet paints behind a de-carded card. Placed after the de-carding rules so it
    also wins the (0,3,0) ties with `.psheet > section > .card` and
-   `.psheet .card .card`. */
+   `.psheet .card .card`.
+   The counselor's rosters are not cards, but they sit on the same --paper:
+   Students in a .psheet, Today in `.cboard.page`. With the default white
+   covers a band showed down both edges (#226). Keep `.page` here: the website
+   draws a bare .cboard on a white .ed-screen, where white covers are right. */
+.psheet .table-scroll,
+.cboard.page .table-scroll,
 .psheet .card.table-scroll,
 .psheet .card.table-scroll:hover {
   background:
