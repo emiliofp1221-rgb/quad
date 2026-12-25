@@ -2916,7 +2916,7 @@
 
 .review-ask-time {
   font-weight: 500;
-  color: var(--ink-3);
+  color: var(--text-muted);
 }
 
 .review-ask-note {
