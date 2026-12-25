@@ -555,7 +555,9 @@ export function composeBrief(input: BriefInput): Brief {
   if (comments.length > 0 && topPerson) {
     const total = comments.length
     headline = `${headlineName(topPerson[0])} read your writing. ${PEOPLE_COMMENTS.waiting(total)}`
-    deck = PEOPLE_COMMENTS.deck(total, liveItems - 1)
+    // #247: requests and unread messages lose the people lane to feedback, so no
+    // lane counts them; the deck has to be told.
+    deck = PEOPLE_COMMENTS.deck(total, liveItems - 1, input.incomingAsks, unread)
   } else if (overdue.length > 0) {
     const o = overdue[0]
     headline = overdue.length > 1

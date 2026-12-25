@@ -312,12 +312,28 @@ export const PEOPLE_COMMENTS = {
   action: FEEDBACK_COPY.action,
   /** Headline tail: "Eight pieces of feedback waiting." */
   waiting: (n: number): string => `${cap(feedbackCount(n))} waiting.`,
+  /** Deck: what answering does. `n` is the feedback count; the pronoun agrees with it (#151). */
+  answer: (n: number): string => `Answer ${n === 1 ? 'it' : 'them'} tonight and the draft can move.`,
+  /** Deck: someone asked the student to read something (#247). Never counts people. */
+  asked: 'Someone is waiting on your read.',
   /** Deck under `waiting`. `n` is the feedback count (the pronoun agrees with it),
    *  `others` the other live items: "Answer it tonight and the draft can move. Two
-   *  other things are worth a look; the rest can wait." (#151). */
-  deck: (n: number, others: number): string => others > 0
-    ? `Answer ${n === 1 ? 'it' : 'them'} tonight and the draft can move. ${cap(spell(others))} other ${others === 1 ? 'thing is' : 'things are'} worth a look; the rest can wait.`
-    : 'Nothing else needs you today.',
+   *  other things are worth a look; the rest can wait." (#151).
+   *  Feedback takes the people lane, so a read request (`asks`) or unread messages
+   *  show nowhere else in the brief. With either, the deck names it and never says
+   *  the rest can wait (#247). `unread` null means the count hasn't landed: the
+   *  quiet deck then claims nothing about what else is waiting. */
+  deck: (n: number, others: number, asks = 0, unread: number | null = 0): string => {
+    const waiting = [
+      ...(asks > 0 ? [PEOPLE_COMMENTS.asked] : []),
+      ...(unread !== null && unread > 0 ? [PEOPLE_UNREAD.body(unread)] : []),
+    ]
+    if (others === 0 && waiting.length === 0 && unread === 0) return 'Nothing else needs you today.'
+    const worthALook = others > 0
+      ? [`${cap(spell(others))} other ${others === 1 ? 'thing is' : 'things are'} worth a look${waiting.length > 0 ? '.' : '; the rest can wait.'}`]
+      : []
+    return [PEOPLE_COMMENTS.answer(n), ...waiting, ...worthALook].join(' ')
+  },
 } as const
 
 /** The closing sentence of Today's "The list" card once every school is sorted

@@ -1354,7 +1354,7 @@ test('#151 brief.ts takes the feedback deck from PEOPLE_COMMENTS.deck, not a lit
   const { readFileSync } = await import('node:fs')
   const src = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-  expect(src).toMatch(/deck = PEOPLE_COMMENTS\.deck\(total, liveItems - 1\)/)
+  expect(src).toMatch(/deck = PEOPLE_COMMENTS\.deck\(total, liveItems - 1, input\.incomingAsks, unread\)/)
   expect(src).not.toMatch(/Answer (them|it) tonight/)
 })
 
