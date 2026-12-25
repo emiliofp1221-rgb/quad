@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { Copy as CopyIcon, Dices, PenLine, Plus, Stamp } from 'lucide-react'
@@ -23,15 +23,19 @@ import type { Comment, Essay, EssayDraft, EssayReview, ListSchool } from '../../
 type LinkedEntry = { id: string; kind: 'activity' | 'honor'; title: string }
 
 /**
- * Makes a change that removes `button`, then moves focus to `next` if the button
+ * Makes a change that removes the pressed button, then moves focus to `next` if the button
  * had it (#212). Focus moves with the change, not after the save, so it never
  * pulls back someone who has moved on.
  */
-function removeButton(button: HTMLElement, next: HTMLElement | null | undefined, change: () => void) {
+function removeButton(press: MouseEvent<HTMLElement>, next: HTMLElement | null | undefined, change: () => void) {
+  const button = press.currentTarget
+  // A click or tap counts itself in `detail`; a key press leaves it at 0. Only a
+  // key press scrolls to `next`: a pointer user would lose their place (#235).
+  const byPointer = press.detail > 0
   const hadFocus = document.activeElement === button
   flushSync(change)
   if (!hadFocus || !next) return
-  next.focus()
+  next.focus({ preventScroll: byPointer })
   // Enter may still be held down: its repeats must not press `next` too.
   const ignoreRepeat = (k: KeyboardEvent) => {
     if (k.repeat) k.preventDefault()
@@ -210,18 +214,18 @@ export default function EssaysPage() {
     toast(`Tonight: ${e.title}${e.word_limit ? ` — ${e.word_limit} words` : ''}.`)
   }
 
-  async function takeOff(e: Essay, button: HTMLElement) {
-    removeButton(button, pickRef.current, () =>
+  async function takeOff(e: Essay, press: MouseEvent<HTMLElement>) {
+    removeButton(press, pickRef.current, () =>
       setEssays((list) => list.map((x) => (x.id === e.id ? { ...x, on_deck_at: null } : x))),
     )
     await clearFromDesk(e.id)
     toast('Back in the pile — nothing recorded.')
   }
 
-  async function putOn(e: Essay, button: HTMLElement) {
+  async function putOn(e: Essay, press: MouseEvent<HTMLElement>) {
     // The title, not Adapt: UC questions have no Adapt button.
-    const title = button.closest('.row')?.querySelector<HTMLElement>('.essay-row-title')
-    removeButton(button, title, () =>
+    const title = press.currentTarget.closest('.row')?.querySelector<HTMLElement>('.essay-row-title')
+    removeButton(press, title, () =>
       setEssays((list) => list.map((x) => (x.id === e.id ? { ...x, on_deck_at: new Date().toISOString() } : x))),
     )
     await putOnDesk(e.id)
@@ -299,7 +303,7 @@ export default function EssaysPage() {
               piece. A student whose only live draft was the personal statement
               could not put it on tonight's desk at all. */}
           {editable && isOpenWriting(e) && !deckToday && (
-            <button className="linkish desk-add" onClick={(ev) => putOn(e, ev.currentTarget)} data-tip="Put on tonight's desk">
+            <button className="linkish desk-add" onClick={(ev) => putOn(e, ev)} data-tip="Put on tonight's desk">
               + desk
             </button>
           )}
@@ -468,7 +472,7 @@ export default function EssaysPage() {
                             .join(' · ')}
                         </span>
                       </span>
-                      <button className="off linkish" onClick={(ev) => takeOff(e, ev.currentTarget)}>
+                      <button className="off linkish" onClick={(ev) => takeOff(e, ev)}>
                         put back
                       </button>
                     </div>

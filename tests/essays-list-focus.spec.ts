@@ -41,8 +41,8 @@ const seeds: Seed[] = [
   { title: 'Desk first', desk: true },
   { title: 'Desk second', desk: true },
 ]
-const build = () =>
-  seeds.map((s, i) => ({
+const build = (list: Seed[]) =>
+  list.map((s, i) => ({
     id: `00000000-0000-4000-8001-${String(i).padStart(12, '0')}`, workspace_id: WS_ID, title: s.title, prompt: '',
     word_limit: 350, kind: s.kind ?? 'supplement', list_school_id: null, status: 'drafting', content: 'some words',
     last_edited_by: null, last_edited_at: null, active_draft_id: null,
@@ -54,8 +54,8 @@ const json = (route: Route, body: unknown, status = 200, headers: Record<string,
   route.fulfill({ status, contentType: 'application/json', headers, body: JSON.stringify(body) })
 
 /** Opens the Essays page. `saved` lists the desk saves; `hold()` keeps them waiting until its result is called. */
-async function openEssays(page: Page) {
-  const essays = build()
+async function openEssays(page: Page, extra: Seed[] = []) {
+  const essays = build([...seeds, ...extra])
   const saved: Array<{ title: string; onDesk: boolean }> = []
   let gate: Promise<void> = Promise.resolve()
   const hold = () => {
@@ -102,7 +102,7 @@ async function openEssays(page: Page) {
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL(/\/app/)
   await page.goto('/app/essays')
-  await expect(page.locator('main .rows .row')).toHaveCount(seeds.length)
+  await expect(page.locator('main .rows .row')).toHaveCount(essays.length)
   return { saved, hold }
 }
 
@@ -245,3 +245,99 @@ for (const { name, control, next } of REMOVALS) {
     else await expect(page).toHaveURL(/\/app\/essays\/.+/)
   })
 }
+
+/* ---------------- #235: a click or tap leaves the page where it was ---------------- */
+
+const LONG_DESK: Seed[] = Array.from({ length: 10 }, (_, i) => ({ title: `Long desk ${i + 1}`, desk: true }))
+// Wraps to many lines on a phone, so its top can be off screen while "+ desk" is still in reach.
+const TALL = 'Tell us about a place that shaped you and what you would bring from it to our campus '.repeat(4).trim()
+const TALL_LIST: Seed[] = [...LONG_DESK, { title: TALL }, ...Array.from({ length: 8 }, (_, i) => ({ title: `After ${i + 1}` }))]
+
+const topOf = (el: Locator) => el.evaluate((n) => n.getBoundingClientRect().top)
+
+/** Scrolls at once so the middle of `el` is `y` px down the screen. */
+const placeAt = (el: Locator, y: number) =>
+  el.evaluate((n, to) => {
+    const r = n.getBoundingClientRect()
+    window.scrollBy({ top: r.top + r.height / 2 - to, behavior: 'instant' })
+  }, y)
+
+/** The furthest `el` gets from `from` over 700 ms: the page scrolls smoothly, so one look can be too early. */
+const drift = (el: Locator, from: number) =>
+  el.evaluate(async (n, start) => {
+    let most = 0
+    const end = performance.now() + 700
+    while (performance.now() < end) {
+      most = Math.max(most, Math.abs(n.getBoundingClientRect().top - start))
+      await new Promise(requestAnimationFrame)
+    }
+    return most
+  }, from)
+
+/** All of `el` is on screen and below the sticky masthead. */
+const expectFullyInView = (el: Locator) =>
+  expect(async () => {
+    const box = await el.evaluate((n) => {
+      const r = n.getBoundingClientRect()
+      const chrome = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chrome-h'))
+      return { above: chrome - r.top, below: r.bottom - window.innerHeight }
+    })
+    expect(box.above).toBeLessThanOrEqual(0)
+    expect(box.below).toBeLessThanOrEqual(0)
+  }).toPass({ timeout: 5_000 })
+
+const SCROLLS = [
+  {
+    name: 'put back', extra: LONG_DESK,
+    control: (p: Page) => putBackIn(p, 'Long desk 8'),
+    next: pick,
+    // The desk item just above the one that goes.
+    still: (p: Page) => deskItem(p, 'Long desk 7'),
+  },
+  {
+    name: '+ desk', extra: TALL_LIST,
+    control: (p: Page) => addIn(p, TALL),
+    next: (p: Page) => titleIn(rowOf(p, TALL), TALL),
+    still: (p: Page) => titleIn(rowOf(p, TALL), TALL),
+  },
+]
+
+test.describe('#235 at 320 px', () => {
+  test.use({ viewport: { width: 320, height: 640 }, hasTouch: true })
+
+  for (const { name, extra, control, next, still } of SCROLLS) {
+    /** Opens the page with the control in reach and the place focus goes to off the top. */
+    async function openScrolled(page: Page) {
+      const opened = await openEssays(page, extra)
+      await placeAt(control(page), 200)
+      expect(await topOf(next(page))).toBeLessThan(0)
+      return opened
+    }
+
+    for (const how of ['click', 'tap'] as const) {
+      test(`${name}: a ${how} does not scroll the page, and focus still moves on`, async ({ page }) => {
+        const { saved, hold } = await openScrolled(page)
+        const release = hold()
+        const before = await topOf(still(page))
+        await control(page)[how]()
+        await expect(control(page)).toHaveCount(0)
+        expect(await drift(still(page), before)).toBeLessThanOrEqual(1)
+        await expect(next(page)).toBeFocused()
+
+        expect(saved).toEqual([])
+        release()
+        await expect(toasts(page)).toHaveCount(1)
+        expect(await drift(still(page), before)).toBeLessThanOrEqual(1)
+        await expect(next(page)).toBeFocused()
+      })
+    }
+
+    test(`${name}: Enter brings what focus lands on fully into view`, async ({ page }) => {
+      await openScrolled(page)
+      await control(page).evaluate((el: HTMLElement) => el.focus({ preventScroll: true }))
+      await page.keyboard.press('Enter')
+      await expect(next(page)).toBeFocused()
+      await expectFullyInView(next(page))
+    })
+  }
+})
