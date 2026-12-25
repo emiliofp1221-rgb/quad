@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, MessageCircle, PenLine, SquarePen, Stamp } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
-import { DRAFT_STATUS_LABELS, ESSAY_STATUS_LABELS } from '../../lib/essays'
+import { essayStatusLabel } from '../../lib/essays'
 import {
   ACTIVITY_CHAR_LIMITS,
   ACTIVITY_SECTIONS,
@@ -162,7 +162,7 @@ export default function ActivityWritingPage() {
         <div className="aw-box-head">
           <strong>{label}</strong>
           <span className={`chip st-chip st-${essay.status}`}>
-            {draft ? DRAFT_STATUS_LABELS[draft.status] : ESSAY_STATUS_LABELS[essay.status]}
+            {essayStatusLabel(essay, draft)}
           </span>
         </div>
         {preview ? (

@@ -4,7 +4,7 @@ import { Copy as CopyIcon, Dices, PenLine, Plus, Stamp } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import {
-  DRAFT_STATUS_LABELS, ESSAY_STATUS_LABELS, clearFromDesk, putOnDesk,
+  clearFromDesk, essayStatusLabel, putOnDesk,
 } from '../../lib/essays'
 import {
   isOpenSupplement, isOpenWriting, onDeckToday, shufflePick, suggestedBatch, waves,
@@ -227,7 +227,7 @@ export default function EssaysPage() {
     const active = e.active_draft_id ? draftsById.get(e.active_draft_id) : undefined
     const deckToday = onDesk.some((d) => d.id === e.id)
     const late = !!e.due_date && e.due_date < toDateOnly(new Date()) && e.status !== 'final'
-    const st = active ? DRAFT_STATUS_LABELS[active.status] : ESSAY_STATUS_LABELS[e.status]
+    const st = essayStatusLabel(e, active)
     const tone =
       e.status === 'final' ? 'tag-ivy'
         : e.status === 'in_review' ? 'tag-sky'

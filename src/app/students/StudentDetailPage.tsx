@@ -13,7 +13,7 @@ import { useWorkspace, useTableVersion } from '../../lib/workspace-context'
 import { fetchDatedItems, PLANNER_LINKS, type DatedItem } from '../../lib/deadlines'
 import { groupActivityFeed } from '../../lib/activity'
 import { activityActorLabel } from '../../lib/activity-actor'
-import { DRAFT_STATUS_LABELS, ESSAY_STATUS_LABELS } from '../../lib/essays'
+import { essayStatusLabel } from '../../lib/essays'
 import { cls, fmtAgo, fmtDate, fmtDaysUntil, toDateOnly } from '../../lib/utils'
 import { Avatar, EmptyState, Spinner } from '../../components/ui'
 import { SectionHead } from '../dash/parts'
@@ -289,7 +289,7 @@ export default function StudentDetailPage() {
                     return (
                       <Link key={e.id} to={`/app/essays/${e.id}`} className="detail-essay">
                         <span className={`chip st-${e.status}`}>
-                          {d ? DRAFT_STATUS_LABELS[d.status] : ESSAY_STATUS_LABELS[e.status]}
+                          {essayStatusLabel(e, d)}
                         </span>
                         <span className="u-truncate" style={{ flex: 1 }}>
                           {e.title}

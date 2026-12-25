@@ -30,6 +30,19 @@ export const DRAFT_STATUS_LABELS: Record<EssayDraft['status'], string> = {
   final: 'Final',
 }
 
+/**
+ * What an essay's row says about it: its current version's label, or its own
+ * when it has no version. The database starts every essay's first version at
+ * "drafting", so an essay nobody has written in keeps its own "Not started" (#225).
+ */
+export function essayStatusLabel(
+  essay: Pick<Essay, 'status'>,
+  version: Pick<EssayDraft, 'status'> | null | undefined,
+): string {
+  const untouched = essay.status === 'not_started' && version?.status === 'drafting'
+  return version && !untouched ? DRAFT_STATUS_LABELS[version.status] : ESSAY_STATUS_LABELS[essay.status]
+}
+
 /** essays.status stays a one-way mirror of the live draft's status. */
 export function draftStatusToEssayStatus(s: EssayDraft['status']): Essay['status'] {
   return s === 'final' ? 'final' : s === 'drafting' ? 'drafting' : 'in_review'
