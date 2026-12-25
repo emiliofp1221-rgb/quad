@@ -91,7 +91,7 @@ when every input is right. Implied negatives count: a branch reached only becaus
 |---|---|---|---|---|---|---|
 | S-shape-empty | no schools | the list is empty | schools | desk Schools fact "none yet" | no | no |
 | S-shape-unsorted | a school `needsSorting`: no category, still considering or applying, and nothing committed (#165) | up to two names and the to-sort count | schools, committed (decisions) | desk Schools fact "· N unsorted" via `listDeskFact` (same predicate) | no | no |
-| S-shape-sorted | every school has a category | total, reach / target / safety counts, light on safeties | schools via `listBalance` | desk Schools fact "all sorted" | no | yes |
+| S-shape-sorted | every school has a category | total (`LIST_SORTED`, #243: one school and two have their own wording), reach / target / safety counts, light on safeties | schools via `listBalance` | desk Schools fact "all sorted" | no | yes |
 | (no lane) | nothing needs sorting, but a school has no category (#165) | nothing: the lane is dropped, and the deck/headlines below use `ALL_CLEAR.deckNoList` and `OPEN_DESK_NO_LIST`, which say nothing about the list | schools, committed | desk Schools fact "N listed" with no tail | no | no |
 
 ### Headline and deck (one pair per brief, first match wins)
@@ -99,7 +99,7 @@ when every input is right. Implied negatives count: a branch reached only becaus
 | Id | Shows when | Asserts | Loaded from | Sibling loads it another way | Gap | ≥2 |
 |---|---|---|---|---|---|---|
 | S-head-notes | notes from others > 0 | who wrote, how many notes; deck: how many other items are open | incomingComments, lanes | S-people-notes (same array) | no | yes |
-| S-head-late | no notes; something late | how many late (or the one title); deck: nobody is waiting on a reply, open supplement count; with unreadMessages ≥ 1 the unread count instead, with null neither (PEOPLE_UNREAD.lateDeck, #186) | dated, now, essays, unreadMessages; "nobody waiting" is said only when unreadMessages is 0. incomingAsks and the stale ask are not read here | S-people-asks / S-people-nudge in the same brief | no | yes |
+| S-head-late | no notes; something late | how many are late, or the one late title when it fits; never that this is all that is left (`LATE_HEADLINE`, #243); deck: nobody is waiting on a reply, open supplement count; with unreadMessages ≥ 1 the unread count instead, with null neither (PEOPLE_UNREAD.lateDeck, #186) | dated, now, essays, unreadMessages; "nobody waiting" is said only when unreadMessages is 0. incomingAsks and the stale ask are not read here | S-people-asks / S-people-nudge in the same brief | no | yes |
 | S-head-writing | no notes, nothing late; desk or open writing | desk count, or open supplements / pieces and the wave; deck: nothing late and nobody waiting (PEOPLE_UNREAD.writingDeck when unreadMessages is not 0) | essays, schools, now, unreadMessages; "nobody waiting" as in S-head-late | S-people-asks / S-people-nudge; desk Essays fact | no | yes |
 | S-head-dayone | none of the above; no schools | first name; nothing late because nothing is listed | firstName, schools | S-shape-empty, desk Schools fact | no | yes |
 | S-head-unsorted | none of the above; a school `needsSorting` (#165) | nothing late, nobody waiting on you (PEOPLE_UNREAD.unsortedHeadline when unreadMessages is not 0); deck: unsorted count | schools, unreadMessages; "nobody waiting" as in S-head-late | S-shape-unsorted, S-people-asks | no | yes |
