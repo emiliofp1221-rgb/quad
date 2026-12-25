@@ -135,3 +135,35 @@ test('a new essay and a new writing box read "Not started" until the student typ
   await write(student, box.id)
   await expectEverywhere(l.drafting)
 })
+
+test('words saved by switching version right after typing read "Drafting"', async ({ browser }) => {
+  test.setTimeout(120_000) // a sign-in that can stall (bug #46)
+  const title = `Switched ${stamp}`
+  const essay = must(
+    await admin.from('essays').insert({ workspace_id: wsId, title }).select('id').single(),
+  ) as { id: string }
+  must(await admin.from('essay_drafts').insert({ essay_id: essay.id, workspace_id: wsId, draft_number: 2 }))
+
+  const student = await signedInPage(browser, studentEmail, 'student')
+  const label = await student.evaluate(async () => {
+    // @ts-ignore: a dev-server path, resolved by Vite
+    return (await import('/src/lib/essays.ts')).DRAFT_STATUS_LABELS.drafting
+  })
+  await student.goto(`/app/essays/${essay.id}`)
+  const editor = student.locator('.ProseMirror')
+  await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 })
+  const other = student.getByRole('tablist', { name: 'Versions' }).getByRole('tab', { selected: false })
+  await expect(other).toHaveCount(1)
+  await editor.click()
+  await student.keyboard.insertText('My first sentence.')
+  await other.click() // sooner than the autosave, which is what moves the essay's status
+
+  await expect.poll(async () => (must(
+    await admin.from('essays').select('content').eq('id', essay.id).single(),
+  ) as { content: string }).content, { timeout: 15_000 }).toContain('My first sentence.')
+  test.info().annotations.push({ type: 'stored status', description: (await stored({ id: essay.id })).status })
+
+  await student.goto('/app/essays')
+  await expect(student.locator('main .row').filter({ hasText: title }).locator('.essay-actions .tag'))
+    .toHaveText(label, { timeout: 15_000 })
+})

@@ -38,7 +38,7 @@ const labels = (page: Page): Promise<Labels> =>
 
 /* ---------------- the shared function ---------------- */
 
-test('every essay status with every version status, and with no version', async ({ page }) => {
+test('every essay status with every version status and no version, blank and with words', async ({ page }) => {
   await page.goto('/login')
   const { essay, version } = await labels(page)
   const essayStatuses = Object.keys(essay) as EssayStatus[]
@@ -46,23 +46,25 @@ test('every essay status with every version status, and with no version', async 
   expect(essayStatuses).toHaveLength(4)
   expect(versionStatuses).toHaveLength(4)
 
-  const pairs = essayStatuses.flatMap((e) => [null, ...versionStatuses].map((v) => ({ e, v })))
+  const contents = ['', ' \n\n ', 'My first sentence.']
+  const pairs = essayStatuses.flatMap((e) =>
+    [null, ...versionStatuses].flatMap((v) => contents.map((content) => ({ e, v, content }))))
   const got = await page.evaluate(async (all) => {
     // @ts-ignore: a dev-server path, resolved by Vite
     const m = await import('/src/lib/essays.ts')
-    return all.map(({ e, v }) => m.essayStatusLabel({ status: e }, v && { status: v }))
+    return all.map(({ e, v, content }) => m.essayStatusLabel({ status: e, content }, v && { status: v }))
   }, pairs)
 
-  // The version's label wins, as it always has, except on an untouched essay.
-  const want = pairs.map(({ e, v }) =>
-    v === null || (e === 'not_started' && v === 'drafting') ? essay[e] : version[v])
-  const show = (xs: string[]) => pairs.map(({ e, v }, i) => `${e} + ${v ?? 'no version'}: ${xs[i]}`)
+  // The version's label wins, as it always has, except on an essay with no words.
+  const want = pairs.map(({ e, v, content }) =>
+    v === null || (e === 'not_started' && v === 'drafting' && !content.trim()) ? essay[e] : version[v])
+  const show = (xs: string[]) => pairs.map(({ e, v, content }, i) => `${e} + ${v ?? 'no version'} + ${JSON.stringify(content)}: ${xs[i]}`)
   expect(show(got)).toEqual(show(want))
 })
 
 /* ---------------- the three screens ---------------- */
 
-type Case = { title: string; essay: EssayStatus; version: VersionStatus | null; want: (l: Labels) => string }
+type Case = { title: string; essay: EssayStatus; version: VersionStatus | null; content?: string; want: (l: Labels) => string }
 const CASES: Case[] = [
   { title: 'Untouched', essay: 'not_started', version: 'drafting', want: (l) => l.essay.not_started },
   { title: 'No version', essay: 'not_started', version: null, want: (l) => l.essay.not_started },
@@ -71,6 +73,9 @@ const CASES: Case[] = [
   { title: 'Unstarted, awaiting', essay: 'not_started', version: 'awaiting_feedback', want: (l) => l.version.awaiting_feedback },
   { title: 'Unstarted, feedback in', essay: 'not_started', version: 'feedback_in', want: (l) => l.version.feedback_in },
   { title: 'Unstarted, final', essay: 'not_started', version: 'final', want: (l) => l.version.final },
+  // Switching version right after typing saves the words but not the status.
+  { title: 'Words, status behind', essay: 'not_started', version: 'drafting', content: 'My first sentence.', want: (l) => l.version.drafting },
+  { title: 'Only blank lines', essay: 'not_started', version: 'drafting', content: ' \n\n ', want: (l) => l.essay.not_started },
 ]
 
 const id = (kind: string, i: number) => `00000000-0000-4000-${kind}-${String(i + 1).padStart(12, '0')}`
@@ -78,7 +83,7 @@ const id = (kind: string, i: number) => `00000000-0000-4000-${kind}-${String(i +
 function seed(cases: Case[], activity: boolean) {
   const essays = cases.map((c, i) => ({
     id: id('8001', i), workspace_id: WS, title: c.title, prompt: '', word_limit: 650,
-    kind: activity ? 'activity' : 'supplement', list_school_id: null, status: c.essay, content: '',
+    kind: activity ? 'activity' : 'supplement', list_school_id: null, status: c.essay, content: c.content ?? '',
     last_edited_by: null, last_edited_at: null, active_draft_id: c.version && id('8002', i),
     on_deck_at: null, due_date: null, uc_piq_number: null,
     activity_entry_id: activity ? ENTRY : null, activity_section: activity ? (['position', 'description'] as const)[i] : null,
@@ -86,7 +91,7 @@ function seed(cases: Case[], activity: boolean) {
   }))
   const drafts = cases.flatMap((c, i) => c.version
     ? [{ id: id('8002', i), essay_id: id('8001', i), workspace_id: WS, draft_number: 1, name: null, status: c.version,
-        content: '', content_rich: null, frozen: false, frozen_at: null, created_at: NOW }]
+        content: c.content ?? '', content_rich: null, frozen: false, frozen_at: null, created_at: NOW }]
     : [])
   return { essays, drafts }
 }
@@ -169,7 +174,7 @@ test('Student file: a counselor sees "Not started" on an untouched essay', async
 })
 
 /* The page has two boxes, so the cases go in pairs. */
-for (const [n, cases] of [CASES.slice(0, 2), CASES.slice(2, 4), CASES.slice(4, 6)].entries())
+for (const [n, cases] of [CASES.slice(0, 2), CASES.slice(2, 4), CASES.slice(4, 6), CASES.slice(6, 8)].entries())
   test(`Activity writing page: ${cases.map((c) => c.title).join(' / ')}`, async ({ page }) => {
     await open(page, `/app/essays/activity/${ENTRY}`, n === 1 ? 'advisor' : 'owner', cases)
     await expectLabels(page, cases, (_, i) => page.locator(`.aw-box[href$="${id('8001', i)}"] .chip`))

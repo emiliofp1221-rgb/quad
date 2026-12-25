@@ -33,13 +33,15 @@ export const DRAFT_STATUS_LABELS: Record<EssayDraft['status'], string> = {
 /**
  * What an essay's row says about it: its current version's label, or its own
  * when it has no version. The database starts every essay's first version at
- * "drafting", so an essay nobody has written in keeps its own "Not started" (#225).
+ * "drafting", so an essay with no words in it keeps its own "Not started" (#225).
+ * The words are checked too: switching version right after typing saves them
+ * but leaves the essay's status at "not_started".
  */
 export function essayStatusLabel(
-  essay: Pick<Essay, 'status'>,
+  essay: Pick<Essay, 'status' | 'content'>,
   version: Pick<EssayDraft, 'status'> | null | undefined,
 ): string {
-  const untouched = essay.status === 'not_started' && version?.status === 'drafting'
+  const untouched = essay.status === 'not_started' && version?.status === 'drafting' && !essay.content.trim()
   return version && !untouched ? DRAFT_STATUS_LABELS[version.status] : ESSAY_STATUS_LABELS[essay.status]
 }
 
