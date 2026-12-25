@@ -196,7 +196,6 @@ test.describe('composeBrief with unread messages (logic)', () => {
 
 /* ---------------- #241: requests to read, in and out ---------------- */
 
-/** The line of each branch that speaks about people. */
 const LATE = { dated: [late] }
 const LATE_SUPPS = { dated: [late], essays: [essay(), essay({ id: 'e2' })] }
 const WRITING = { essays: [essay()] }
@@ -241,8 +240,8 @@ test.describe('composeBrief with requests to read (logic, #241)', () => {
     }
   })
 
-  test('nothing asked, unread 0: nobody is waiting "on you", also with the own request of the student nine days old', () => {
-    for (const outgoingAsks of [[], [{ of: 'Ms. Rivera', days: 9 }]]) {
+  test('nothing asked, unread 0: nobody is waiting "on you", also when their own request is nine days old', () => {
+    for (const outgoingAsks of [[], [{ essayId: 'e1', of: 'Ms. Rivera', days: 9 }]]) {
       const at = (over: Partial<BriefInput>) => composeBrief(base({ ...over, outgoingAsks }))
       expect.soft(at(LATE).deck).toBe(PEOPLE_NONE_WAITING.lateDeck(0))
       expect.soft(at(LATE_SUPPS).deck).toBe(PEOPLE_NONE_WAITING.lateDeck(2))
