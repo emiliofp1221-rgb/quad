@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import { supabase } from './supabase'
+import { peerName } from './peer-name'
 import { effectivePerm, atLeast } from './permissions'
 import { personaFor, type Persona } from './personas'
 import { PresenceRoster, type Heard } from './presence-roster'
@@ -328,14 +329,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       })
       presenceRef.current = channel
       channel
-        .on<TrackedPresence>('presence', { event: 'join' }, ({ key, newPresences }) => {
-          roster.join(key, newPresences)
+        .on<TrackedPresence>('presence', { event: 'join' }, ({ key, currentPresences, newPresences }) => {
+          // The library is about to lose the refs of the entries it already held.
+          roster.join(key, [...currentPresences, ...newPresences])
         })
-        .on<TrackedPresence>('presence', { event: 'leave' }, ({ key, leftPresences }) => {
+        .on<TrackedPresence>('presence', { event: 'leave' }, ({ key, currentPresences, leftPresences }) => {
+          roster.join(key, currentPresences)
           roster.leave(key, leftPresences)
         })
         .on('presence', { event: 'sync' }, () => {
-          setPeers(roster.list(channel!.presenceState<TrackedPresence>()))
+          // Sent by someone else's browser: the name may not be text (#222).
+          const list = roster.list(channel!.presenceState<TrackedPresence>())
+          setPeers(list.map((p) => ({ ...p, name: peerName(p.name) })))
         })
         .subscribe(async (status) => {
           if (status === 'SUBSCRIBED') {

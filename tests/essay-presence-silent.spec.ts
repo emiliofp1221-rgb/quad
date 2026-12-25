@@ -22,9 +22,12 @@ function presenceChannel() {
   const channel = {
     on: (event: string, fn: (msg: unknown) => void) => (handlers[event] = fn),
     joinRef: () => 1,
-    trigger: (_type: string, p: { event: string; key: string; newPresences: Tracked[]; leftPresences: Tracked[] }) => {
-      if (p.event === 'join') roster.join(p.key, p.newPresences)
-      if (p.event === 'leave') roster.leave(p.key, p.leftPresences)
+    trigger: (_type: string, p: { event: string; key: string; currentPresences: Tracked[]; newPresences: Tracked[]; leftPresences: Tracked[] }) => {
+      if (p.event === 'join') roster.join(p.key, [...p.currentPresences, ...p.newPresences])
+      if (p.event === 'leave') {
+        roster.join(p.key, p.currentPresences)
+        roster.leave(p.key, p.leftPresences)
+      }
     },
   }
   const lib = new PresenceAdapter({ getChannel: () => channel })
@@ -70,6 +73,36 @@ test.describe('workspace presence list', () => {
     c.state({ still: c.entry('1', '/still'), moved: c.entry('3', '/moved') })
     expect(c.paths().sort()).toEqual(['/moved', '/still'])
   })
+
+  test('after a rejoin: a second tab closed meanwhile does not hide the one still open', () => {
+    const c = presenceChannel()
+    const both = { metas: [...c.entry('1', '/essay').metas, ...c.entry('2', '/planner').metas] }
+    c.state({ ana: both })
+    c.rejoin()
+    c.state({ ana: c.entry('1', '/essay') })
+    expect(c.paths()).toEqual(['/essay'])
+    c.diff({}, { ana: c.entry('1', '/essay') })
+    expect(c.paths()).toEqual([])
+  })
+
+  test('after a rejoin: a second tab opened meanwhile, then closed, leaves the first', () => {
+    const c = presenceChannel()
+    c.state({ ana: c.entry('1', '/essay') })
+    c.rejoin()
+    c.state({ ana: { metas: [...c.entry('1', '/essay').metas, ...c.entry('2', '/planner').metas] } })
+    c.diff({}, { ana: c.entry('2', '/planner') })
+    expect(c.paths()).toEqual(['/essay'])
+  })
+
+  test('after a rejoin: a page changed meanwhile leaves no old entry behind', () => {
+    const c = presenceChannel()
+    c.state({ ana: c.entry('1', '/app') })
+    c.rejoin()
+    c.state({ ana: c.entry('2', '/essay') })
+    expect(c.paths()).toEqual(['/essay'])
+    c.diff({}, { ana: c.entry('2', '/essay') })
+    expect(c.paths()).toEqual([])
+  })
 })
 
 test.describe('live silence', () => {
@@ -86,16 +119,17 @@ test.describe('live silence', () => {
     const { SupabaseYjsProvider } = await import('../src/lib/collab/provider')
     // Set after the import: the editor library takes a document at load as a browser.
     Object.assign(globalThis, { document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible' } })
-    const links: Array<{ who: string; on: Record<string, (m: unknown) => void> }> = []
+    const links: Array<{ who: string; on: Record<string, (m: unknown) => void>; status: (s: string) => void }> = []
     let isCut = false
+    let anaDown = false
     const make = async (who: string): Promise<SupabaseYjsProvider> => {
-      const link = { who, on: {} as Record<string, (m: unknown) => void> }
+      const link = { who, on: {} as Record<string, (m: unknown) => void>, status: (_s: string) => {} }
       links.push(link)
       const ch = {
         on: (_t: string, f: { event: string }, fn: (m: unknown) => void) => ((link.on[f.event] = fn), ch),
-        subscribe: (cb: (s: string) => void) => (cb('SUBSCRIBED'), ch),
+        subscribe: (cb: (s: string) => void) => ((link.status = cb), cb('SUBSCRIBED'), ch),
         send: ({ event, payload }: { event: string; payload: unknown }) => {
-          for (const l of links) if (l !== link && !(isCut && (who === 'bea' || l.who === 'bea'))) l.on[event]?.({ payload })
+          for (const l of links) if (l !== link && !anaDown && !(isCut && (who === 'bea' || l.who === 'bea'))) l.on[event]?.({ payload })
         },
       }
       const client = { realtime: { setAuth: async () => {} }, channel: () => ch, removeChannel: () => {} }
@@ -116,6 +150,9 @@ test.describe('live silence', () => {
     await bea.connect()
     return {
       cut: () => (isCut = true),
+      /** Ana's own live channel fails, then comes back. */
+      anaDrops: () => { anaDown = true; links[0].status('CHANNEL_ERROR') },
+      anaReturns: () => { anaDown = false; links[0].status('SUBSCRIBED') },
       leave: () => bea.destroy(),
       live: () => live,
       silent: () => silent,
@@ -134,6 +171,30 @@ test.describe('live silence', () => {
     expect(r.live()).toEqual([])
     // Cy was never on this live channel (another version, say), so is kept.
     expect(r.fallback()).toEqual(['cy'])
+    r.close()
+  })
+
+  test('our own live channel failing is not everyone else going silent', async () => {
+    const r = await twoReaders()
+    r.pass(20)
+    r.anaDrops()
+    r.pass(45)
+    expect(r.live()).toEqual([])
+    expect(r.fallback()).toEqual(['bea', 'cy'])
+    r.close()
+  })
+
+  test('a short failure of our own channel names nobody silent when it returns', async () => {
+    const r = await twoReaders()
+    r.pass(20)
+    r.anaDrops()
+    r.pass(28)
+    r.anaReturns()
+    for (let i = 0; i < 45; i++) {
+      r.pass(1)
+      expect([...r.live(), ...r.fallback()]).toContain('bea')
+    }
+    expect(r.live()).toEqual(['bea'])
     r.close()
   })
 

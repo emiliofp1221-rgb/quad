@@ -8,6 +8,7 @@ import {
 } from 'y-protocols/awareness'
 import { REMOTE_ORIGIN, base64ToBytes, bytesToBase64 } from './ydoc'
 import type { EssayDocStore } from './persistence'
+import { peerName } from '../peer-name'
 
 export interface ProviderUser {
   id: string
@@ -50,6 +51,8 @@ export class SupabaseYjsProvider {
   private awarenessTimer: ReturnType<typeof setTimeout> | undefined
   private resyncTimer: ReturnType<typeof setInterval> | undefined
   private destroyed = false
+  /** When our own channel last joined; Infinity while it is down. */
+  private joinedAt = Infinity
   /** Everyone seen live, so a dropped client can still be named. */
   private seen = new Map<number, string>()
 
@@ -61,6 +64,9 @@ export class SupabaseYjsProvider {
     private user: ProviderUser,
   ) {
     this.awareness = new Awareness(ydoc)
+    // Registered first, so names are clean before the editor's cursor plugin
+    // (which reads the states itself, also on `change`) and emitPeers see them.
+    this.awareness.on('change', this.cleanPeerNames)
     this.awareness.setLocalStateField('user', {
       id: user.id,
       name: user.name,
@@ -105,6 +111,7 @@ export class SupabaseYjsProvider {
         if (this.destroyed) return
         if (status === 'SUBSCRIBED') {
           const rejoin = settled
+          this.joinedAt = Date.now()
           this.setStatus('connected')
           this.flushAwareness()
           if (rejoin) void this.resync()
@@ -113,6 +120,7 @@ export class SupabaseYjsProvider {
             resolve(true)
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          this.joinedAt = Infinity
           this.setStatus('offline')
           if (!settled) {
             settled = true
@@ -169,6 +177,7 @@ export class SupabaseYjsProvider {
       /* best effort */
     }
     this.ydoc.off('update', this.docUpdateHandler)
+    this.awareness.off('change', this.cleanPeerNames)
     this.awareness.off('update', this.awarenessHandler)
     if (this.channel) void this.client.removeChannel(this.channel)
     this.awareness.destroy()
@@ -188,6 +197,23 @@ export class SupabaseYjsProvider {
     const merged = this.sendQueue.length === 1 ? this.sendQueue[0] : Y.mergeUpdates(this.sendQueue)
     this.sendQueue = []
     void this.channel.send({ type: 'broadcast', event: 'yjs', payload: { u: bytesToBase64(merged) } })
+  }
+
+  /** Other browsers can send any JSON as `user` (#222). Give every reader a text
+      name; leave our own entry, and everything else they sent, as it is. */
+  private cleanPeerNames = ({ added, updated }: { added: number[]; updated: number[] }) => {
+    for (const clientID of [...added, ...updated]) {
+      if (clientID === this.awareness.clientID) continue
+      const state = this.awareness.states.get(clientID)
+      // No user and no cursor: nothing on screen would name them.
+      if (!state || (!state.user && state.cursor == null)) continue
+      const sent: unknown = state.user
+      const user = sent && typeof sent === 'object' && !Array.isArray(sent) ? (sent as Partial<ProviderUser>) : {}
+      const name = peerName(user.name)
+      if (user !== sent || name !== user.name) {
+        this.awareness.states.set(clientID, { ...state, user: { ...user, name } })
+      }
+    }
   }
 
   private awarenessHandler = ({ removed }: { removed: number[] }, origin: unknown) => {
@@ -216,12 +242,14 @@ export class SupabaseYjsProvider {
     this.onPeersChange?.(peers)
   }
 
+  /** Only silence we were there for counts: while our own channel is down, or
+      just back, everyone sounds silent (#221). */
   private emitSilent(clientIDs: number[]): void {
     const silent: Record<string, number> = {}
     for (const clientID of clientIDs) {
       const id = this.seen.get(clientID)
       const last = this.awareness.meta.get(clientID)?.lastUpdated
-      if (id && last) silent[id] = Math.max(silent[id] ?? 0, last)
+      if (id && last && last >= this.joinedAt) silent[id] = Math.max(silent[id] ?? 0, last)
     }
     this.onPeersSilent?.(silent)
   }

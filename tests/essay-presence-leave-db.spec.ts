@@ -110,7 +110,15 @@ test('two readers: leaving in the app clears the line at once, closing the tab c
 })
 
 test('two readers: a connection that just stops clears the line', async ({ browser }) => {
-  const student = await open(browser, 0)
+  // Rivera's name can come from the workspace list before the live list has her.
+  // Wait for her live message too, or the cut lands before there was anything to lose.
+  let heardLive = false
+  const student = await open(browser, 0, async (page) => {
+    page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
+      const text = payload.toString()
+      if (text.includes('realtime:version:') && text.includes('awareness')) heardLive = true
+    }))
+  })
   let cut = false
   // The sockets stay open and carry nothing, so no goodbye or close is ever sent.
   await open(browser, 1, (page) =>
@@ -121,6 +129,7 @@ test('two readers: a connection that just stops clears the line', async ({ brows
     }),
   )
   await expect.poll(() => names(student), { timeout: 20_000 }).toEqual([RIVERA])
+  await expect.poll(() => heardLive, { timeout: 20_000 }).toBe(true)
   cut = true
   await expect(line(student)).toHaveCount(0, { timeout: GONE_WITHIN_MS })
 })
