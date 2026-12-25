@@ -3170,8 +3170,10 @@
 }
 
 @media (max-width: 880px) {
+  /* A plain 1fr column can't get narrower than the spreadsheet, and `.mk`
+     clips what sticks out, so the captions would lose the ends of their lines. */
   .cm-vs {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3222,6 +3224,18 @@
   background: var(--surface-sunken);
   font-weight: var(--fw-semibold);
   color: var(--text-muted);
+}
+
+/* On phones all five columns stay in the frame: NOTES wraps, the rest hold one line. */
+@media (max-width: 480px) {
+  .cm-sheet th,
+  .cm-sheet td {
+    padding-inline: 4px;
+  }
+
+  .cm-sheet td:last-child {
+    white-space: normal;
+  }
 }
 
 .cm-sheet .c-red {
