@@ -4,7 +4,8 @@
  * icon out when it sized the column, and the chip's flex row then squeezed the
  * icon to nothing. `flex-shrink: 0` alone brings the icon back but pushes the
  * words out of the chip, so both the icon and the space after the words are
- * measured here.
+ * measured here. Chromium lays the half fix out correctly and Firefox does not,
+ * so the lifted cap is also asserted directly: this suite runs in Chromium.
  *
  * /app/students rendered against a stubbed caseload (page.route, pattern from
  * roster-next-deadline.spec.ts; no backend).
@@ -109,6 +110,7 @@ const measureChips = (page: Page) =>
       return {
         label: chip.textContent!.trim(),
         icon: chip.querySelector('svg')!.getBoundingClientRect().width,
+        iconCap: getComputedStyle(chip.querySelector('svg')!).maxWidth,
         width: box.width,
         after: box.right - words.getBoundingClientRect().right,
         padding: parseFloat(getComputedStyle(chip).paddingRight),
@@ -134,6 +136,7 @@ for (const width of [320, 375, 1360]) {
     }
     for (const c of chips) {
       expect.soft(c.icon, `icon in "${c.label}"`).toBeCloseTo(11, 1)
+      expect.soft(c.iconCap, `max-width of the icon in "${c.label}" (Firefox needs it lifted)`).toBe('none')
       expect.soft(c.padding, `padding of "${c.label}"`).toBeGreaterThanOrEqual(9)
       expect.soft(c.after, `space after "${c.label}"`).toBeGreaterThanOrEqual(c.padding - 0.5)
     }
