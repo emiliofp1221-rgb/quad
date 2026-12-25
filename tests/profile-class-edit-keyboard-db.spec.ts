@@ -37,6 +37,7 @@ const EMAIL = {
   viewer: `classkey-viewer-${stamp}@quadtest.dev`,
 }
 const ids: Record<string, string> = {}
+let wsId = ''
 
 const LONG = 'Advanced Placement United States Government and Politics with Seminar'
 const CLASSES = [
@@ -68,6 +69,7 @@ test.beforeEach(async () => {
   const ws = must(
     await admin.from('workspaces').insert({ name: 'Class keys', owner_id: ids.student, grad_year: 2027 }).select().single(),
   ) as { id: string }
+  wsId = ws.id
   must(
     await admin.from('workspace_members').insert([
       { workspace_id: ws.id, user_id: ids.student, role: 'owner', perms: {} },
@@ -167,9 +169,33 @@ test('saving from the keyboard gives focus back, also when the class moves to an
 
   // Someone who has moved on keeps their place: a later refetch doesn't pull focus back.
   await page.getByRole('button', { name: 'Add class' }).focus()
-  must(await admin.from('courses').update({ grade: 'C' }).eq('name', 'Biology').eq('grade_level', 12).select())
+  must(await admin.from('courses').update({ grade: 'C' }).eq('workspace_id', wsId).eq('name', 'Biology').eq('grade_level', 12).select())
   await expect(rowOf(page, 'Biology').locator('.class-grade')).toHaveText('C', { timeout: 15_000 })
   await expect(page.getByRole('button', { name: 'Add class' })).toBeFocused()
+})
+
+test('someone who moves on before the moved class arrives keeps their place', async ({ page }) => {
+  await openProfile(page, 'student')
+  // Hold every read of the classes, so the row is rebuilt only when we say so.
+  let release = () => {}
+  const held = new Promise<void>((r) => { release = r })
+  await page.route(/\/rest\/v1\/courses\?/, async (route) => {
+    if (route.request().method() === 'GET') await held
+    await route.continue()
+  })
+  await editOf(page, 'Biology').evaluate((el) => el.setAttribute('data-old', ''))
+  await editOf(page, 'Biology').focus()
+  await page.keyboard.press('Enter')
+  await dialog(page).getByRole('combobox', { name: /^Grade level/ }).selectOption('12')
+  await dialog(page).locator('.dialog-foot .btn-primary').press('Enter')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(page.locator('[data-old]')).toHaveCount(1)
+  const add = page.getByRole('button', { name: 'Add class' })
+  await add.focus()
+  release()
+  await expect(page.locator('[data-old]')).toHaveCount(0, { timeout: 15_000 })
+  await expect(page.locator('.class-row').first()).toContainText('Biology')
+  await expect(add).toBeFocused()
 })
 
 test('mouse: the name, the rest of the row and Delete each do one thing', async ({ page }) => {
