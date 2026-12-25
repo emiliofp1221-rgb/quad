@@ -890,13 +890,15 @@ export function composeCounselorBrief(input: CounselorBriefInput): Brief {
       alt: messageAlt(lead.row),
     })
   } else {
+    // #245: one value for the "done" mark and the sentence, so the lane can't
+    // say done over a student worth a look (#145) or waiting on an answer (#163).
+    const rosterOpen = soon > 0 || noList > 0 || pendingLine !== null
     items.push({
       lane: 'people',
       eyebrow: 'The roster',
-      // #163: students waiting on a final answer are not a finished lane.
-      done: !pendingLine,
+      done: !rosterOpen,
       body: [
-        soon > 0 || noList > 0 || pendingLine
+        rosterOpen
           ? [
               COUNSELOR_ROSTER.clear,
               ...(soon > 0 ? [COUNSELOR_ROSTER.soon(soon)] : []),

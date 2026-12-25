@@ -1292,6 +1292,61 @@ test('#145 invariant: the lane and deck count exactly the deadlineSoon students,
   }
 })
 
+/* ---------------- #245: the roster lane is done only when it is all clear ----------------
+   On main d0859f4 the lane read "The roster · done" above "One student is worth a
+   look before their deadline arrives.": `done` knew about deferrals only. */
+
+const deferred = (id: string, name: string): CaseloadRow => ({
+  ...finished(id, name, null), pending_outcomes: [{ school: 'Rice University', outcome: 'deferred' }],
+})
+const rosterDone = (b: ReturnType<typeof composeCounselorBrief>) => {
+  rosterLane(b) // asserts the lane is the roster's, not one urgent student's
+  return !!b.items.find((x) => x.lane === 'people')!.done
+}
+
+test('#245 a deadline-soon student alone: the roster lane is not done, and the weather is not clear', () => {
+  const b = dec19([unstarted('j', 'Jamal Carter', plusDays(13))])
+  expect(rosterLane(b)).toContain(COUNSELOR_ROSTER.soon(1))
+  expect(rosterDone(b)).toBe(false)
+  // The other two lanes are done, so only this one keeps the day from "clear".
+  expect(b.items.filter((i) => !i.done)).toHaveLength(1)
+  expect(['clear skies', 'nothing on the radar', 'quiet and bright', 'fair all day']).not.toContain(b.conditions)
+})
+
+test('#245 a student with no schools alone: the roster lane is not done', () => {
+  const b = dec19([noList('s', 'Sam Lee')])
+  expect(rosterLane(b)).toContain(COUNSELOR_ROSTER.noList(1))
+  expect(rosterDone(b)).toBe(false)
+})
+
+test('#245 a deferred student alone: the roster lane is not done', () => {
+  const b = dec19([deferred('d', 'Dana Fox')])
+  expect(rosterLane(b)).not.toBe(COUNSELOR_ROSTER.allClear)
+  expect(rosterDone(b)).toBe(false)
+})
+
+test('#245 none of the three: the roster lane is done and all clear', () => {
+  const b = dec19([finished('r', 'Rosa Diaz', plusDays(13)), quietRow('q', 'Quinn Park')])
+  expect(rosterLane(b)).toBe(COUNSELOR_ROSTER.allClear)
+  expect(rosterDone(b)).toBe(true)
+})
+
+test('#245 invariant: on every roster mix, the lane is done exactly when it says all clear', () => {
+  const pool = [
+    unstarted('a', 'A A', plusDays(9)), unstarted('b', 'B B', plusDays(22)), finished('c', 'C C', plusDays(12)),
+    noList('d', 'D D'), quietRow('e', 'E E'), deferred('f', 'F F'), unstarted('g', 'G G', null),
+  ]
+  const seen = { done: 0, open: 0 }
+  for (let mask = 0; mask < 1 << pool.length; mask++) {
+    const b = dec19(pool.filter((_, k) => mask & (1 << k)))
+    const done = rosterDone(b)
+    expect(done, `mask=${mask}`).toBe(rosterLane(b) === COUNSELOR_ROSTER.allClear)
+    seen[done ? 'done' : 'open']++
+  }
+  // a, d and f each open the lane; the other four never do.
+  expect(seen).toEqual({ done: 16, open: 112 })
+})
+
 test('#145 brief.ts has no inline 21-day test of its own', async () => {
   const { readFileSync } = await import('node:fs')
   const whole = readFileSync(new URL('../src/lib/brief.ts', import.meta.url), 'utf8')
