@@ -110,6 +110,7 @@
 
 .btn-danger:hover {
   background: var(--danger-tint);
+  color: var(--danger-text);
 }
 
 .btn-sm {
@@ -342,7 +343,7 @@
 
 .chip-danger {
   background: var(--danger-tint);
-  color: var(--danger);
+  color: var(--danger-text);
 }
 
 .chip-outline {

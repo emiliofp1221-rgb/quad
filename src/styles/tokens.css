@@ -143,6 +143,7 @@
   --warning-text: var(--sun-750); /* warning as words or numbers: 4.5:1+ (#108) */
   --danger:     var(--rose-500);
   --danger-bg:  var(--rose-100);
+  --danger-text: var(--rose-700); /* danger as words on the red tint: 6.55:1, where --danger is 4.20:1 (#229) */
   --info:       var(--sky-500);
   --info-bg:    var(--sky-100);
   --honor:      var(--sun-400);
