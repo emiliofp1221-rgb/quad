@@ -1356,7 +1356,7 @@ button.row:hover,
 }
 
 .tag-ivy   { background: var(--ivy-50);      color: var(--ivy-700); }
-.tag-sun   { background: var(--sun-100);     color: var(--sun-700); }
+.tag-sun   { background: var(--sun-100);     color: var(--warning-text); }
 .tag-sky   { background: var(--sky-100);     color: var(--sky-700); }
 .tag-clay  { background: var(--clay-50);     color: var(--clay-700); }
 .tag-plum  { background: var(--plum-tint);   color: var(--plum); }
