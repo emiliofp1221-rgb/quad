@@ -109,30 +109,42 @@ test('two readers: leaving in the app clears the line at once, closing the tab c
   await expect(line(student)).toHaveCount(0, { timeout: GONE_WITHIN_MS })
 })
 
-test('two readers: a connection that just stops clears the line', async ({ browser }) => {
-  // Rivera's name can come from the workspace list before the live list has her.
-  // Wait for her live message too, or the cut lands before there was anything to lose.
-  let heardLive = false
-  const student = await open(browser, 0, async (page) => {
-    page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
-      const text = payload.toString()
-      if (text.includes('realtime:version:') && text.includes('awareness')) heardLive = true
-    }))
+for (const first of ['the one who stays', 'the one who stops']) {
+  test(`two readers, ${first} opening first: a connection that just stops clears the line`, async ({ browser }) => {
+    // Rivera's name can come from the workspace list before the live list has her.
+    // Cut only once her live message is the newest word on her from either list.
+    let heardLive = false
+    let cut = false
+    const openStudent = () => open(browser, 0, async (page) => {
+      page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
+        const text = payload.toString()
+        if (text.includes('presence_diff')) heardLive = false
+        else if (text.includes('realtime:version:') && text.includes('awareness')) heardLive = true
+      }))
+    })
+    // The sockets stay open and carry nothing, so no goodbye or close is ever sent.
+    const openRivera = () => open(browser, 1, (page) =>
+      page.routeWebSocket(/\/realtime\//, (ws) => {
+        const server = ws.connectToServer()
+        ws.onMessage((m) => { if (!cut) server.send(m) })
+        server.onMessage((m) => { if (!cut) ws.send(m) })
+      }),
+    )
+    let student: Page
+    if (first === 'the one who stays') {
+      student = await openStudent()
+      await openRivera()
+    } else {
+      await openRivera()
+      student = await openStudent()
+    }
+    await expect.poll(() => names(student), { timeout: 20_000 }).toEqual([RIVERA])
+    // A quiet reader speaks every 15 seconds.
+    await expect.poll(() => heardLive, { timeout: 20_000 }).toBe(true)
+    cut = true
+    await expect(line(student)).toHaveCount(0, { timeout: GONE_WITHIN_MS })
   })
-  let cut = false
-  // The sockets stay open and carry nothing, so no goodbye or close is ever sent.
-  await open(browser, 1, (page) =>
-    page.routeWebSocket(/\/realtime\//, (ws) => {
-      const server = ws.connectToServer()
-      ws.onMessage((m) => { if (!cut) server.send(m) })
-      server.onMessage((m) => { if (!cut) ws.send(m) })
-    }),
-  )
-  await expect.poll(() => names(student), { timeout: 20_000 }).toEqual([RIVERA])
-  await expect.poll(() => heardLive, { timeout: 20_000 }).toBe(true)
-  cut = true
-  await expect(line(student)).toHaveCount(0, { timeout: GONE_WITHIN_MS })
-})
+}
 
 test('three readers: a closed tab leaves both other lines, even where live sync never joined', async ({ browser }) => {
   // The student's live channel is never answered, so their line can only use the

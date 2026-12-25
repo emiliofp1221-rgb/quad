@@ -236,7 +236,8 @@ export class SupabaseYjsProvider {
       const user = (state as { user?: ProviderUser })?.user
       if (clientID !== this.awareness.clientID && user) {
         peers.push({ clientID, user })
-        this.seen.set(clientID, user.id)
+        // An older tab's editor replaces its user entry with one that has no id.
+        if (user.id) this.seen.set(clientID, user.id)
       }
     })
     this.onPeersChange?.(peers)

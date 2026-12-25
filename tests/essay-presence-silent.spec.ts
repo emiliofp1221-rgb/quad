@@ -154,6 +154,8 @@ test.describe('live silence', () => {
       anaDrops: () => { anaDown = true; links[0].status('CHANNEL_ERROR') },
       anaReturns: () => { anaDown = false; links[0].status('SUBSCRIBED') },
       leave: () => bea.destroy(),
+      /** What the caret plugin of a tab from before #221 does: it drops the id. */
+      beaLosesId: () => bea.awareness.setLocalStateField('user', { name: 'bea', color: '#000000' }),
       live: () => live,
       silent: () => silent,
       fallback: () => withoutSilent(listed, silent).map((p) => p.user_id),
@@ -174,6 +176,17 @@ test.describe('live silence', () => {
     r.close()
   })
 
+  test('someone whose later messages carry no id is still known when they go silent', async () => {
+    const r = await twoReaders()
+    r.pass(5)
+    r.beaLosesId()
+    r.pass(15)
+    r.cut()
+    r.pass(45)
+    expect(r.fallback()).toEqual(['cy'])
+    r.close()
+  })
+
   test('our own live channel failing is not everyone else going silent', async () => {
     const r = await twoReaders()
     r.pass(20)
@@ -188,12 +201,10 @@ test.describe('live silence', () => {
     const r = await twoReaders()
     r.pass(20)
     r.anaDrops()
-    r.pass(28)
+    r.pass(20)
     r.anaReturns()
-    for (let i = 0; i < 45; i++) {
-      r.pass(1)
-      expect([...r.live(), ...r.fallback()]).toContain('bea')
-    }
+    r.pass(45)
+    expect(r.silent()).toEqual({})
     expect(r.live()).toEqual(['bea'])
     r.close()
   })

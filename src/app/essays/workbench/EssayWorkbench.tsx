@@ -1927,7 +1927,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
           <TipTapDoc
             ydoc={ydoc}
             provider={liveProvider}
-            caretUser={{ name: ctx.myName, color: avatarColor(userId) }}
+            caretUser={{ id: userId, name: ctx.myName, color: avatarColor(userId) }}
             editable={editable}
             placeholder={
               editable ? 'Start writing. Every save keeps the full history — nothing is ever lost.' : 'Nothing here yet.'
