@@ -243,6 +243,11 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   const [reviews, setReviews] = useState<EssayReview[]>([])
   const [reviewRequests, setReviewRequests] = useState<EssayReviewRequest[]>([])
   const [reads, setReads] = useState<EssayRead[]>([])
+  /** My marker as it stood when the page opened (#256). "Unread" compares against
+      this, not `reads`: opening saves a new marker, and the next reload brings
+      it back while the feedback is still being read. Null until the first load
+      that has both the feedback and the markers. */
+  const [atOpen, setAtOpen] = useState<{ lastViewed: string | null } | null>(null)
   const [drafts, setDrafts] = useState<EssayDraft[]>([])
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null)
   const [previewDraft, setPreviewDraft] = useState<EssayDraft | null>(null)
@@ -402,12 +407,16 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
     setReviews((rv.data as EssayReview[]) ?? [])
     setReviewRequests((rr.data as EssayReviewRequest[]) ?? [])
     setReads((rd.data as EssayRead[]) ?? [])
+    if (!cm.error && !rd.error) {
+      const mine = (rd.data as EssayRead[]).find((r) => r.user_id === userId)
+      setAtOpen((prev) => prev ?? { lastViewed: mine?.last_viewed_at ?? null })
+    }
     setDrafts((dr.data as EssayDraft[]) ?? [])
     if (initialContentRef.current == null) {
       initialContentRef.current = e.content
       setPlainText(e.content)
     }
-  }, [client, essayId])
+  }, [client, essayId, userId])
 
   useEffect(() => {
     load()
@@ -913,31 +922,36 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   }, [])
 
   /* ---------- read marker: unread badges + "seen by student" ---------- */
+  // The essay's own workspace: a saved marker can never move to another one.
+  const essayWsId = essay?.workspace_id
   const markRead = useCallback(() => {
-    if (document.visibilityState !== 'visible') return
-    void client.from('essay_reads').upsert(
-      {
-        essay_id: essayId,
-        user_id: userId,
-        workspace_id: ctx.wsId,
-        last_viewed_at: new Date().toISOString(),
-      },
-      { onConflict: 'essay_id,user_id' },
-    )
-  }, [client, essayId, userId, ctx.wsId])
+    // Not before the feedback and the old marker are in: see atOpen.
+    if (!atOpen || !essayWsId || document.visibilityState !== 'visible') return
+    // A Supabase request is only sent once something waits on it, hence then().
+    // A failed save stays quiet: the next time the tab is visible tries again.
+    client
+      .from('essay_reads')
+      .upsert(
+        {
+          essay_id: essayId,
+          user_id: userId,
+          workspace_id: essayWsId,
+          last_viewed_at: new Date().toISOString(),
+        },
+        { onConflict: 'essay_id,user_id' },
+      )
+      .then(undefined, () => {})
+  }, [client, essayId, userId, essayWsId, atOpen])
+
+  // On open, and again as feedback arrives: reading it counts as seeing it.
+  useEffect(() => {
+    markRead()
+  }, [markRead, comments.length])
 
   useEffect(() => {
-    if (!essay) return
-    markRead()
     document.addEventListener('visibilitychange', markRead)
     return () => document.removeEventListener('visibilitychange', markRead)
-  }, [essay != null, markRead])
-
-  useEffect(() => {
-    // Reading new feedback as it arrives counts as seeing it.
-    if (comments.length > 0) markRead()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [comments.length])
+  }, [markRead])
 
   /* ---------- seed an "Original" version on first open of an existing draft ---------- */
   useEffect(() => {
@@ -1536,16 +1550,15 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
   const over = countLimit != null && counted > countLimit
   const watchers = watchersLive && watchersLive.length > 0 ? watchersLive : ctx.watchers
 
-  const myRead = reads.find((r) => r.user_id === userId)
   const ownerRead = ctx.workspaceOwnerId ? reads.find((r) => r.user_id === ctx.workspaceOwnerId) : undefined
   const isUnread = (c: Comment) =>
-    c.author_id !== userId && (!myRead || c.created_at > myRead.last_viewed_at)
+    c.author_id !== userId && (!atOpen?.lastViewed || c.created_at > atOpen.lastViewed)
   const seenByStudent = (c: Comment) =>
     !!ownerRead && c.author_id !== ctx.workspaceOwnerId && ownerRead.last_viewed_at >= c.created_at
   const childrenOf = (id: string) =>
     comments.filter((k) => k.parent_id === id && (k.visibility === 'shared' || k.author_id === userId))
   // #136: the Essays list's "New feedback" uses this same helper.
-  const unreadCount = unreadFeedback(comments, { userId, lastViewed: myRead?.last_viewed_at }).length
+  const unreadCount = unreadFeedback(comments, { userId, lastViewed: atOpen?.lastViewed }).length
   // #136: the tab's number is every open root thread on this version, any kind,
   // whatever chip is picked: the same count the Essays list and Today promise.
   const openFeedbackCount = openFeedback(comments, { draftId: selectedDraftId, userId }).length
