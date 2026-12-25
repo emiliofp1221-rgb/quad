@@ -44,6 +44,12 @@ export const SCORE_ROW_NAMES = {
     rowActionName('Delete', SCORE_ROW_NAMES.label(test, subject, score), SCORE_ROW_NAMES.fallback),
 }
 
+/** Class rows on Profile: the class name is the button that opens Edit class (#220). */
+export const CLASS_ROW_NAMES = {
+  fallback: 'class',
+  edit: (name: Name) => rowActionName('Edit', name, CLASS_ROW_NAMES.fallback),
+}
+
 /** Recommender cards on Materials. */
 export const RECOMMENDER_ROW_NAMES = {
   fallback: 'recommender',

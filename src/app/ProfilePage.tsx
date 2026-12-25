@@ -37,7 +37,7 @@ import {
 } from '../lib/uc'
 import { spell } from '../lib/brief-copy'
 import { Dialog, EmptyState, useToast } from '../components/ui'
-import { ENTRY_ROW_NAMES, SCORE_ROW_NAMES } from './row-actions-copy'
+import { CLASS_ROW_NAMES, ENTRY_ROW_NAMES, SCORE_ROW_NAMES } from './row-actions-copy'
 import { ucGpaBasisNote, ucGpaEmptyNote } from './uc-view-copy'
 import { CA_LIMITS, ENTRY_OVER_LIMIT, overLimitFields } from './entry-limits'
 import type {
@@ -422,7 +422,7 @@ function ScoreBox({
 const GRADE_OPTIONS = [12, 11, 10, 9]
 
 function CourseDialog({
-  course, count, showSubject, addGradeLevel, onAdded, onClose,
+  course, count, showSubject, addGradeLevel, onAdded, onEdited, onClose,
 }: {
   course: Course | null
   count: number
@@ -432,6 +432,8 @@ function CourseDialog({
   addGradeLevel: string
   /** After an Add succeeds: the grade level it saved, and for which workspace. */
   onAdded: (gradeLevel: string, wsId: string) => void
+  /** After an Edit succeeds: the class and the grade level it now has. */
+  onEdited: (id: string, gradeLevel: number | null) => void
   onClose: () => void
 }) {
   const { wsId } = useWorkspace()
@@ -465,7 +467,8 @@ function CourseDialog({
       setSaving(false)
       return
     }
-    if (!course) onAdded(gradeLevel, wsId)
+    if (course) onEdited(course.id, fields.grade_level)
+    else onAdded(gradeLevel, wsId)
     onClose()
   }
 
@@ -578,7 +581,7 @@ export default function ProfilePage() {
   const [schools, setSchools] = useState<ListSchool[]>([])
   const [entryDialog, setEntryDialog] = useState<{ entry: ActivityEntry | null; kind: 'activity' | 'honor' } | null>(null)
   const [scoreDialog, setScoreDialog] = useState<{ score: TestScore | null } | null>(null)
-  const [courseDialog, setCourseDialog] = useState<{ course: Course | null } | null>(null)
+  const [courseDialog, setCourseDialog] = useState<{ course: Course | null; fromName?: boolean } | null>(null)
   /* Add class opens at the grade level of the last class added in this visit
      (#115). Kept with the workspace it was saved in, so switching student
      never carries one student's grade to another; leaving Profile drops it.
@@ -663,6 +666,20 @@ export default function ProfilePage() {
   const bestAct = bestScore(scores, 'act')
   const bestPsat = bestScore(scores, 'psat')
   const apCount = takenScores.filter((s) => s.kind === 'ap').length
+
+  /* A new grade level rebuilds the class's row in another group, so the name
+     button the dialog gave focus back to is gone. Once the moved row is here,
+     focus its button, unless the person has moved on (#220). */
+  const movedCourse = useRef<{ id: string; gradeLevel: number | null } | null>(null)
+  useEffect(() => {
+    const moved = movedCourse.current
+    if (!moved || courseDialog) return
+    if (!courses.some((c) => c.id === moved.id && (c.grade_level ?? null) === moved.gradeLevel)) return
+    movedCourse.current = null
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    document.querySelector<HTMLElement>(`[data-course="${moved.id}"]`)?.focus()
+  }, [courses, courseDialog])
 
   const courseGroups = useMemo(() => {
     const groups = new Map<number | null, Course[]>()
@@ -934,7 +951,22 @@ export default function ProfilePage() {
                       onClick={editable ? () => setCourseDialog({ course: c }) : undefined}
                     >
                       <span className={cls('lvl-chip', LEVEL_CLASS[c.level])}>{LEVEL_LABELS[c.level]}</span>
-                      <span className="class-name">{c.name}</span>
+                      {editable ? (
+                        <button
+                          type="button"
+                          className="class-name"
+                          data-course={c.id}
+                          aria-label={CLASS_ROW_NAMES.edit(c.name)}
+                          onClick={(ev) => {
+                            ev.stopPropagation() // the row opens it too
+                            setCourseDialog({ course: c, fromName: true })
+                          }}
+                        >
+                          {c.name}
+                        </button>
+                      ) : (
+                        <span className="class-name">{c.name}</span>
+                      )}
                       <span className="u-xs u-faint" style={{ whiteSpace: 'nowrap' }}>{TERM_SHORT[c.term]}</span>
                       <span className="class-grade u-tabular">{c.grade || '—'}</span>
                       {editable && (
@@ -1158,6 +1190,10 @@ export default function ProfilePage() {
           addGradeLevel={addGradeLevel}
           onAdded={(gradeLevel, savedWs) => {
             if (savedWs === wsRef.current) setLastAdded({ wsId: savedWs, gradeLevel })
+          }}
+          onEdited={(id, gradeLevel) => {
+            const from = courseDialog.course?.grade_level ?? null
+            movedCourse.current = courseDialog.fromName && gradeLevel !== from ? { id, gradeLevel } : null
           }}
           onClose={() => setCourseDialog(null)}
         />

@@ -3548,6 +3548,18 @@ button.review-ask-version.is-link:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* For people who can edit, the name is the button that opens Edit class (#220). */
+button.class-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
 .class-grade {
   font-weight: 680;
   min-width: 30px;

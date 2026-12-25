@@ -19,6 +19,7 @@ import { test, expect, type Page, type Route } from '@playwright/test'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadEnv } from 'vite'
+import { CLASS_ROW_NAMES } from '../src/app/row-actions-copy'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SUPABASE_URL = loadEnv('development', root, 'VITE_').VITE_SUPABASE_URL
@@ -338,6 +339,9 @@ test('#218 mouse: delete is hidden at rest, shown on row hover and on keyboard f
   await page.mouse.move(0, 0)
   await expect(del(page).first()).toHaveCSS('opacity', '0')
   await page.getByRole('button', { name: 'Add class' }).focus()
+  // The class name is the row's first stop (#220), then its delete button.
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: CLASS_ROW_NAMES.edit(SAVED[0].name), exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(del(page).first()).toBeFocused()
   await expect(del(page).first()).toHaveCSS('opacity', '1')
