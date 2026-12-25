@@ -2631,10 +2631,6 @@
 }
 
 @media (max-width: 700px) {
-  .editor-main {
-    padding: 14px 14px 10px;
-  }
-
   .editor-title {
     font-size: var(--text-xl);
   }
@@ -2673,6 +2669,14 @@
   max-width: 860px;
   margin: 0 auto;
   width: 100%;
+}
+
+/* Must follow the base rule: at equal specificity the later one wins. The
+   formatting toolbar needs this width at 320px (see "the strip" below). */
+@media (max-width: 700px) {
+  .editor-main {
+    padding: 14px 14px 10px;
+  }
 }
 
 .editor-head {
@@ -2959,10 +2963,11 @@ button.review-ask-version.is-link:hover {
 /* The backdrop trick: a div behind a transparent-background textarea renders
    the same text with <mark> highlights. Fonts/metrics MUST match exactly. */
 .doc-wrap {
-  /* Height of the strip at the top of the box that belongs to the floating
-     chrome (format toolbar, expand button, and the focus bar in expanded
-     mode). The scroller starts below it — see .doc-scroll. */
-  --doc-chrome-h: 46px;
+  /* Height of the strip at the top of the box that belongs to the chrome
+     (format toolbar, expand button, and the focus bar in expanded mode). The
+     scroller starts below it — see .doc-scroll. Phones set their own, next to
+     the toolbar's phone layout. */
+  --doc-chrome-h: calc(var(--btn-icon-size) + 20px);
   position: relative;
   flex: 1;
   min-height: 320px;
@@ -3147,14 +3152,9 @@ button.review-ask-version.is-link:hover {
   }
 }
 
-/* The metadata strip that replaces the hidden header sits in the reserved
-   chrome band (see .doc-scroll), so the prose no longer pads around it. */
-.editor-layout.is-expanded .doc-wrap {
-  --doc-chrome-h: 50px;
-}
-
 /* The one line of chrome that survives: what you're writing, how long it is,
    whether it saved — the header and footer are hidden, so this carries them.
+   It sits in the reserved strip (see .doc-scroll), so no prose is under it.
    Non-interactive so it never steals a click from the text. */
 .doc-focus-bar {
   position: absolute;
@@ -3165,11 +3165,21 @@ button.review-ask-version.is-link:hover {
   align-items: baseline;
   gap: 14px;
   /* Everything stays left — the top-right corner belongs to the format
-     toolbar and the collapse button. */
-  padding: 14px 116px 14px 20px;
+     toolbar and the collapse button, 308px with a mouse, 364px on touch. */
+  padding: 14px 320px 14px 20px;
   z-index: 6;
   pointer-events: none;
   background: linear-gradient(to bottom, var(--surface) 55%, transparent);
+}
+
+@media (pointer: coarse) {
+  .doc-focus-bar {
+    padding-right: 376px;
+  }
+}
+
+.doc-focus-bar > .doc-focus-meta:not(.doc-focus-version) {
+  flex: none;
 }
 
 .doc-focus-title {
@@ -3180,26 +3190,31 @@ button.review-ask-version.is-link:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
   max-width: 40ch;
+}
+
+.doc-focus-version {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .doc-focus-meta {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--ink-3);
+  color: var(--ink-2);
   white-space: nowrap;
 }
 
-@media (max-width: 700px) {
-  .editor-layout.is-expanded .doc-wrap {
-    --doc-chrome-h: 44px;
-  }
-
-  /* A phone has room for the count and the save state, and that's it — the
-     title and version name would only be truncated into the toolbar. */
+/* Where the box is narrow there is room for the count and the save state, and
+   that's it: the title and version name would shrink to a letter or two. (From
+   801 to 980px the rail is below the box, so the box is wide again.) A long
+   count drops the save state to a second line. */
+@media (max-width: 800px), (min-width: 981px) and (max-width: 1200px) {
   .doc-focus-bar {
-    padding: 12px 152px 12px 16px;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 0 14px;
   }
 
   .doc-focus-title,
@@ -4112,7 +4127,7 @@ a.aw-box:hover {
   position: absolute;
   top: 10px;
   /* Sits left of .doc-expand, which owns the top-right corner. */
-  right: 54px;
+  right: calc(var(--btn-icon-size) + 18px);
   display: flex;
   gap: 2px;
   z-index: 6;
@@ -4147,17 +4162,98 @@ a.aw-box:hover {
   background: var(--line);
 }
 
-/* Held at the old size: bigger icons would push Undo out of the box at 320 and
-   375px (#203). The toolbar needs its own layout first. */
-.doc-toolbar,
-.doc-expand {
-  --btn-icon-size: 32px;
+.doc-toolbar .btn-icon {
+  flex: none;
 }
 
-@media (pointer: coarse) {
+/* Inside the button, so neither the box's edge nor the next button covers it. */
+.doc-toolbar .btn-icon:focus-visible,
+.doc-expand:focus-visible {
+  outline-offset: -2px;
+}
+
+/* THE STRIP (#206). At 700px and under the floating pill becomes a flat strip
+   across the top of the box: its border, padding and gaps are what stopped six
+   44px buttons fitting beside Expand. Expanded, the count and Expand take the
+   first row and the toolbar the second. Not a container query: that could make
+   .doc-wrap the containing block of .sel-bar, which is fixed on phones. */
+@media (max-width: 700px) {
+  .doc-wrap {
+    --doc-chrome-h: calc(var(--btn-icon-size) + 10px);
+  }
+
+  .editor-layout.is-expanded .doc-wrap.has-toolbar {
+    --doc-chrome-h: calc(2 * var(--btn-icon-size) + 10px);
+  }
+
   .doc-toolbar,
   .doc-expand {
-    --btn-icon-size: 38px;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    opacity: 1;
+  }
+
+  /* 6px down and 4px in: any closer and the box's round corner cuts Undo. */
+  .doc-toolbar {
+    top: 6px;
+    left: 4px;
+    right: calc(var(--btn-icon-size) + 4px);
+    padding: 0;
+    gap: 0;
+    border-radius: 0;
+  }
+
+  .doc-toolbar-sep {
+    margin: 8px 2px;
+  }
+
+  .doc-expand {
+    top: 6px;
+    right: 4px;
+    border-radius: var(--r-sm);
+  }
+
+  .doc-expand:hover {
+    background: var(--paper-deep);
+  }
+
+  .is-expanded .doc-toolbar {
+    top: calc(var(--btn-icon-size) + 6px);
+    right: 4px;
+  }
+
+  .doc-focus-bar {
+    height: calc(var(--btn-icon-size) + 10px);
+    padding: 0 calc(var(--btn-icon-size) + 12px) 0 16px;
+    align-items: center;
+    align-content: center;
+    gap: 0 12px;
+    background: none;
+  }
+
+  /* Shows where scrolled text goes out of sight. */
+  .doc-scroll {
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* Below 360px one row can't hold seven 44px buttons, so Bold, Italic and
+   Underline take a second one. */
+@media (max-width: 359.98px) and (pointer: coarse) {
+  .editor-layout:not(.is-expanded) .doc-wrap.has-toolbar {
+    --doc-chrome-h: calc(2 * var(--btn-icon-size) + 10px);
+  }
+
+  .editor-layout:not(.is-expanded) .doc-toolbar {
+    flex-wrap: wrap;
+  }
+
+  /* The second separator becomes the line break. */
+  .editor-layout:not(.is-expanded) .doc-toolbar-sep ~ .doc-toolbar-sep {
+    flex: 0 0 100%;
+    height: 0;
+    margin: 0;
   }
 }
 
@@ -4815,7 +4911,7 @@ a.aw-box:hover {
 /* ---------- parent dashboard ---------- */
 .parent-grid {
   display: grid;
-  grid-template-columns: 7fr 4fr;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
   gap: 16px;
   align-items: start;
 }
@@ -4933,7 +5029,7 @@ a.aw-box:hover {
 .detail-essay:hover { background: var(--surface-sunken); }
 
 @media (max-width: 900px) {
-  .parent-grid { grid-template-columns: 1fr; }
+  .parent-grid { grid-template-columns: minmax(0, 1fr); }
   .roster-controls .seg { order: 3; width: 100%; overflow-x: auto; }
 }
 
