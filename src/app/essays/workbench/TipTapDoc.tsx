@@ -76,7 +76,8 @@ export default function TipTapDoc({
 }: {
   ydoc: Y.Doc
   provider?: SupabaseYjsProvider | null
-  caretUser?: { name: string; color: string }
+  /** Replaces the provider's own `user` for everyone else, so it needs the id too (#221). */
+  caretUser?: { id: string; name: string; color: string }
   editable: boolean
   placeholder: string
   /** The editor's accessible name (#138): the essay title, or "Essay text". */

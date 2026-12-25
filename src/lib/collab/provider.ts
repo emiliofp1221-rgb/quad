@@ -39,6 +39,8 @@ export class SupabaseYjsProvider {
   status: ProviderStatus = 'connecting'
   onStatus?: (s: ProviderStatus) => void
   onPeersChange?: (peers: Array<{ clientID: number; user: ProviderUser }>) => void
+  /** People whose connection went quiet with no goodbye, and when each was last heard. */
+  onPeersSilent?: (silent: Record<string, number>) => void
   onRefetchPing?: (table: string) => void
 
   private channel: RealtimeChannel | null = null
@@ -49,6 +51,10 @@ export class SupabaseYjsProvider {
   private awarenessTimer: ReturnType<typeof setTimeout> | undefined
   private resyncTimer: ReturnType<typeof setInterval> | undefined
   private destroyed = false
+  /** When our own channel last joined; Infinity while it is down. */
+  private joinedAt = Infinity
+  /** Everyone seen live, so a dropped client can still be named. */
+  private seen = new Map<number, string>()
 
   constructor(
     private client: SupabaseClient,
@@ -105,6 +111,7 @@ export class SupabaseYjsProvider {
         if (this.destroyed) return
         if (status === 'SUBSCRIBED') {
           const rejoin = settled
+          this.joinedAt = Date.now()
           this.setStatus('connected')
           this.flushAwareness()
           if (rejoin) void this.resync()
@@ -113,6 +120,7 @@ export class SupabaseYjsProvider {
             resolve(true)
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          this.joinedAt = Infinity
           this.setStatus('offline')
           if (!settled) {
             settled = true
@@ -208,8 +216,9 @@ export class SupabaseYjsProvider {
     }
   }
 
-  private awarenessHandler = (_changes: unknown, origin: unknown) => {
+  private awarenessHandler = ({ removed }: { removed: number[] }, origin: unknown) => {
     this.emitPeers()
+    if (origin === 'timeout') this.emitSilent(removed)
     if (origin === 'remote' || this.destroyed) return
     clearTimeout(this.awarenessTimer)
     this.awarenessTimer = setTimeout(() => this.flushAwareness(), 150)
@@ -225,9 +234,25 @@ export class SupabaseYjsProvider {
     const peers: Array<{ clientID: number; user: ProviderUser }> = []
     this.awareness.getStates().forEach((state, clientID) => {
       const user = (state as { user?: ProviderUser })?.user
-      if (clientID !== this.awareness.clientID && user) peers.push({ clientID, user })
+      if (clientID !== this.awareness.clientID && user) {
+        peers.push({ clientID, user })
+        // An older tab's editor replaces its user entry with one that has no id.
+        if (user.id) this.seen.set(clientID, user.id)
+      }
     })
     this.onPeersChange?.(peers)
+  }
+
+  /** Only silence we were there for counts: while our own channel is down, or
+      just back, everyone sounds silent (#221). */
+  private emitSilent(clientIDs: number[]): void {
+    const silent: Record<string, number> = {}
+    for (const clientID of clientIDs) {
+      const id = this.seen.get(clientID)
+      const last = this.awareness.meta.get(clientID)?.lastUpdated
+      if (id && last && last >= this.joinedAt) silent[id] = Math.max(silent[id] ?? 0, last)
+    }
+    this.onPeersSilent?.(silent)
   }
 
   private visibilityHandler = () => {
