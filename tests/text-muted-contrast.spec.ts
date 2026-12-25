@@ -67,6 +67,20 @@ test.describe('#107 secondary text contrast', () => {
     }
   });
 
+  test('#231 the token reaches 4.5:1 on both feedback request boxes', () => {
+    const app = read('src/styles/app.css');
+    const boxes: Array<[selector: string, surface: string, hex: string]> = [
+      ['.review-ask', '--surface-card', '#ffffff'],
+      ['.review-ask.is-mine', '--gold-tint', '#fdf1cf'],
+    ];
+    for (const [selector, surface, hex] of boxes) {
+      expect(blocksFor(app, selector).join(';')).toContain(`background: var(${surface})`);
+      expect(resolveHex(surface)).toBe(hex);
+      const r = ratio(resolveHex('--text-muted'), resolveHex(surface));
+      expect(r, `--text-muted on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test('stays a step lighter than --text-secondary, so the hierarchy holds', () => {
     expect(resolveHex('--text-muted')).not.toBe(resolveHex('--text-secondary'));
     expect(luminance(resolveHex('--text-muted'))).toBeGreaterThan(luminance(resolveHex('--text-secondary')));
@@ -89,6 +103,8 @@ test.describe('#107 secondary text contrast', () => {
     // #202: the small caps labels and the settled/resolved comment folds.
     ['src/styles/base.css', '.u-caps'],
     ['src/styles/app.css', '.resolved-fold summary'],
+    // #231: the time on a feedback request, on the yellow box and the white one.
+    ['src/styles/app.css', '.review-ask-time'],
     ['src/marketing/marketing.css', '.mk-tabs a'],
     ['src/marketing/marketing.css', '.ed-fine'],
   ];
