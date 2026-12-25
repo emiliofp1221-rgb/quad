@@ -476,6 +476,28 @@ export const PEOPLE_UNREAD = {
     unread === null ? 'Nothing is late.' : `Nothing is late. ${unreadWaiting(unread)}.`,
 } as const
 
+/* The late deck, the writing deck and the unsorted headline when unread messages
+ * don't decide them (#241). An incoming request comes before unread messages, as
+ * in lane 1 and OPEN_DESK. `openSupps` is the open supplement count, 0 for none. */
+
+const suppsBehind = (n: number): string =>
+  n ? `, and ${plural(n, 'supplement')} ${n === 1 ? 'sits' : 'sit'} open behind it` : ''
+
+/** Someone asked the student to read something. Never counts people: lane 1 does. */
+export const PEOPLE_ASKS = {
+  lateDeck: (openSupps: number): string => `Someone is waiting on your read${suppsBehind(openSupps)}.`,
+  writingDeck: 'Nothing is late. Someone is waiting on your read. Tonight is a writing night, if you want it to be.',
+  unsortedHeadline: OPEN_DESK.asks.headline,
+} as const
+
+/** No request and no unread messages. "On you" keeps it true while the student's
+ *  own request is still unanswered: then the student is the one waiting. */
+export const PEOPLE_NONE_WAITING = {
+  lateDeck: (openSupps: number): string => `Nobody is waiting on you${suppsBehind(openSupps)}.`,
+  writingDeck: 'Nothing is late and nobody is waiting on you. Tonight is a writing night, if you want it to be.',
+  unsortedHeadline: 'Nothing is late, and nobody is waiting on you.',
+} as const
+
 /** Lane 3 "The list" and the deck while a school is still unsorted (#189).
     Echoes the Target definition (schools.ts): with no score or no range to
     compare, ask a counselor first. Conditional, so it never says this student
