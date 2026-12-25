@@ -6,11 +6,12 @@ you design, build or review a screen.
 **The direction: roomy, plain, one clear next step.**
 
 Only buttons and form fields in the app follow these rules so far. Buttons: C1,
-P1, P2 and P3 (#203, [pictures](revamp/buttons-203/README.md)). Fields: C2, C4,
-P1 and P2 (#204, [pictures](revamp/fields-204/README.md)). Where the tables say
-what those rules still need, these have it. `.btn-sm`, `.btn-icon-sm`, the essay
-toolbar and cards don't yet, and compact fields (permission menus, money fields,
-status menus) are 30 to 32px with a mouse. The other rules describe where the look is
+P1, P2 and P3 (#203, [pictures](revamp/buttons-203/README.md)), the essay
+toolbar's included (#206, [pictures](revamp/toolbar-206/README.md)). Fields: C2,
+C4, P1 and P2 (#204, [pictures](revamp/fields-204/README.md)). Where the tables
+say what those rules still need, these have it. `.btn-sm`, `.btn-icon-sm` and
+cards don't yet, and compact fields (permission menus, money fields, status
+menus) are 30 to 32px with a mouse. The other rules describe where the look is
 going. Changing a token value, a shared piece or a live screen each needs its own
 approval (work item #194).
 

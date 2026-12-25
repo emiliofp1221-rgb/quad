@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import * as Y from 'yjs'
@@ -1411,6 +1411,66 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
     feedbackTabRef.current?.focus({ preventScroll: true, focusVisible: true } as FocusOptions)
   }, [railReady, location.hash, location.key, essayId])
 
+  /* A comment card can leave the rail with keyboard focus inside it: its own
+     Resolve, Pass, Delete or Reopen, or someone else settling it (#201). Note
+     which card holds focus; once it has gone, and only if focus fell to the
+     page body, move to a control nearby that is harmless to press twice.
+     React fires no blur for a node it removes, so the note outlives the card. */
+  const railFocus = useRef<{ key: string; el: Element; order: string[]; byKey: boolean } | null>(null)
+  // Set while a click's focus move runs, so the tablist doesn't scroll to the tab.
+  const quietTabFocus = useRef(false)
+  const railCards = () => [...(railRef.current?.querySelectorAll<HTMLElement>('[data-rail-card]') ?? [])]
+  const railKeys = () => railCards().map((el) => el.dataset.railCard!)
+  function noteRailFocus(e: React.FocusEvent) {
+    const key = e.target.closest<HTMLElement>('[data-rail-card]')?.dataset.railCard
+    const was = railFocus.current
+    railFocus.current = key
+      ? { key, el: e.target, order: railKeys(), byKey: was?.key === key && was.byKey }
+      : null
+  }
+  function noteRailPress(e: React.MouseEvent) {
+    const button = (e.target as Element).closest<HTMLElement>('[data-rail-card] button')
+    if (!button) return
+    // Safari doesn't focus a clicked button.
+    if (document.activeElement !== button) button.focus({ preventScroll: true })
+    if (railFocus.current) railFocus.current.byKey = e.detail === 0
+  }
+  useLayoutEffect(() => {
+    const was = railFocus.current
+    if (!was) return
+    const cards = railCards()
+    const keys = railKeys()
+    if (keys.includes(was.key)) {
+      if (was.el.isConnected) was.order = keys
+      else railFocus.current = null
+      return
+    }
+    railFocus.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    let target: HTMLElement | null | undefined
+    if (was.key.startsWith('settled:')) {
+      target = railRef.current?.querySelector<HTMLElement>('.resolved-fold > summary')
+    } else {
+      const at = was.order.indexOf(was.key)
+      const near = [...was.order.slice(at + 1), ...was.order.slice(0, Math.max(at, 0)).reverse(), ...keys]
+      target = near
+        .map((k) => cards[keys.indexOf(k)]?.querySelector<HTMLElement>('.reply-btn'))
+        .find(Boolean)
+    }
+    target ??= feedbackTabRef.current
+    if (!target) return
+    quietTabFocus.current = !was.byKey
+    target.focus({ preventScroll: true, ...(was.byKey && { focusVisible: true }) } as FocusOptions)
+    quietTabFocus.current = false
+    if (!was.byKey) return
+    // Off screen, or under the sticky tabs: bring it clear. A click never scrolls.
+    const r = target.getBoundingClientRect()
+    const clear = [r.top + 2, r.bottom - 2].every((y) =>
+      target.contains(document.elementFromPoint(r.left + r.width / 2, y)),
+    )
+    if (!clear) target.scrollIntoView({ block: 'center', behavior: 'instant' })
+  })
+
   /* ---------- render ---------- */
   if (missing) {
     return (
@@ -1824,7 +1884,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
           </div>
         )}
 
-        <div className="doc-wrap" ref={docWrapRef}>
+        <div className={cls('doc-wrap', editable && 'has-toolbar')} ref={docWrapRef}>
           {expanded && (
             <div className="doc-focus-bar">
               <span className="doc-focus-title">{essay.title}</span>
@@ -1937,8 +1997,23 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
       </div>
 
       {/* -------- rail -------- */}
-      <aside className="editor-rail" ref={railRef}>
-        <div className="tabs" role="tablist" onFocus={revealFocusedTab}>
+      <aside
+        className="editor-rail"
+        ref={railRef}
+        onFocus={noteRailFocus}
+        onBlur={(e) => {
+          // Leaving the window blurs too, but keeps the element active.
+          if (document.activeElement !== e.target) railFocus.current = null
+        }}
+        onClickCapture={noteRailPress}
+      >
+        <div
+          className="tabs"
+          role="tablist"
+          onFocus={(e) => {
+            if (!quietTabFocus.current) revealFocusedTab(e)
+          }}
+        >
           <button
             ref={feedbackTabRef}
             className="tab"
@@ -2054,6 +2129,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                   return (
                     <div
                       key={c.id}
+                      data-rail-card={`open:${c.id}`}
                       className={cls('card card-pad sug-card', activeComment === c.id && 'active')}
                       onMouseEnter={() => setActiveComment(c.id)}
                       onMouseLeave={() => setActiveComment(null)}
@@ -2130,6 +2206,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                   return (
                     <div
                       key={c.id}
+                      data-rail-card={`open:${c.id}`}
                       className={cls('card card-pad note-card', activeComment === c.id && 'active')}
                       onMouseEnter={() => setActiveComment(c.id)}
                       onMouseLeave={() => setActiveComment(null)}
@@ -2200,7 +2277,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             {general.map((c) => {
               const name = personName(c.author_id)
               return (
-                <div key={c.id} className="note-card card card-pad">
+                <div key={c.id} data-rail-card={`open:${c.id}`} className="note-card card card-pad">
                   <div className="u-row" style={{ gap: 7 }}>
                     <Avatar name={name ?? '?'} size="sm" />
                     <strong className="u-sm">{name}</strong>
@@ -2254,7 +2331,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
                   // An empty-bodied suggestion is named by its text, as on the open card (#140).
                   const shownText = c.body || (c.suggestion ? c.suggestion.replacement || c.suggestion.original : '')
                   return (
-                    <div key={c.id} className="note-card card card-pad settled">
+                    <div key={c.id} data-rail-card={`settled:${c.id}`} className="note-card card card-pad settled">
                       <div className="u-row" style={{ gap: 7 }}>
                         <Avatar name={name ?? '?'} size="sm" />
                         <strong className="u-sm">{name}</strong>
