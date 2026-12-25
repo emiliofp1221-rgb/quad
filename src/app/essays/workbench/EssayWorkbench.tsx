@@ -1985,7 +1985,7 @@ export default function EssayWorkbench({ ctx }: { ctx: WorkbenchCtx }) {
             {saveState === 'saved' ? 'Saved' : saveState === 'saving' ? 'Saving…' : 'Unsaved changes…'}
           </span>
           {reviews.length > 0 && (
-            <span className="u-row" style={{ gap: 6, marginLeft: 'auto' }}>
+            <span className="u-row" style={{ gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
               {reviews.map((r) => (
                 <span className="chip chip-safety" key={r.user_id}>
                   <Stamp /> {personName(r.user_id)?.split(' ')[0] ?? '?'}
