@@ -308,6 +308,11 @@
 .chip svg {
   width: 11px;
   height: 11px;
+  /* Both are needed (#232). base.css caps every svg at max-width: 100%, so a
+     table sizing its column leaves the icon out; the chip then squeezes the
+     icon to nothing, or with flex-shrink alone pushes the words out. */
+  flex-shrink: 0;
+  max-width: none;
 }
 
 .chip-reach {
