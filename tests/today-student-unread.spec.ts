@@ -189,6 +189,84 @@ test.describe('composeBrief with unread messages (logic)', () => {
   })
 })
 
+/* ---------------- #247: feedback waiting does not hide a request or unread messages ----------------
+   Feedback, requests and unread messages share the people lane, and feedback
+   wins it, so the deck is the only place the other two can be said. */
+
+const feedback = (n: number) => Array.from({ length: n }, (_, i) => (
+  { essayId: 'e1', author: 'Ms. Rivera', body: `Point ${i}`, at: NOW.toISOString() }))
+
+/** [name, input, live lanes besides the feedback] */
+const FEEDBACK_DAYS: Array<[string, Partial<BriefInput>, number]> = [
+  ['a quiet day', {}, 0],
+  ['late work', { dated: [late] }, 1],
+  ['open writing', { essays: [essay()] }, 1],
+  ['a school to sort', { schools: [school({ category: null })] }, 1],
+  ['late work and a school to sort', { dated: [late], schools: [school({ category: null })] }, 2],
+  ['no schools', { schools: [] }, 1],
+]
+const WAITING: Array<[string, Pick<BriefInput, 'incomingAsks' | 'unreadMessages'>]> = [
+  ['a request', { incomingAsks: 1, unreadMessages: 0 }],
+  ['three requests', { incomingAsks: 3, unreadMessages: 0 }],
+  ['a request with the count loading', { incomingAsks: 1, unreadMessages: null }],
+  ['1 unread', { incomingAsks: 0, unreadMessages: 1 }],
+  ['2 unread', { incomingAsks: 0, unreadMessages: 2 }],
+  ['a request and 2 unread', { incomingAsks: 1, unreadMessages: 2 }],
+]
+/** Claims scans, so the phrases are literal. */
+const CAN_WAIT = /nothing else needs you|the rest can wait/i
+const COUNTS_PEOPLE = /\b(one|two|three|\d+) (person|people)\b/i
+
+test.describe('#247 the feedback deck with a request or unread messages', () => {
+  for (const n of [1, 2]) {
+    for (const [day, over, others] of FEEDBACK_DAYS) {
+      const brief = (more: Partial<BriefInput> = {}) => composeBrief(base({ ...over, incomingComments: feedback(n), ...more }))
+
+      test(`${n} feedback, ${day}, nothing else waiting: the deck reads as before`, () => {
+        const b = brief()
+        // The fixture has the lanes it says it has.
+        expect(b.items.filter((i) => !i.done).length - 1).toBe(others)
+        expect(b.deck).toBe(PEOPLE_COMMENTS.deck(n, others))
+        expect(b.deck).toMatch(CAN_WAIT)
+      })
+
+      for (const [what, waiting] of WAITING) {
+        test(`${n} feedback, ${day}, ${what}: the deck names it and never says the rest can wait`, () => {
+          const zero = brief()
+          const b = brief(waiting)
+          const { incomingAsks, unreadMessages } = waiting
+          expect(b.deck).not.toMatch(CAN_WAIT)
+          expect(b.deck).not.toMatch(COUNTS_PEOPLE)
+          if (incomingAsks > 0) expect(b.deck).toContain(PEOPLE_COMMENTS.asked)
+          else expect(b.deck).not.toContain(PEOPLE_COMMENTS.asked)
+          if (unreadMessages) expect(b.deck).toContain(PEOPLE_UNREAD.body(unreadMessages))
+          else expect(b.deck).not.toMatch(/message/i)
+          // The lane count is still said, and still counts lanes only.
+          if (others === 0) expect(b.deck).not.toMatch(/worth a look/i)
+          else expect(b.deck).toMatch(others === 1 ? /\bone other thing is worth a look/i : /\btwo other things are worth a look/i)
+          // Only the deck changes.
+          expect(b.headline).toBe(zero.headline)
+          expect(b.items).toEqual(zero.items)
+        })
+      }
+    }
+
+    test(`${n} feedback, count loading, no request: the quiet deck claims nothing, busier decks are unchanged`, () => {
+      for (const [day, over, others] of FEEDBACK_DAYS) {
+        const b = composeBrief(base({ ...over, incomingComments: feedback(n), unreadMessages: null }))
+        if (others > 0) {
+          expect(b.deck, day).toBe(PEOPLE_COMMENTS.deck(n, others))
+          continue
+        }
+        expect(b.deck, day).toBe(PEOPLE_COMMENTS.answer(n))
+        expect(b.deck, day).not.toMatch(CAN_WAIT)
+        expect(b.deck, day).not.toMatch(/message/i)
+        expect(b.deck, day).toMatch(n === 1 ? /\bit\b/ : /\bthem\b/)
+      }
+    })
+  }
+})
+
 /* ---------------- browser: the dashboard wiring ---------------- */
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')

@@ -312,6 +312,10 @@ export const PEOPLE_COMMENTS = {
   action: FEEDBACK_COPY.action,
   /** Headline tail: "Eight pieces of feedback waiting." */
   waiting: (n: number): string => `${cap(feedbackCount(n))} waiting.`,
+  /** Deck: what answering does. `n` is the feedback count; the pronoun agrees with it (#151). */
+  answer: (n: number): string => `Answer ${n === 1 ? 'it' : 'them'} tonight and the draft can move.`,
+  /** Deck: someone asked the student to read something (#247). Never counts people. */
+  asked: 'Someone is waiting on your read.',
   /** Deck under `waiting`. `n` is the feedback count (the pronoun agrees with it),
    *  `others` the other live items: "Answer it tonight and the draft can move. Two
    *  other things are worth a look; the rest can wait." (#151). */
