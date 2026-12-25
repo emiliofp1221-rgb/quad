@@ -114,6 +114,7 @@ for (const first of ['the one who stays', 'the one who stops']) {
     // Rivera's name can come from the workspace list before the live list has her.
     // Cut only once her live message is the newest word on her from either list.
     let heardLive = false
+    let heartbeats = 0
     let cut = false
     const openStudent = () => open(browser, 0, async (page) => {
       page.on('websocket', (ws) => ws.on('framereceived', ({ payload }) => {
@@ -126,7 +127,11 @@ for (const first of ['the one who stays', 'the one who stops']) {
     const openRivera = () => open(browser, 1, (page) =>
       page.routeWebSocket(/\/realtime\//, (ws) => {
         const server = ws.connectToServer()
-        ws.onMessage((m) => { if (!cut) server.send(m) })
+        ws.onMessage((m) => {
+          if (cut) return
+          if (String(m).includes('"heartbeat"')) heartbeats++
+          server.send(m)
+        })
         server.onMessage((m) => { if (!cut) ws.send(m) })
       }),
     )
@@ -137,6 +142,10 @@ for (const first of ['the one who stays', 'the one who stops']) {
     } else {
       await openRivera()
       student = await openStudent()
+      // The server drops her about 49s after her last heartbeat (one every 25s). Cut soon
+      // after one, so that silence has to clear the line before the server does.
+      await expect.poll(() => heartbeats, { timeout: 30_000 }).toBeGreaterThan(0)
+      heardLive = false
     }
     await expect.poll(() => names(student), { timeout: 20_000 }).toEqual([RIVERA])
     // A quiet reader speaks every 15 seconds.
