@@ -5497,7 +5497,7 @@ a.aw-box:hover {
 /* A note's colour derives from its topic key: each .topic-<key> sets the three
    custom props the post-its / columns / note-space read. New code uses the DS
    scale + semantic tokens — no hard-coded hexes, no inline colour objects. */
-.topic-essay    { --note-tint: var(--sun-100);   --note-accent: var(--sun-700);   --note-dot: var(--sun-400); }
+.topic-essay    { --note-tint: var(--sun-100);   --note-accent: var(--sun-750);   --note-dot: var(--sun-400); }
 .topic-research { --note-tint: var(--sky-100);   --note-accent: var(--sky-700);   --note-dot: var(--sky-500); }
 .topic-ask      { --note-tint: var(--plum-tint); --note-accent: var(--plum);      --note-dot: var(--plum); }
 .topic-todo     { --note-tint: var(--clay-50);   --note-accent: var(--clay-600);  --note-dot: var(--clay-500); }
@@ -5507,7 +5507,7 @@ a.aw-box:hover {
 /* Per-note color override (the same six hues, chosen independently of topic).
    A post-it / note-space wears exactly one palette class — the color when set,
    else the topic (see paletteClass() in src/lib/notes.ts). */
-.note-color-sun   { --note-tint: var(--sun-100);   --note-accent: var(--sun-700);   --note-dot: var(--sun-400); }
+.note-color-sun   { --note-tint: var(--sun-100);   --note-accent: var(--sun-750);   --note-dot: var(--sun-400); }
 .note-color-sky   { --note-tint: var(--sky-100);   --note-accent: var(--sky-700);   --note-dot: var(--sky-500); }
 .note-color-plum  { --note-tint: var(--plum-tint); --note-accent: var(--plum);      --note-dot: var(--plum); }
 .note-color-clay  { --note-tint: var(--clay-50);   --note-accent: var(--clay-600);  --note-dot: var(--clay-500); }

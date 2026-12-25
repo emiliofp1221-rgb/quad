@@ -918,7 +918,7 @@
   padding: 2px 7px;
   border-radius: var(--radius-full);
   background: var(--warning-bg);
-  color: var(--sun-700);
+  color: var(--warning-text);
 }
 
 /* plan grids */
@@ -3231,7 +3231,7 @@
 
 .cm-sheet .c-yellow {
   background: var(--sun-100);
-  color: var(--sun-700);
+  color: var(--warning-text);
 }
 
 /* --- the checks under the comparison --- */

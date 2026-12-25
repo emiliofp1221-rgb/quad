@@ -303,7 +303,7 @@
   --brick-deep: var(--clay-600);
   --brick-tint: var(--clay-50);
   --gold:      var(--sun-400);
-  --gold-deep: var(--sun-700); /* text-safe on paper */
+  --gold-deep: var(--sun-750); /* text: 4.5:1+ on paper and on --gold-tint (#228) */
   --gold-tint: var(--sun-100);
   --sky:      var(--sky-500);
   --sky-deep: var(--sky-700);
