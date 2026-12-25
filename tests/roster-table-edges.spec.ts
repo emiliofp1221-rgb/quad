@@ -94,6 +94,10 @@ async function openRoster(page: Page, path: string): Promise<Locator> {
   await expect(wrap).toHaveCount(1)
   await expect(wrap.locator('tbody tr')).toHaveCount(STUDENTS.length)
   await page.evaluate(async () => void (await document.fonts.ready))
+  // The page fades in (.rise-in); measure it settled.
+  await expect
+    .poll(() => wrap.evaluate((el) => document.getAnimations().filter((a) => a.effect instanceof KeyframeEffect && a.effect.target?.contains(el)).length))
+    .toBe(0)
   return wrap
 }
 
