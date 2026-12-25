@@ -15,7 +15,12 @@ import {
  * draft_id. Each parallel version of an essay has its own doc, so the store is
  * constructed per version, not per essay.
  *
- * - load(): apply snapshot then tail; bootstrap a never-opened version via the
+ * - Every path that needs the whole document reads the update rows FIRST and
+ *   the snapshot SECOND (#236). The two are separate queries, and another tab's
+ *   compaction can land between them, moving rows into the snapshot and
+ *   deleting them. In this order such a row is in both reads, and applying it
+ *   twice is a CRDT no-op; in the other order it is in neither, and is lost.
+ * - load(): apply rows + snapshot; bootstrap a never-opened version via the
  *   advisory-locked init_version_doc RPC (loser adopts the winner's state).
  * - Local edits are batched ~300 ms (Y.mergeUpdates) and appended as one row.
  *   lastSeenId only advances through fetchTail()/load(), so a peer row with a
@@ -58,14 +63,7 @@ export class EssayDocStore {
 
   /** Load snapshot + tail into the doc (bootstrapping if needed), then begin persisting local edits. */
   async load(fallbackContent: string): Promise<void> {
-    const { data: snap, error } = await this.client
-      .from('essay_docs')
-      .select('state, upto_id')
-      .eq('draft_id', this.draftId)
-      .maybeSingle()
-    if (error) throw error
-
-    if (!snap) {
+    if (!(await this.applySaved())) {
       if (this.canPersist) {
         await this.bootstrap(fallbackContent)
       } else {
@@ -73,12 +71,53 @@ export class EssayDocStore {
         // locally; nothing is persisted until an editor opens it.
         Y.applyUpdate(this.ydoc, encodeBootstrapState(fallbackContent), REMOTE_ORIGIN)
       }
-    } else {
-      Y.applyUpdate(this.ydoc, hexToBytes(snap.state as unknown as string), REMOTE_ORIGIN)
-      this.lastSeenId = Number(snap.upto_id) || 0
-      await this.fetchTail()
     }
     this.ydoc.on('update', this.updateHandler)
+  }
+
+  /**
+   * Apply everything saved for this version to the doc. False if it has no
+   * snapshot yet. Rows are read before the snapshot: do not swap them, or text
+   * compacted between the two reads is missing from the screen (see the class
+   * comment).
+   */
+  private async applySaved(): Promise<boolean> {
+    for (;;) {
+      // A failed row read shows the snapshot; the next fetchTail() gets the rest.
+      const rows = (await this.readRows(this.lastSeenId)) ?? []
+      const { data: snap, error } = await this.readSnapshot()
+      if (error) throw error
+      if (!snap) return false
+      const upto = Number(snap.upto_id) || 0
+      Y.applyUpdate(this.ydoc, hexToBytes(snap.state as unknown as string), REMOTE_ORIGIN)
+      this.lastSeenId = Math.max(this.lastSeenId, upto)
+      this.applyRows(rows)
+      // The snapshot covers a row we had just read, so a compaction landed in
+      // between and newer rows may be waiting. Look again. lastSeenId is now at
+      // or past `upto`, so only another compaction can bring us back here.
+      if (rows.length === 0 || Number(rows[0].id) > upto) return true
+    }
+  }
+
+  private readSnapshot() {
+    return this.client.from('essay_docs').select('state, upto_id').eq('draft_id', this.draftId).maybeSingle()
+  }
+
+  /** Update rows newer than `afterId`, oldest first (every row when left out). Null if the read failed. */
+  private async readRows(afterId?: number) {
+    const query = this.client.from('essay_doc_updates').select('id, update').eq('draft_id', this.draftId)
+    const { data, error } = await (afterId === undefined ? query : query.gt('id', afterId)).order('id')
+    return error ? null : data
+  }
+
+  private applyRows(rows: Array<{ id: unknown; update: unknown }>): void {
+    if (rows.length === 0) return
+    for (const row of rows) {
+      Y.applyUpdate(this.ydoc, hexToBytes(row.update as string), REMOTE_ORIGIN)
+      this.lastSeenId = Math.max(this.lastSeenId, Number(row.id))
+    }
+    this.tailCount += rows.length
+    if (this.oldestTailAt == null) this.oldestTailAt = Date.now()
   }
 
   private async bootstrap(content: string): Promise<void> {
@@ -94,27 +133,18 @@ export class EssayDocStore {
     } else {
       Y.applyUpdate(this.ydoc, base64ToBytes(res.state ?? ''), REMOTE_ORIGIN)
       this.lastSeenId = Number(res.upto) || 0
-      await this.fetchTail()
+      // Not just the rows: the winner may have compacted since that state was read.
+      await this.applySaved()
     }
   }
 
   /** Pull rows newer than the last seen id and apply them. Returns row count. */
   async fetchTail(): Promise<number> {
     if (this.destroyed) return 0
-    const { data, error } = await this.client
-      .from('essay_doc_updates')
-      .select('id, update')
-      .eq('draft_id', this.draftId)
-      .gt('id', this.lastSeenId)
-      .order('id')
-    if (error || !data || data.length === 0) return 0
-    for (const row of data) {
-      Y.applyUpdate(this.ydoc, hexToBytes(row.update as unknown as string), REMOTE_ORIGIN)
-      this.lastSeenId = Math.max(this.lastSeenId, Number(row.id))
-    }
-    this.tailCount += data.length
-    if (this.oldestTailAt == null) this.oldestTailAt = Date.now()
-    return data.length
+    const rows = await this.readRows(this.lastSeenId)
+    if (!rows) return 0
+    this.applyRows(rows)
+    return rows.length
   }
 
   /** Flush pending local updates as one merged row. Safe to call anytime. */
@@ -153,22 +183,23 @@ export class EssayDocStore {
     }
   }
 
-  /** Merge snapshot + tail rows (from the DB, never the live doc) into a new snapshot. */
+  /**
+   * Merge snapshot + tail rows (from the DB, never the live doc) into a new snapshot.
+   *
+   * Rows are read before the snapshot: do not swap them. Read the other way
+   * round, a compaction in another tab between the two reads leaves us with the
+   * old snapshot and only the newer rows. The server accepts that save, because
+   * our `upto` is higher, and the rows in between are gone for good (#236).
+   */
   async compact(): Promise<void> {
     if (!this.canPersist || this.destroyed) return
-    const { data: snap } = await this.client
-      .from('essay_docs')
-      .select('state, upto_id')
-      .eq('draft_id', this.draftId)
-      .maybeSingle()
+    const rows = await this.readRows()
+    if (!rows) return
+    const { data: snap } = await this.readSnapshot()
     if (!snap) return
-    const { data: rows } = await this.client
-      .from('essay_doc_updates')
-      .select('id, update')
-      .eq('draft_id', this.draftId)
-      .gt('id', Number(snap.upto_id) || 0)
-      .order('id')
-    if (!rows || rows.length === 0) {
+    const upto = rows.length > 0 ? Number(rows[rows.length - 1].id) : 0
+    if (upto <= (Number(snap.upto_id) || 0)) {
+      // Nothing to fold in, or a peer has already folded in all we read.
       this.tailCount = 0
       this.oldestTailAt = null
       return
@@ -177,7 +208,6 @@ export class EssayDocStore {
       hexToBytes(snap.state as unknown as string),
       ...rows.map((r) => hexToBytes(r.update as unknown as string)),
     ])
-    const upto = Number(rows[rows.length - 1].id)
     const { error } = await this.client.rpc('save_version_snapshot', {
       p_draft_id: this.draftId,
       p_state: bytesToBase64(merged),
