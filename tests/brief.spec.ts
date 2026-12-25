@@ -24,7 +24,7 @@ import {
   ALL_CLEAR, FLOURISH, OPEN_DESK, OPEN_DESK_NO_LIST,
   COUNSELOR_DECK, COUNSELOR_QUIET, COUNSELOR_ROSTER, namesAndOthers,
   TURNS, WRITING_NEAR_WAVE, NEAR_WAVE_DAYS, cap, LIST_SHAPE, OPEN_WRITING_HEADLINE, waveDistance,
-  COUNSELOR_HEADLINE, LIST_UNSORTED,
+  COUNSELOR_HEADLINE, LIST_UNSORTED, LATE_HEADLINE, LIST_SORTED,
 } from '../src/lib/brief-copy'
 import { balanceConcern, listBalanceAdvice, LIST_BALANCE_ADVICE } from '../src/lib/list-balance'
 import type { Essay, ListSchool } from '../src/lib/types'
@@ -1916,5 +1916,61 @@ test.describe('#189 unsorted nudge', () => {
     expect(src).not.toMatch(/still unsorted|Placing|argue with your own list|needs'?\s*:\s*'need'?\}? sorting/)
     expect(src).toMatch(/LIST_UNSORTED\.body\(/)
     expect(src).toMatch(/LIST_UNSORTED\.deck\(/)
+  })
+})
+
+/* ---------------- #243: a late headline never says the late work is all that is left ---------------- */
+
+test.describe('#243 late headline and the sorted line', () => {
+  const ALL_THAT_IS_LEFT = /\bonly\b|finished file|stand(s|ing)? between|\ball that|\bleft\b|\blast\b/i
+  const lateDated = (n: number) =>
+    Array.from({ length: n }, (_, k) => lateItem(`Form ${'ABC'[k]}`, `late${k}`))
+  const supps = ['a', 'b', 'c'].map((id) => essay({ id, title: `Supplement ${id}` }))
+  const states: Array<[string, Partial<BriefInput>, BriefInput['dated']]> = [
+    ['three open supplements', { essays: supps }, []],
+    ['an open personal statement', { essays: [essay({ kind: 'personal_statement', title: 'Personal statement', word_limit: 650, list_school_id: null })] }, []],
+    ['a second deadline ahead', {}, [upcoming]],
+    ['an incoming request', { incomingAsks: 1 }, []],
+    ['no schools', { schools: [] }, []],
+    ['an unsorted school', { schools: [school({ category: null })] }, []],
+    ['nothing else open', {}, []],
+  ]
+
+  for (const [name, over, ahead] of states) {
+    test(`one late item, ${name}: names it as late, not as all that is left`, () => {
+      const b = composeBrief(base({ ...over, dated: [...lateDated(1), ...ahead] }))
+      expect(b.headline).not.toMatch(ALL_THAT_IS_LEFT)
+      expect(b.headline).toContain('Form A')
+      expect(b.headline).toMatch(/\blate\b/)
+      expect(b.headline).toBe(LATE_HEADLINE.named('Form A'))
+    })
+
+    test(`two late items, ${name}: counts them as late, not as all that is left`, () => {
+      const b = composeBrief(base({ ...over, dated: [...lateDated(2), ...ahead] }))
+      expect(b.headline).not.toMatch(ALL_THAT_IS_LEFT)
+      expect(b.headline).toMatch(/^two\b.*\blate\b/i)
+      expect(b.headline).toBe(LATE_HEADLINE.many(2))
+    })
+  }
+
+  test('one late item with a title over the limit keeps the unnamed headline', async () => {
+    const { HEADLINE_TITLE_MAX } = await import('../src/lib/brief')
+    const b = composeBrief(base({ essays: supps, dated: [lateItem(lateTitle(HEADLINE_TITLE_MAX + 1))] }))
+    expect(b.headline).toBe(LATE_HEADLINE.unnamed)
+    expect(b.headline).toMatch(/\blate\b/)
+    expect(b.headline).not.toMatch(ALL_THAT_IS_LEFT)
+  })
+
+  test('the sorted line is right for one, two and three schools', () => {
+    const line = (n: number) => bodyText(shapeItem(composeBrief(base({
+      schools: Array.from({ length: n }, (_, i) => school({ id: `s${i}`, name: `School ${i}` })),
+    }))))
+    // One school takes the singular; "all" is only for three or more.
+    expect(line(1)).toMatch(/\bone school is\b/)
+    expect(line(1)).not.toMatch(/\ball\b|schools/i)
+    expect(line(2)).toMatch(/^both schools are\b/i)
+    expect(line(2)).not.toMatch(/\ball\b/i)
+    expect(line(3)).toMatch(/^all three schools are\b/i)
+    for (const n of [1, 2, 3]) expect(line(n).startsWith(`${LIST_SORTED.lead(n)} — `), line(n)).toBe(true)
   })
 })
