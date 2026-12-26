@@ -535,8 +535,8 @@ export default function AidPage() {
                 {s.notes && <p className="u-sm u-muted">{s.notes}</p>}
               </div>
               <select
-                className="select"
-                style={{ width: 130, height: 32 }}
+                className="select select-sm"
+                style={{ width: 130 }}
                 aria-label={SCHOLARSHIP_ROW_NAMES.status(s.name)}
                 value={s.status}
                 disabled={!canComment('finance')}

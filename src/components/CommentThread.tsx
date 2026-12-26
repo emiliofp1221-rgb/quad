@@ -3,7 +3,7 @@ import { Check, CornerDownRight, Lock, MessageCircle, RotateCcw, Send, Trash2 } 
 import { supabase } from '../lib/supabase'
 import { useWorkspace, useTableVersion } from '../lib/workspace-context'
 import { extractMentions, logActivity, notifyUsers } from '../lib/activity'
-import { fmtAgo } from '../lib/utils'
+import { cls, fmtAgo } from '../lib/utils'
 import { Avatar, ConfirmDialog, useToast } from './ui'
 import type { Comment, CommentEntity, Module } from '../lib/types'
 import { COMMENT_ROW_NAMES } from '../app/row-actions-copy'
@@ -95,8 +95,7 @@ export function MentionComposer({
       <div style={{ position: 'relative', flex: 1 }}>
         <textarea
           ref={areaRef}
-          className="textarea composer-input"
-          style={compact ? { minHeight: 42 } : undefined}
+          className={cls('textarea composer-input', compact && 'is-compact')}
           placeholder={placeholder}
           value={body}
           autoFocus={autoFocus}
