@@ -1,6 +1,6 @@
 ---
 name: quad-testing
-description: How to build Quad and run its tests in a shift - start from current main, the commands, whether the local backend is up and what to do when it is not, the page.route stub pattern, and how to drive the app in a browser. Load it before you build, test, review a change in a browser, or check main's health.
+description: How to build Quad, run its tests and take pictures of its screens in a shift - start from current main, the commands, whether the local backend is up and what to do when it is not, the page.route stub pattern, and how to drive the app in a browser. Load it before you build, test, design, review a change in a browser, or check main's health.
 ---
 
 # Testing Quad in a shift
@@ -101,6 +101,18 @@ as a second argument to stop after it (to show the test fails without the fix). 
 PostgREST or real auth and storage schemas. If it is not on `main`, say the SQL-level behaviour is unverified.
 
 ## 6. Driving the app in a browser (reviews, user passes, health checks)
+
+**To see screens, start here.** One command builds the app, opens the screens you name on made-up data and saves
+pictures at 375 and 1360 px. It needs no backend, proxy, running app or script of your own:
+
+- `node scripts/screens.mjs today schools`: how they look now. `--list` names every screen.
+- `node scripts/screens.mjs today schools --before origin/main`: side by side, main on the left and your branch on the right.
+- `node scripts/screens.mjs today schools --css test-results/draft.css`: side by side, now and with a draft of the styles.
+- `--widths 320,375,1360` for other widths, `--state empty` or `--state error` for those states.
+
+It prints what changed (height, sideways scroll, cut-off text, new line breaks, text under 12 px). Read that first, then open
+only the pictures you need. A screen or table it lacks goes in `scripts/screens-data.mjs`, as part of your change. If it
+can't show what you need (a flow, a dialog), write your own script:
 
 - Write a short Playwright script (`.mjs`) in `test-results/` (gitignored, and it can import `@playwright/test`).
 - A background process may not outlive one sandboxed Bash call, so start the app, wait for it and run the script in
