@@ -245,12 +245,12 @@ await Promise.all(Array.from({ length: AT_ONCE }, worker))
 await browser.close()
 // What nearly every screen shares (the top bar) is said once, not on each line.
 const shared = Map.groupBy([...results.values()].flatMap((r) => [...new Set(r.found.map((f) => f.join('\n')))]), (f) => f)
-const everywhere = (found) => order.length >= 4 && shared.get(found.join('\n')).length >= order.length / 2
+const everywhere = (found) => order.length >= 4 && shared.get(found.join('\n')).length > order.length / 3
 for (const id of order) {
   const { line, notes, found } = results.get(id)
   console.log([line, ...notes, ...inWords(found.filter((f) => !everywhere(f)))].join('\n    '))
 }
 const common = [...shared.keys()].map((f) => f.split('\n')).filter(everywhere)
-if (common.length) console.log(['On at least half of them:', ...inWords(common)].join('\n    '))
+if (common.length) console.log(['On many of them (more than a third):', ...inWords(common)].join('\n    '))
 console.log(`\n${order.length - failed} of ${order.length} opened cleanly. Pictures: ${relative(process.cwd(), out) || '.'}/<screen>-<width>${versions.now ? '' : '-pair'}.png`)
 process.exit(failed ? 1 : 0)

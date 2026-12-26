@@ -236,7 +236,10 @@ const tab = (name) => (page) => page.getByRole('tab', { name, exact: true }).cli
 const button = (name) => (page) => page.getByRole('button', { name, exact: true }).first().click()
 const student = (path, more) => ({ who: 'student', path, ...more })
 
-/** name: who is signed in, the address, and optionally what to do first (`then`) and where it lands. */
+/**
+ * name: who is signed in and the address. Optional: `then`, what to do first; `lands`, where a redirect ends;
+ * `window`, for a dialog, to photograph what fits in the window and not the whole page behind it.
+ */
 export const SCREENS = {
   today: student('/app'),
   schools: student('/app/schools'),
