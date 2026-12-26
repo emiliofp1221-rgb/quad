@@ -232,6 +232,7 @@ export function answer({ method, url, accept = '' }, who, state = 'filled') {
 
 /* ---------- the screens ---------- */
 const press = (selector) => (page) => page.locator(selector).first().click()
+const tab = (name) => (page) => page.getByRole('tab', { name, exact: true }).click()
 const button = (name) => (page) => page.getByRole('button', { name, exact: true }).first().click()
 const student = (path, more) => ({ who: 'student', path, ...more })
 
@@ -248,9 +249,9 @@ export const SCREENS = {
   'essay-focus': student(`/app/essays/${id(300)}`, { then: press('.doc-expand') }),
   uc: student('/app/essays/uc'),
   notes: student('/app/notes'),
-  'notes-columns': student('/app/notes', { then: button('Columns') }),
+  'notes-columns': student('/app/notes', { then: tab('Columns') }),
   profile: student('/app/profile'),
-  'profile-dialog': student('/app/profile', { then: button('Add activity') }),
+  'profile-dialog': student('/app/profile', { then: button('Add activity'), window: true }),
   materials: student('/app/materials'),
   aid: student('/app/aid'),
   decisions: student('/app/decisions'),
@@ -261,7 +262,7 @@ export const SCREENS = {
     then: async (page) => { if (!(await page.locator('.chat-composer').isVisible())) await press('.chat-convos button')(page) },
   }),
   settings: student('/app/settings'),
-  'settings-workspace': student('/app/settings', { then: (page) => page.getByRole('tab', { name: 'Workspace' }).click() }),
+  'settings-workspace': student('/app/settings', { then: tab('Workspace') }),
   counselor: { who: 'counselor', path: '/app' },
   students: { who: 'counselor', path: '/app/students' },
   'student-file': { who: 'counselor', path: `/app/students/${WS}` },

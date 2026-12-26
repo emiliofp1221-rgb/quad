@@ -129,7 +129,9 @@ async function open(browser, name, width, version) {
   const errors = []
   const page = await context.newPage()
   page.setDefaultTimeout(5_000)
-  page.on('pageerror', (e) => errors.push(e.message.split('\n')[0]))
+  // With --state error the app is meant to be in trouble: what it threw is worth reading, not a failure of this tool.
+  const thrown = []
+  page.on('pageerror', (e) => thrown.push(`threw an error nobody caught: ${(e.message || String(e)).split('\n')[0]}`))
   await page.clock.setFixedTime(NOW)
   await context.route('**/*', (route) => {
     const request = route.request()
@@ -169,11 +171,12 @@ async function open(browser, name, width, version) {
   const facts = await page.evaluate(measure)
   if (facts.texts.length < 3) errors.push('almost no text on the screen')
   // Taller window, not Playwright's fullPage: that one switches the touch screen off for the picture.
-  await page.setViewportSize({ width, height: Math.min(Math.max(facts.height, phone ? 812 : 900), MAX_HEIGHT) })
+  if (!screen.window) await page.setViewportSize({ width, height: Math.min(Math.max(facts.height, phone ? 812 : 900), MAX_HEIGHT) })
   await settle()
   const picture = await page.screenshot()
   await context.close()
-  return { facts, errors, picture }
+  if (opt.state !== 'error') errors.push(...thrown.splice(0))
+  return { facts, errors, thrown, picture }
 }
 
 /** Two pictures next to each other, before on the left. */
@@ -187,21 +190,29 @@ async function pair(browser, width, pictures, file) {
 }
 
 /* ---------- what changed, in words ---------- */
-const few = (list) => list.slice(0, 6).join(', ') + (list.length > 6 ? ` and ${list.length - 6} more` : '')
-function report(before, after) {
-  const lines = []
-  const old = before && new Map(before.texts.map((t) => [t.key, t]))
-  const arrow = (key) => (before && before[key] !== after[key] ? `${before[key]} -> ${after[key]}` : `${after[key]}`)
-  if (after.sideways || before?.sideways) lines.push(`scrolls sideways by ${arrow('sideways')} px`)
-  const cut = after.texts.filter((t) => t.cut && !old?.get(t.key)?.cut)
-  if (cut.length) lines.push(`text cut off${old ? ' now' : ''}: ${few(cut.map((t) => `"${t.text}"`))}`)
-  if (old) {
-    const wrapped = after.texts.filter((t) => old.has(t.key) && old.get(t.key).lines !== t.lines)
-    if (wrapped.length) lines.push(`other line count: ${few(wrapped.map((t) => `"${t.text}" ${old.get(t.key).lines} -> ${t.lines}`))}`)
+/** Findings as [kind, item] pairs. With a `before`, only what is new or different. */
+function findings(before, after) {
+  const old = new Map(before?.texts.map((t) => [t.key, t]))
+  const found = []
+  if (after.sideways || before?.sideways) {
+    found.push(['scrolls sideways', before && before.sideways !== after.sideways ? `${before.sideways} -> ${after.sideways} px` : `${after.sideways} px`])
   }
-  const small = Object.entries(after.small).map(([label, n]) => `${label} x${n}`)
-  if (small.length) lines.push(`text under 12 px: ${few(small)}`)
-  return { height: arrow('height'), lines }
+  for (const t of after.texts) {
+    if (t.cut && !old.get(t.key)?.cut) found.push([before ? 'text now cut off' : 'text cut off', `"${t.text}"`])
+    if (old.has(t.key) && old.get(t.key).lines !== t.lines) found.push(['line count changed', `"${t.text}" ${old.get(t.key).lines} -> ${t.lines}`])
+  }
+  for (const [label, n] of Object.entries(after.small)) {
+    if (!before) found.push(['text under 12 px', label])
+    else if (before.small[label] !== n) found.push(['text under 12 px', `${label}, ${before.small[label] ?? 0} -> ${n} places`])
+  }
+  return found
+}
+const inWords = (found) => {
+  const kinds = Map.groupBy(found, ([kind]) => kind)
+  return [...kinds].map(([kind, pairs]) => {
+    const items = [...new Set(pairs.map(([, item]) => item))]
+    return `${kind}: ${items.slice(0, 6).join(', ')}${items.length > 6 ? ` and ${items.length - 6} more` : ''}`
+  })
 }
 
 /* ---------- all of them ---------- */
@@ -216,20 +227,30 @@ async function worker() {
       const shots = await Promise.all(Object.values(versions).map((version) => open(browser, job.name, job.width, version)))
       Object.keys(versions).forEach((v, i) => writeFileSync(join(out, v === 'now' ? `${id}.png` : `${id}-${v}.png`), shots[i].picture))
       if (shots.length === 2) await pair(browser, job.width, shots.map((s) => s.picture), join(out, `${id}-pair.png`))
-      const { height, lines } = report(shots.length === 2 ? shots[0].facts : null, shots.at(-1).facts)
+      const [before, after] = shots.length === 2 ? shots.map((s) => s.facts) : [null, shots[0].facts]
+      const height = before && before.height !== after.height ? `${before.height} -> ${after.height}` : after.height
       const errors = [...new Set(shots.flatMap((s) => s.errors))]
       if (errors.length) failed++
       const same = shots.length === 2 && shots[0].picture.equals(shots[1].picture) ? ', no visible change' : ''
-      results.set(id, [`${id}: height ${height}${same}`, ...errors.map((e) => `PROBLEM: ${e}`), ...lines].join('\n    '))
+      const notes = [...errors.map((e) => `PROBLEM: ${e}`), ...new Set(shots.flatMap((s) => s.thrown))]
+      results.set(id, { line: `${id}: height ${height}${same}`, notes, found: findings(before, after) })
     } catch (e) {
       failed++
-      results.set(id, `${id}: PROBLEM: did not open: ${String(e.message ?? e).split('\n')[0]}`)
+      results.set(id, { line: `${id}: PROBLEM: did not open: ${String(e.message ?? e).split('\n')[0]}`, notes: [], found: [] })
     }
   }
 }
 const order = jobs.map((job) => `${job.name}-${job.width}`)
 await Promise.all(Array.from({ length: AT_ONCE }, worker))
 await browser.close()
-for (const id of order) console.log(results.get(id))
+// What nearly every screen shares (the top bar) is said once, not on each line.
+const shared = Map.groupBy([...results.values()].flatMap((r) => [...new Set(r.found.map((f) => f.join('\n')))]), (f) => f)
+const everywhere = (found) => order.length >= 4 && shared.get(found.join('\n')).length >= order.length / 2
+for (const id of order) {
+  const { line, notes, found } = results.get(id)
+  console.log([line, ...notes, ...inWords(found.filter((f) => !everywhere(f)))].join('\n    '))
+}
+const common = [...shared.keys()].map((f) => f.split('\n')).filter(everywhere)
+if (common.length) console.log(['On at least half of them:', ...inWords(common)].join('\n    '))
 console.log(`\n${order.length - failed} of ${order.length} opened cleanly. Pictures: ${relative(process.cwd(), out) || '.'}/<screen>-<width>${versions.now ? '' : '-pair'}.png`)
 process.exit(failed ? 1 : 0)

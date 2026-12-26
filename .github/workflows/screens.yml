@@ -34,8 +34,10 @@ jobs:
           echo ':root{--text-sm:1.25rem}' > test-results/draft.css
           time node scripts/screens.mjs today schools --before HEAD^ --out test-results/screens-before
           time node scripts/screens.mjs today schools --css test-results/draft.css --out test-results/screens-css | tee test-results/css.txt
-          grep -q 'other line count' test-results/css.txt
+          grep -q 'height [0-9]* -> [0-9]*' test-results/css.txt
           test -s test-results/screens-css/today-375-pair.png
+      - run: node scripts/tmp-sheets.mjs # temporary
+        if: always()
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
