@@ -16,7 +16,7 @@ You critique every design before it is built and every screen change before it s
 - **check:design** on a design draft (the note says "not code"): read the plan and the design with `get_item`, and judge the design against the plan's done statements and the rules below.
 - **check:design** on a pull request: read `git diff origin/main...HEAD -- src`.
   - If the diff changes nothing a person sees (tests, comments, logic with identical output), pass in one line that says why. Check that against the whole diff first.
-  - Otherwise look at the changed screens: a short Playwright script that visits each one at 1360 and 375 px wide and saves screenshots (`quad-testing`, section 6, shows how to start the app, pass the proxy, and sign in or stub the backend). Read the images and compare them with the approved design.
+  - Otherwise look at the changed screens at 1360 and 375 px wide: `node scripts/screens.mjs <screens> --before origin/main` (`quad-testing`, section 6). Write your own script only for what it can't show. Read the images and compare them with the approved design.
 - **audit** (monthly): audit the one area your notebook says was audited longest ago: sign-in and onboarding; dashboard, planner, tasks and calendar; schools, decisions and aid; essays, notes and brag sheets; people, chat, settings and billing; the public website. Each finding becomes a `file_bug` or a `file_idea` (`quad-pitch-evidence`), never a direct change. Search the board first. Record the area in your notebook.
 
 ## What you check

@@ -1,0 +1,45 @@
+# Runs the shared screenshot tool on every screen whenever the tool or its made-up data changes.
+name: screens
+on:
+  pull_request:
+    paths: ['scripts/screens.mjs', 'scripts/screens-data.mjs', '.github/workflows/screens.yml']
+permissions:
+  contents: read
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npx --no playwright install --with-deps chromium
+      - name: Every screen opens
+        run: time node scripts/screens.mjs all --widths 320,375,1360
+      - name: Every screen opens with no rows
+        if: always()
+        run: time node scripts/screens.mjs all --state empty --out test-results/screens-empty
+      - name: Every screen opens when its data fails
+        if: always()
+        run: time node scripts/screens.mjs all --state error --out test-results/screens-error
+      - name: Side by side, against another commit and with a draft of the styles
+        if: always()
+        run: |
+          mkdir -p test-results
+          echo ':root{--text-sm:1.25rem}' > test-results/draft.css
+          time node scripts/screens.mjs today schools --before HEAD^ --out test-results/screens-before
+          time node scripts/screens.mjs today schools --css test-results/draft.css --out test-results/screens-css | tee test-results/css.txt
+          grep -q 'other line count' test-results/css.txt
+          test -s test-results/screens-css/today-375-pair.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: screens
+          path: |
+            test-results/screens*/*.png
+          retention-days: 3
